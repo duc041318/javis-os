@@ -17,6 +17,24 @@ thuế lên lượt chat nào cả.
   dưới. Sau khi merge, xác nhận workflow **Release** chạy xanh và `VERSION` trên `main` đã tăng.
   Không coi việc merge code là đã phát hành xong nếu bản mới chưa được xuất bản.
 
+## Tra bản đồ mã trước khi đọc mã (từ 2026-11-30)
+
+`server/` có hơn 560 file, đọc dò từng file để tìm ai gọi ai rất tốn lượt. Graphify dựng bản đồ
+mã từ cây cú pháp, không gọi AI, không tốn token. Thứ tự tra khi việc chạm nhiều module:
+
+1. **Bản đồ trước.** Chưa có `server/graphify-out/graph.json` thì dựng (khoảng 1 phút):
+   `uv tool install graphifyy` (cài một lần, tên gói có hai chữ y) rồi `graphify update server`.
+   Sau đó hỏi: `graphify query "<câu hỏi>" --graph server/graphify-out/graph.json`,
+   `graphify explain "mcp_hub.py" --graph ...`, `graphify path "A" "B" --graph ...`.
+2. **Tài liệu sau.** `docs/dev/`, docstring đầu file, `CHANGELOG.md` cho lý do và quyết định cũ.
+3. **Mã gốc cuối cùng.** Đọc file thật khi sắp sửa, hoặc khi hai tầng trên không trả lời được.
+
+- Bản đồ là cấu trúc, không phải sự thật cuối cùng: nó dựng từ commit ghi ở đầu
+  `GRAPH_REPORT.md`. Nghi cũ thì chạy lại `graphify update server` (chỉ quét file đổi).
+- **Không commit `graphify-out/`** (đã nằm trong `.gitignore`, riêng `graph.json` hơn 20 MB).
+- Không dựng cho cả repo: ra hơn 65.000 nút, phần lớn là test và nhật ký.
+- Việc nhỏ, đã biết rõ file nào thì đọc thẳng file đó, không cần dựng bản đồ.
+
 ## Số phiên bản: PR KHÔNG tự chọn số (từ 2026-11-04)
 
 Trước đây mỗi PR tự đặt số, tự sửa `VERSION` và đầu `CHANGELOG.md`. Vài phiên chạy song song là
