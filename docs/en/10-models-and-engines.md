@@ -23,7 +23,7 @@ The most important thing to understand: **changing model does NOT cost Javis any
 | **Direct API** | OpenRouter | Yes, MCP through the hub + vault file tools + skills through the router | No |
 | **Direct API** | OpenAI (API) | Yes, as above | No |
 | **Direct API** | Anthropic (API) | Yes, as above | No |
-| **Direct API** | Google Gemini (API) | Yes, as above (since 0.9.270 the Connections page no longer misreports it) | No |
+| **Direct API** | Google Gemini (API) | Yes, as above (since 0.9.270 the Apps page no longer misreports it) | No |
 | **Direct API** | Groq (API) | Yes, as above | No |
 | **Direct API** | DeepSeek (API) | Yes, as above | No |
 | **Direct API** | Ollama Cloud | Yes, as above | No |
@@ -83,18 +83,28 @@ Each provider card shows **● Connected** or **○ Not connected**, the number 
 
 This is the default engine. It can use every tool, skill and memory, plus run shell commands. It is not mandatory: if you have no Claude plan, skip this and go straight to section B (ChatGPT) or C (API keys), where Javis has the same functionality minus shell commands.
 
-Since 22/11/2026 the Claude Code card has one way in: a **long-lived token** for your Claude plan. The old sign-in (`claude auth login`) can run out midway, saying the login reached its time limit and cannot be renewed, and that stops bots and background work. The token is never signed out midway.
+Since 28/11/2026 **Connect Claude** does **two steps in a row**:
+
+- **Step 1: the full claude.ai sign-in** (`claude auth login`). It carries the Gmail, Calendar, Drive... you added on claude.ai, and Claude Code runs on it.
+- **Step 2: a long-lived token as the backup** (`claude setup-token`). The sign-in can run out midway, saying it reached its time limit and cannot be renewed. Javis then moves to the token by itself, so bots and background work do not stop.
+
+One sign-in cannot give both: Anthropic gives a long-lived token chat access only, without the claude.ai connectors. By step 2 claude.ai is already signed in, so it is one click on **Authorize** and a pasted code. On a **Mac** (the sign-in lives in the Keychain, which Javis cannot read) the token stays the one way in, as before. On **Windows** (since 30/11/2026) **Connect Claude** is step 1, the full claude.ai sign-in, with no step 2, because `setup-token` cannot run from the card there; a backup token is made with a command and pasted (see below).
+
+**An old Claude Code is updated at sign-in** (since 30/11/2026). Signing in on the card needs Claude Code **2.1.126** or newer (the first version whose sign-in takes a pasted code). On an older one the card shows an amber "Claude Code ... is too old" line, and **Connect Claude** runs `claude update` first (1 to 2 minutes) and then gives the link, even with the **Update Claude Code automatically every day** switch off. The update runs in the background and the card asks again every few seconds, so nothing times out midway. When it cannot update (Claude Code installed with Homebrew, npm without permission, a machine set to `JAVIS_CLAUDE_AUTO_UPDATE=0`), the claude.ai sign-in stops and the card gives the exact command to run; getting the long-lived token still goes on, since `setup-token` works on older versions.
 
 1. Open **Models** and find the **Claude Code** card (while it is not connected, it sits behind the **＋ Connect another provider** button at the bottom of the page).
 2. If it is not connected, the card reads **○ Not signed in** with an **Account name** box and the buttons **Connect Claude**, **Paste a token** and **↻ Check again**. If the machine running Javis has no `claude` command, the card reads **○ Claude Code not installed**, shows one install box (Docker build: update Javis; manual install: one command to copy) and offers only **↻ Check again**.
-3. Type a name in the **Account name** box (for example "Work Gmail") so it is never mixed up later, then click **Connect Claude**. Javis runs `claude setup-token` itself and shows "**1)** Open this link and sign in to claude.ai to make the token:" with the link.
+3. Type a name in the **Account name** box (for example "Work Gmail") so it is never mixed up later, then click **Connect Claude**. The card shows "**Step 1 of 2: sign in to claude.ai**" with the link.
 4. Open that link and sign in to your claude.ai account.
-5. If the page shows **a code**, paste it into the "Paste the code here" box and click **Confirm code**. On a machine with a browser the page may show no code: just come back to Javis and the card finishes by itself in a few seconds. If the code is refused, click **Get a new link** to start again.
-6. When done, Javis saves the token (encrypted) and Claude Code runs on it. The card switches to **● Connected**, with a **Token ••••** line underneath showing the token's last four characters.
+5. If the page shows **a code**, paste it into the "Paste the code here" box and click **Confirm code**. On a machine with a browser the page may show no code: just come back to Javis and the card moves on by itself in a few seconds. If the code is refused, click **Get a new link** to start again.
+6. The card moves on to "**Step 2 of 2: backup token, lasts a year**" with a new link. Open it, click **Authorize** and paste the code as in step 5. To do it later, click **Later**.
+7. When done, Javis saves the token (encrypted). The card switches to **● Connected**, with a **Token ••••** line showing the token's last four characters and a **claude.ai connectors are on** line.
+
+With **Later** on step 2 Claude Code still runs, but the card shows an amber **No backup token yet** line with a **Get the backup token** button, and 15 to 25 minutes later Javis reminds you once in the bell. When step 1 fails (no link, the sign-in ended, a refused code), a **Use a token instead** button sits next to the reason: Claude Code then runs on the token, only without the claude.ai connectors. On a Mac steps 3 to 7 are only the token part: the card shows "**1)** Open this link and sign in to claude.ai to make the token:". On Windows there is only step 1, with no "Step 1 of 2" line.
 
 Once connected on a token, the card has **Get a new token**, **Paste a token** and **Disconnect**. **Disconnect** also makes Javis forget the token. **↻ Check again** only appears while not connected, for when you just did something in a terminal and want Javis to look again.
 
-**A token made elsewhere.** The small **Paste a token** button takes a token you made with `claude setup-token` on any machine (it starts with `sk-ant-oat01-`). Paste it into the box and click **Save token**. On **Windows** the automatic step is not available, so the card has no Connect Claude button: open a terminal, run `claude setup-token`, follow it, then paste the token into the box on the card.
+**A token made elsewhere.** The small **Paste a token** button takes a token you made with `claude setup-token` on any machine (it starts with `sk-ant-oat01-`). Paste it into the box and click **Save token**. On **Windows** Javis cannot get the token by itself: open PowerShell on that machine, run `claude setup-token`, click **Authorize** on the page that opens, copy the token it prints and click **Paste a token** on the card. (Before 30/11/2026 the Windows card still showed a Connect Claude button that ran `setup-token` and only answered "This machine cannot get the token automatically". That button is now the claude.ai sign-in.)
 
 **The token lasts one year.** Anthropic lets each token run for a year, and Javis cannot change that. The card shows the expiry date and the days left, turns amber in the last two weeks, and from a week before Javis puts one notice a day in the bell. Click **Get a new token** on the card and sign in to claude.ai once more for another year. The token still runs your Claude plan, so the note about background work on a plan still applies.
 
@@ -151,7 +161,7 @@ This is the **xAI** route on the plan you already pay for, rather than buying a 
 
 A few things worth knowing:
 
-- **Javis's tools are wired into `<brain>/.grok/config.toml`**, section `[mcp_servers.javis]`. Grok reads its configuration by **working directory**, and Javis always runs it with the brain root as the working directory, so each brain gets its own hub and Javis **never touches your personal `~/.grok/config.toml`**. A 10-second check: click **Re-check** on the card; it rewrites the configuration, **rereads that same file** and reports *Javis tools wired* / *Javis tools not wired* / *the connection hub is off*.
+- **Javis's tools are wired into `<brain>/.grok/config.toml`**, section `[mcp_servers.javis]`. Grok reads its configuration by **working directory**, and Javis always runs it with the brain root as the working directory, so each brain gets its own hub and Javis **never touches your personal `~/.grok/config.toml`**. A 10-second check: click **Re-check** on the card; it rewrites the configuration, **rereads that same file** and reports *Javis tools wired* / *Javis tools not wired* / *the connection hub is off*. Below Full access Grok reads and writes the files of the brain through these tools instead of its own (the rules come from xAI's documentation and were not measured on a real CLI; when a Grok build does not know the read rule, Javis drops that rule only).
 - **Your `config.toml` is not clobbered.** Javis preserves every other section (`[models]`, `[tools]`...). And if the file has a syntax error Javis cannot parse, it **does not overwrite it**: running without tools beats destroying your configuration, and the card then says the tools are not wired rather than showing a false green.
 - **It does resume the CLI conversation thread** (unlike the Antigravity card). `grok` generates its own session id and emits it in the event stream, and Javis only reads that id back rather than inventing one, so there is no saving a wrong id and later attaching to a thread that does not exist. When a thread grows past the threshold, Javis opens a new one and primes it from the saved history.
 - **Javis MEASURES the installed CLI's flags rather than guessing.** Before each turn it asks `grok --help` (cached 5 minutes) and only passes flags the binary declares. An older build missing a flag loses exactly that feature instead of breaking the whole turn with "unknown flag".
@@ -176,10 +186,12 @@ This is the route **Google designated** after cutting Gemini CLI off from person
 
 The model list **asks `agy models` directly** rather than using a hand-written table, so you see exactly the models your account is granted, and Google renaming models does not make the picker stale. A new model only appears once `agy` itself is on a build that knows it, so since 0.137.0 Javis runs `agy update` once a day, Docker included (turn it off with the environment variable `JAVIS_AGY_AUTO_UPDATE=0`). If `agy` is up to date and a model is still missing, your Google account has not been granted that model.
 
+**Account risk, read before using it.** Google's consumer-plan FAQ says wrapping `agy` inside another app and rotating accounts automatically are not supported. Javis runs the genuine `agy` binary and never touches its token, but it still calls it in the background (loops, Kanban jobs, teams, customer chatbots), so this use sits in a grey area, and a Javis user has been locked. A flagged account loses Antigravity together with Gemini CLI and Gemini Code Assist, with an appeal through the form in Google's email; a second violation locks it for good. To be safe, run background work and customer chatbots on an API key (**Google Gemini (API)** or **OpenRouter**), and if you add extra Google accounts (section D1), never use your main one.
+
 A few things worth knowing up front, to avoid confusion:
 
 - **Sign-in happens in the terminal; the dashboard has no button** (since 0.32.2). Version 0.30.0 once built an in-page sign-in flow: Javis opened `agy` in a pseudo-terminal and played postman between it and your browser. It worked on Linux, but what appeared on the page was a terminal box you could not click into, so you still ended up opening a real terminal; and Windows has no pseudo-terminal, so it never worked there at all. `agy` users are developers with a terminal already open, so one command beats a half-finished UI flow. In exchange, Javis holds nobody's token: it lives in the OS keyring.
-- **Read-only mode is lighter here.** On Grok Build, `suggest` maps straight to `--deny` flags so the CLI itself blocks. `agy` has no equivalent, so Javis tightens it with `--sandbox` plus instructions in the system prompt. The money/order/publishing guard still sits in the MCP Hub as it does for every engine.
+- **Below Full access, background jobs and chat on `agy` work on files through Javis.** `agy` has no per-tool flag like Grok Build, so at the two lighter levels Javis gives it an empty scratch folder and accepts only calls through the MCP Hub: reading, searching and writing files in the brain still work, terminal commands do not. Jobs that were given a shell (Kanban code jobs), chats on the Coding page and Full access are unchanged. This needs an `agy` build with `agy acp`; an older one can do less at these two levels, because nobody approves the steps it has to ask about: update `agy`. This was tried against a stand-in CLI, not measured on a real `agy` yet.
 - **`auto` mode does NOT pass `--sandbox`** (since 0.59.44). Measured on agy 1.2.7: `--sandbox` together with `--dangerously-skip-permissions` makes agy's shell tool run as a background task that agy itself kills 5 seconds after leaving print mode, so auto-mode Kanban/Loop work could not list directories or write files, with no error line anywhere. Dropping the flag loses no protection because the outside-action guard lives in the MCP Hub.
 - **It does not resume the CLI conversation thread.** Each turn opens a new thread primed from the saved history, so **no context is lost** but it costs more tokens.
 - Javis does not install `agy` during setup (unlike the three npm engines): Google's installer is a downloaded script that runs directly, so it is left to you to run when you want.
@@ -293,7 +305,7 @@ Each card remembers its own model and Effort, so reordering never loses any card
 
 **How it ties to the chat composer.** The composer works as before: picking a model on the model chip under the chat pins it for that session and also changes the main model. Picking a model from **another provider** there moves that provider's card **to the top** as MAIN; the other cards keep their order and the old MAIN becomes Fallback 1. The composer's model list now **shows connected providers only**.
 
-**Plan provider cards** (Claude Code, ChatGPT, Grok Build, Antigravity) keep their connection controls inside the card: the **Connect Claude**, **Get a new token**, **Paste a token** and **↻ Update Claude Code** buttons on the Claude card, **Re-check**, **Disconnect** and so on, as in sections A, B, B1a and B1b. Since 0.353.0 the ChatGPT, Grok Build and Claude Code cards accept several accounts (see section D1), while Antigravity stays at one account; API provider cards accept several keys (see section C).
+**Plan provider cards** (Claude Code, ChatGPT, Grok Build, Antigravity) keep their connection controls inside the card: the **Connect Claude**, **Get a new token**, **Paste a token** and **↻ Update Claude Code** buttons on the Claude card, **Re-check**, **Disconnect** and so on, as in sections A, B, B1a and B1b. Since 0.353.0 the ChatGPT, Grok Build and Claude Code cards accept several accounts (see section D1), while Antigravity accepts extra Google accounts only on Linux machines, with its own risk (section D1); API provider cards accept several keys (see section C).
 
 With no provider signed in yet, the block says "No provider is signed in yet. Press Connect another provider below."
 
@@ -301,22 +313,22 @@ Telegram follows MAIN too: changing MAIN on the web changes your Telegram conver
 
 ### D1. Several accounts on one plan (from 0.353.0)
 
-The cards of three plan providers, **ChatGPT (Codex)**, **Grok Build** and **Claude Code**, accept several accounts. When one account is out of quota, Javis carries on with the next account of the same plan before moving to a fallback card.
+The cards of three plan providers, **ChatGPT (Codex)**, **Grok Build** and **Claude Code**, accept several accounts. When one account is out of quota, Javis carries on with the next account of the same plan before moving to a fallback card. The **Antigravity** card also accepts extra Google accounts, on Linux machines only (VPS, Docker), with a higher lock risk: read **Antigravity in particular** at the end of this section before adding one.
 
 **Account 1** is the sign-in the machine already has, done with the existing controls at the top of the card as in sections A, B and B1a. Nothing about it changes.
 
 **Adding an account.** When the card is signed in and sits in the Usage order, an **＋ Add an account** button appears under the sign-in controls:
 
 1. Press **＋ Add an account** and type a name for the account (for example "Pro plan 2" or "Max 200 plan").
-2. Read the gentle warning: "Several accounts on one plan carry a lock risk, though Javis has no reported case. If it happens, please tell the developer through Issues on Javis's GitHub."
+2. Read the gentle warning: "Several accounts on one plan carry a lock risk. A Javis user was locked over background work. If it happens, appeal to the plan's provider and tell the developer through Issues on Javis's GitHub."
 3. Press **Get the sign-in link**, open the link on any device, and sign in with the account you want to add.
    - **ChatGPT** and **Grok Build**: the card shows a link plus a code. Once you sign in it finishes on its own: the page checks every 3 seconds, for up to 15 minutes.
-   - **Claude Code**: the card shows a link. After signing in, paste the code shown back into the box on the card and press **Confirm**. Since 22/11/2026 an extra account also gets a **long-lived token** like account 1 (Javis runs `claude setup-token` for that account alone), so it is never signed out midway. The token is kept encrypted in the account's folder; removing the account removes the token. An extra account on the old sign-in keeps working until it runs out; **Sign in again** moves it to a token.
+   - **Claude Code**: the card shows a link. After signing in, paste the code shown back into the box on the card and press **Confirm**. Since 22/11/2026 an extra account also gets a **long-lived token** like account 1 (Javis runs `claude setup-token` for that account alone), so it is never signed out midway. The token is kept encrypted in the account's folder; removing the account removes the token. An extra account on the old sign-in keeps working until it runs out; **Sign in again** moves it to a token. On **Windows** (since 30/11/2026) an extra account does the full claude.ai sign-in into its own folder (`claude auth login`), since `setup-token` cannot run there.
 4. To stop a sign-in that has not finished, press **Cancel**.
 
 **The Accounts list.** With 2 or more accounts the card shows an **Accounts** block with an (i) button:
 
-- Each row is numbered 1, 2, 3... with its state: **Signed in**, **Not signed in**, **Off** or **Out of quota, back at HH:MM**. A Claude account on a token also shows its expiry date and the days left; a week before, the bell reminds you once a day, naming the account.
+- Each row is numbered 1, 2, 3... with its state: **Signed in**, **Not signed in**, **Off**, **Out of quota, back at HH:MM** or **Locked, card paused**. A Claude account on a token also shows its expiry date and the days left; a week before, the bell reminds you once a day, naming the account.
 - The account carrying the work has a green **Chat uses this** or a purple **Background uses this** label.
 - Reorder with the up / down arrows, or drag the row.
 - The **⋯** button at the end of a row: **Turn off** / **Turn on**; accounts other than account 1 also get **Sign in again** and **Remove**. Removing deletes that account's sign-in folder on this machine. Account 1 cannot be removed here.
@@ -327,16 +339,24 @@ The cards of three plan providers, **ChatGPT (Codex)**, **Grok Build** and **Cla
 - Top to bottom: an account that reports out of quota rests until its reset time and the next one runs; once it is back it is used first again.
 - All accounts of a card are used before the next card of the Usage order. The card only counts as out of quota when none of its accounts can run.
 - The same goes for chat (web and Telegram) and background work (each account is its own fallback link).
+- **A locked account stops the rotation** (from 09/12/2026). When the provider says it locked an account (a line like "disabled in this account for violation of Terms of Service" or `account_deactivated`), Javis pauses **the whole card**: it does not carry on with the card's next account. Chat, chatbots, workflows and background work move to the next card of the Usage order, and the bell tells you once. The card runs again when you **Turn off** or **Remove** the locked account (the **⋯** button), or choose the card as the main model again. The pause is kept over a restart. For ChatGPT the breaker also holds the paths that call the ChatGPT plan directly outside chat: dictation, image vision, image generation and ChatGPT Live calls. While the card is paused they call no account of it and move on to the next option (another ear, another call path) or say plainly that the card is paused.
 
-**Underneath.** Each extra account has its own sign-in folder on the machine (under the Javis state folder, `accounts/<id>/codex`, `accounts/<id>/grok` or `accounts/<id>/claude`), and the CLI runs pointed at it (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`). Javis copies account 1's settings into it (the Codex config and the Javis hub profile, Grok's `config.toml`, Claude's `settings.json`); sign-ins are never copied.
+**Underneath.** Each extra account has its own sign-in folder on the machine (under the Javis state folder, `accounts/<id>/codex`, `accounts/<id>/grok` or `accounts/<id>/claude`), and the CLI runs pointed at it (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`). Javis copies account 1's settings into it (the Codex config and the Javis hub profile, Grok's `config.toml`, Claude's `settings.json`); sign-ins are never copied. From 09/12/2026 these folders can only be opened by the user running Javis (mode 700 on Linux and macOS), and `server/accounts/` never goes into git.
 
 **Limits to know:**
 
 - Switching account mid-conversation starts a fresh CLI thread for that turn, and Javis reloads the history.
-- Usage meters, image generation, voice and the ChatGPT paths that do not use the Codex CLI still use account 1.
-- Antigravity stays at one account (its token is in the OS keyring).
+- Usage meters, image generation, voice and the ChatGPT paths that do not use the Codex CLI still use account 1. When account 1 is turned off because it was locked, these paths still call it and get an error (dictation moves to another ear), but they never pause again the card that now runs on the other accounts.
+- Antigravity accepts extra accounts only on Linux: macOS and Windows keep a single Google sign-in in the machine's keyring.
 - A machine that was already set to an Anthropic API key on the Claude Code card has no account list there. For several Anthropic keys, add them to the **Anthropic (API)** card (section C).
 - On macOS, a Claude account counts as signed in once Javis saw the sign-in finish (the token lives in the Keychain).
+
+**Antigravity in particular (higher risk).** An extra Google account is added with its own sign-in command, run on Javis's Terminal page, and keeps its token in a file in its own folder (`accounts/<id>/agy`). Before adding one, know that:
+
+- Google's consumer-plan FAQ says automatic account rotation is not supported. Javis still lets you rotate, but that risk is yours to take.
+- The accounts all run from one machine, so when one is locked the others can easily follow. A second violation locks for good.
+- Only add Google accounts you can afford to lose Antigravity on. Never add your main account with your Gmail, Drive and photos.
+- When an account is locked, Javis pauses the whole Antigravity card by itself (the breaker above) and does not carry on with the next Google account. Your part: appeal through Google's email, then **Turn off** or **Remove** the locked account. To be safer, also turn off the other Google accounts and move background work to an API key card before you reopen the card.
 
 ### D2. Running out of quota during a chat turn (from 0.354.0)
 
@@ -398,6 +418,8 @@ Turn it up to make the model think harder before answering: more accurate, but s
 
 Each card remembers its own level together with its model. MAIN's Effort is the level shown on the chat composer's Effort chip; changing either one changes the other. An assistant (agent) with its own level keeps it.
 
+**The default is High** (since 29/11/2026): a newly connected card, the main chat, background work, Javis Core and an assistant with no level of its own all run at High. The default used to be Off (Medium for assistants), so many people who never opened this chip got weak answers. That update raised every saved Off to High once; if you pick Off again afterwards, Javis keeps it. A model without thinking levels still runs as Off.
+
 > **The global Reasoning box was removed in 0.351.0.** Before that the **◆ Reasoning** block had 4 buttons, Off, Low, Medium, High, applied to every engine at once. Now each provider has its own level, so moving MAIN to another provider no longer carries over a level that does not suit the new model.
 
 A few things to know:
@@ -440,7 +462,7 @@ Since 0.9.37, Javis's Claude engine runs **exclusively through the Claude Agent 
 This is the easiest thing to get wrong, so be clear about it:
 
 - **MAIN = Claude Code**: the strongest option. Native file reads and writes, shell commands, MCP calls, native skills, automatic loops, session resume. The mode that gets the most out of Javis OS.
-- **MAIN = ChatGPT OAuth (Codex)**: it can call the entire Connections store (the hub pushes them into Codex, local connections such as Zalo included), has Codex's own file tools, and uses skills through the router (Javis injects the skill list into the system prompt plus the `javis_use_skill` tool; Codex runs with cwd=brain so it reads `skills/<slug>/SKILL.md` directly). Codex additionally loads its OWN MCP registry (servers you registered with `codex mcp add`, visible in the collapsed "◆ Claude Code and Codex built-in connections" block on the Connections page), the same way the Claude engine uses Claude Code's native MCPs.
+- **MAIN = ChatGPT OAuth (Codex)**: it can call the entire Connections store (the hub pushes them into Codex, local connections such as Zalo included), has Codex's own file tools, and uses skills through the router (Javis injects the skill list into the system prompt plus the `javis_use_skill` tool; Codex runs with cwd=brain so it reads `skills/<slug>/SKILL.md` directly). Codex additionally loads its OWN MCP registry (servers you registered with `codex mcp add`, visible in the collapsed "◆ Claude Code and Codex built-in connections" block on the Apps page), the same way the Claude engine uses Claude Code's native MCPs.
 - **MAIN = OpenRouter / OpenAI (API) / Anthropic (API) / Gemini**: since version 0.9 all four call the Connections store through tool-call rounds, with vault file read/write tools and skill activation (`javis_use_skill`). **Background work also runs on these providers** (see section E). The remaining differences from Claude Code: no shell tool (Bash), no WebFetch, and no CLI session resume.
 
 The practical conclusion: for the fullest "working" Javis, keep the **Claude Code** card on top (MAIN). Move to an API provider when you want to try a specific model from another vendor, or to push background work onto a cheaper plan and spare your Claude quota.
@@ -503,7 +525,9 @@ Up to and including 0.42.1 there was a bug in exactly this place: only ChatGPT/C
 | **＋ Connect another provider (N)** | Bottom of the page | Show the N providers not yet connected, to sign in / paste a key |
 | **○ Not signed in** | Claude Code card | Claude Code is not connected on this machine |
 | **○ Claude Code not installed** | Claude Code card | The machine running Javis has no `claude` command; follow the install box on the card |
-| **Connect Claude** | Claude Code card (not connected) | Javis runs `claude setup-token` and shows a claude.ai sign-in link to get a long-lived token (lasts a year) |
+| **Connect Claude** | Claude Code card (not connected) | Step 1 is the full claude.ai sign-in (it carries the claude.ai connectors), step 2 a long-lived token that lasts a year as the backup. Mac: only the token part. Windows: only step 1. A Claude Code older than 2.1.126 is updated first |
+| **Use a token instead** | Claude Code card, when step 1 fails | Skips the claude.ai sign-in and gets the long-lived token (it runs, only without the claude.ai connectors) |
+| **Get the backup token** / **Later** | Claude Code card (signed in, no token) | Gets the long-lived token as the sign-in's backup; Later skips it and the card shows an amber reminder line |
 | **Confirm code** | Claude Code card, after clicking Connect Claude | Sends the code the claude.ai page gave you |
 | **Paste a token** / **Save token** | Claude Code card | Paste a token made with `claude setup-token` elsewhere (it starts with `sk-ant-oat01-`) and save it |
 | **Token ••••** | Claude Code card (connected on a token) | Runs on the long-lived token, with its expiry date and the days left |
@@ -536,7 +560,7 @@ Up to and including 0.42.1 there was a bug in exactly this place: only ChatGPT/C
 - **The model chip opens an empty list**: that provider could not return its model list yet, or has no models. Click **Re-check** or reconnect that provider, or add models in `settings.json` (under `model.catalog`). See [.env configuration](16-env-configuration.md).
 - **A provider is missing from the Usage order**: it is not connected (or Claude Code is not signed in). Press **＋ Connect another provider** at the bottom of the page.
 - **The model returns nothing**: retry, or pick another model with the model chip on the MAIN card. With the Anthropic API, the message also carries the reason (for example hitting max_tokens: say "continue" and the model writes on).
-- **The Connections page shows a yellow line saying the Main Model does not support tool calling**: since 0.9.270 **no bundled provider** triggers that line any more. Before that, Google Gemini was missing from the list and was misreported even though MCP through the hub worked normally. The yellow line now only guards unknown providers. Claude Code, OpenRouter, OpenAI, Anthropic API, Gemini and Groq all show GREEN cards; ChatGPT OAuth has its own green card noting that it runs through the Codex CLI.
+- **The Apps page shows a yellow line saying the Main Model does not support tool calling**: since 0.9.270 **no bundled provider** triggers that line any more. Before that, Google Gemini was missing from the list and was misreported even though MCP through the hub worked normally. The yellow line now only guards unknown providers. Claude Code, OpenRouter, OpenAI, Anthropic API, Gemini and Groq all show GREEN cards; ChatGPT OAuth has its own green card noting that it runs through the Codex CLI.
 
 - **A red banner reading "⚠ the claude brain lost its sign-in" on a machine that never had Claude**: fixed in 0.9.270. The brain status lights kept state in RAM with nobody clearing it, so a red light lit while Claude was the Main Model hung around forever after you switched to OpenRouter. The lights now only count brains you ACTUALLY selected (the Main Model, plus the background model when its provider is explicit), and clear as soon as you switch provider rather than waiting for the 10-minute sweep.
 - **Disconnecting (or removing the last key of) the provider that is MAIN**: that provider leaves the Usage order and the next card becomes MAIN so chat does not break. That is deliberate, not a fault.

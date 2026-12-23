@@ -18,7 +18,7 @@
 > Dùng cả ba cùng lúc cũng được, chúng không đụng nhau.
 
 Javis kết nối Zalo cá nhân bằng MCP của
-[`javis-zalo`](https://github.com/blogminhquy/javis-zalo), bản CLI Zalo riêng của Javis. Chỉ có
+[`javis-zalo`](https://git.javisos.com/javis-zalo), bản CLI Zalo riêng của Javis. Chỉ có
 một tiến trình MCP: đăng nhập QR, đọc hoặc tìm hội thoại và gửi tin qua các tool của nó.
 
 > `javis-zalo` dùng API Zalo không chính thức qua `zca-js`. Zalo không hỗ trợ cách
@@ -38,7 +38,7 @@ kết nối đã đăng nhập từ trước tự chuyển sang mà không phả
 
 ## Kết nối bằng QR
 
-1. Mở **Kết nối** → tìm **Zalo Agent MCP** → bấm **Kết nối**.
+1. Mở **Ứng dụng** → tìm **Zalo Agent MCP** → bấm **Kết nối**.
 2. Đọc cảnh báo rủi ro, nhập tên gợi nhớ nếu cần rồi bấm **Hiện mã QR**.
 3. Trong app Zalo trên điện thoại, mở trình quét QR và quét mã trên dashboard.
 4. Khi thẻ tài khoản xuất hiện trong phần **Đã kết nối**, kết nối đã sẵn sàng.
@@ -47,7 +47,7 @@ kết nối đã đăng nhập từ trước tự chuyển sang mà không phả
 
 Nút **Hướng dẫn trên GitHub** trong thẻ Zalo luôn mở trang tài liệu này:
 
-<https://github.com/blogminhquy/javis-os/blob/main/docs/12-zalo.md>
+<https://git.javisos.com/javis-os/blob/docs/12-zalo.md>
 
 ## Nhập tin cũ vào Hộp thư (từ 0.174.0)
 
@@ -69,7 +69,7 @@ Mới đăng nhập Zalo vào Javis thì Hộp thư chỉ có tin từ lúc bậ
 | `zalo_list_join_requests` | Ai đang xin vào một nhóm phải duyệt | Đọc |
 | `zalo_review_join_requests` | Duyệt hoặc từ chối người xin vào nhóm | Nguy hiểm |
 | `zalo_list_threads` | Liệt kê các cuộc chat đang có trong bộ đệm | Đọc |
-| `zalo_search_threads` | Tìm nhóm hoặc người theo tên | Đọc |
+| `zalo_search_threads` | Tìm nhóm hoặc người theo tên. Mỗi kết quả ghi cách khớp (`exact` đúng cả tên, `words` đúng nguyên chữ, `partial` chỉ một mẩu chữ) và `best` là cuộc chat duy nhất an toàn để gửi; không có `best` thì Javis hỏi lại (từ javis-zalo 1.15.0) | Đọc |
 | `zalo_get_labels` | Tag (thẻ phân loại) chủ gắn cho cuộc chat trong app Zalo, của một cuộc chat hoặc tất cả (từ javis-zalo 1.6.0) | Đọc |
 | `zalo_view_media` | Tải/mở ảnh, âm thanh hoặc video trên máy chủ (bộ não không thấy ảnh, xem `zalo_read_images` bên dưới) | Đọc |
 | `zalo_mark_read` | Đánh dấu đã xử lý đến một cursor | Ghi |
@@ -110,7 +110,7 @@ khi có tin (hoặc khi kết nối Zalo rớt, nối lại), và Javis chỉ đ
 - Khi mọi tài khoản đều tự báo và không có tin nào đang giữ, vòng đọc ngủ hẳn, không chạy theo nhịp
   nào. Nó chỉ thức khi có việc: `javis-zalo` báo có tin, tiến trình `javis-zalo` thoát (Javis đọc ngay
   một lượt, lượt đó dựng lại tiến trình), một bot nhận hay rời vị trí, một tài khoản được bật, hoặc một
-  kết nối được lưu ở trang Kết nối.
+  kết nối được lưu ở trang Ứng dụng.
 - Trong lúc có tin đang giữ (chờ khách nhắn xong, chờ chủ trả lời tay), vòng đọc chạy nhịp ngắn để
   nhả đúng giờ rồi ngủ lại. Việc đó không gọi `javis-zalo`.
 - Tắt cho cả máy: đặt biến môi trường `JAVIS_ZALO_PUSH=0` rồi khởi động lại Javis.
@@ -153,7 +153,7 @@ chỗ MCP chuẩn còn thiếu. Từ 0.73.0 chúng nằm trong gói **`javis.zal
 
 - **Quét QR Zalo xong là Javis mời cài gói**, qua đúng màn hình đồng ý của kho: liệt kê từng tệp
   mã, công tắc "chạy ngay" bật sẵn vì bạn vừa tự đấu Zalo. Bấm Cài là có đủ tool.
-- **Máy đã đấu Zalo từ trước** thì trang Kết nối hiện dải nhắc kèm nút **Cài gói đi kèm**.
+- **Máy đã đấu Zalo từ trước** thì trang Ứng dụng hiện dải nhắc kèm nút **Cài gói đi kèm**.
   Javis không bao giờ tự cài gói có mã mà không hỏi.
 - Kết nối Zalo, Hộp thư và chatbot Zalo vẫn ở trong app, chạy bình thường dù chưa cài gói. Thiếu
   gói thì chỉ thiếu các tool mở rộng.
@@ -289,7 +289,7 @@ Kết nối mới mặc định ở mức **Toàn quyền** để có thể dùn
 - **Ghi nháp**: thêm `zalo_mark_read`, vẫn chặn gửi tin.
 - **Toàn quyền**: cho phép gửi tin (`zalo_send_message`, `zalo_send_image`) và các tool tag người, ghi chú, nhắc hẹn, poll.
 
-Bạn đổi quyền trong menu của chip tài khoản ở trang **Kết nối**. Việc nền chạy ở chế độ
+Bạn đổi quyền trong menu của chip tài khoản ở trang **Ứng dụng**. Việc nền chạy ở chế độ
 giới hạn vẫn bị MCP Hub chặn gửi tin, dù tài khoản đang đặt Toàn quyền.
 
 ## Khác với tích hợp Zalo cũ
@@ -322,6 +322,6 @@ hỏi Javis; MCP có thể dùng `zalo_get_messages` cho tin đang đệm hoặc
 
 ## Tham khảo
 
-- [Repository `javis-zalo`](https://github.com/blogminhquy/javis-zalo)
+- [Repository `javis-zalo`](https://git.javisos.com/javis-zalo)
 - [zca-js](https://github.com/RFS-ADRENO/zca-js), thư viện nói chuyện với Zalo bên dưới
 - [Kết nối và phân quyền MCP trong Javis](09-mcp-va-so-lieu.md)

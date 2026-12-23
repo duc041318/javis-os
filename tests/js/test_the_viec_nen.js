@@ -111,17 +111,38 @@ check("chat-viec.js không có gạch dài", !/[\u2013\u2014]/.test(D("chat-viec
 // ---- 6. Loop và nhắc hẹn (0.64.49): nhãn theo loại, nút mở trang Việc định kỳ ----
 m = msgGia("x");
 V.ve(m, { kind: "loop", status: "done", title: "Quét đơn" });
-check("loop: nhãn riêng 'Vòng lặp vừa chạy'", m._bubble._html.indexOf("Vòng lặp vừa chạy") !== -1, m._bubble._html);
+// 2026-12-02: a finished loop or reminder folds to a strip with an icon; its kind is the strip's spoken name.
+check("a finished loop names its kind on the strip", m._bubble._html.indexOf('aria-label="Vòng lặp: Quét đơn"') !== -1, m._bubble._html);
 check("loop: nút mở trang Việc định kỳ", /data-trang="selfimprove"/.test(m._bubble._html) && m._bubble._html.indexOf("Việc định kỳ") !== -1);
 m = msgGia("x");
 V.ve(m, { kind: "reminder", status: "done", title: "Uống nước" });
-check("nhắc hẹn: nhãn 'Nhắc hẹn'", m._bubble._html.indexOf(">Nhắc hẹn<") !== -1, m._bubble._html);
+check("a finished reminder names its kind on the strip", m._bubble._html.indexOf('aria-label="Nhắc hẹn: Uống nước"') !== -1, m._bubble._html);
 m = msgGia("x");
 V.ve(m, { kind: "task", status: "done", title: "a" });
 check("việc Kanban: nút vẫn mở trang Việc", /data-trang="kanban"/.test(m._bubble._html));
 m = msgGia("x");
 V.ve(m, { kind: "loop", status: "timeout", title: "a" });
 check("loại không có nhãn riêng thì rơi về nhãn chung", m._bubble._html.indexOf("Việc nền quá giờ") !== -1);
+
+// ---- 7. Unverified acceptance state on done and review task cards ----
+r = V.tach('<!-- JAVIS_VIEC: {"kind":"task","status":"review","title":"Draft","id":"t9","acceptance_check":"unverified"} -->\nBody');
+check("tach preserves acceptance_check when present", r.viec && r.viec.status === "review" && r.viec.acceptance_check === "unverified");
+global.ic = (name) => "<ic:" + name + ">";
+try {
+  m = msgGia("<p>Body</p>");
+  V.ve(m, { kind: "task", status: "done", title: "Draft", id: "t9", acceptance_check: "unverified" });
+  check("unverified done card sets viec-unverified, warning icon, and unverified label",
+    m.classList.contains("viec-done") && m.classList.contains("viec-unverified")
+    && m._bubble._html.includes("<ic:triangle-alert>") && m._bubble._html.includes(VI["viec.st_unverified"]));
+  m = msgGia("<p>Body</p>");
+  V.ve(m, { kind: "task", status: "review", title: "Draft", id: "t10", acceptance_check: "unverified" });
+  check("unverified review card sets viec-review, viec-unverified, and warning label",
+    m.classList.contains("viec-review") && m.classList.contains("viec-unverified")
+    && m._bubble._html.includes("<ic:triangle-alert>") && m._bubble._html.includes(VI["viec.st_unverified"]));
+  m = msgGia("<p>Body</p>");
+  V.ve(m, { kind: "task", status: "done", title: "Ok", id: "t11", acceptance_check: "ai" });
+  check("verified done card does not get viec-unverified", !m.classList.contains("viec-unverified") && m._bubble._html.includes(VI["viec.st_done"]));
+} finally { delete global.ic; }
 
 if (fails.length) { console.log("\n" + fails.length + " FAIL"); process.exit(1); }
 console.log("\nTất cả ok");

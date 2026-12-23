@@ -15,12 +15,12 @@ Javis OS 把 **Claude、ChatGPT、Gemini、Grok** 以及你选择的模型，变
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e)](../../../LICENSE)
 [![Last commit](https://img.shields.io/github/last-commit/blogminhquy/javis-os?color=f97316)](https://github.com/blogminhquy/javis-os/commits/main)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab?logo=python&logoColor=white)](../../../requirements.txt)
-[![Docker](https://img.shields.io/badge/docker-ghcr.io-2496ed?logo=docker&logoColor=white)](https://github.com/blogminhquy/javis-os/pkgs/container/javis-os)
+[![Docker](https://img.shields.io/badge/docker-git.javisos.com-2496ed?logo=docker&logoColor=white)](https://git.javisos.com/)
 [![MCP](https://img.shields.io/badge/tools-Model%20Context%20Protocol-8b5cf6)](https://modelcontextprotocol.io)
 
 <!-- flags:start -->
 <p align="center">
-<b>🌐 提供 12 种语言</b><br><br>
+<b>🌐 提供 13 种语言</b><br><br>
 <a href="../../../README.md"><img src="../../assets/flags/gb.svg" width="30" alt="English" title="English"></a>
 <a href="../vi/README.md"><img src="../../assets/flags/vn.svg" width="30" alt="Tiếng Việt" title="Tiếng Việt"></a>
 <img src="../../assets/flags/cn.svg" width="30" alt="简体中文" title="简体中文">
@@ -33,10 +33,11 @@ Javis OS 把 **Claude、ChatGPT、Gemini、Grok** 以及你选择的模型，变
 <a href="../de/README.md"><img src="../../assets/flags/de.svg" width="30" alt="Deutsch" title="Deutsch"></a>
 <a href="../fr/README.md"><img src="../../assets/flags/fr.svg" width="30" alt="Français" title="Français"></a>
 <a href="../id/README.md"><img src="../../assets/flags/id.svg" width="30" alt="Bahasa Indonesia" title="Bahasa Indonesia"></a>
+<a href="../tr/README.md"><img src="../../assets/flags/tr.svg" width="30" alt="Türkçe" title="Türkçe"></a>
 </p>
 <!-- flags:end -->
 
-[🇬🇧 English](../../../README.md) · [🇻🇳 Tiếng Việt](../vi/README.md) · 🇨🇳 **简体中文** · [🇪🇸 Español](../es/README.md) · [🇯🇵 日本語](../ja/README.md) · [🇮🇳 हिन्दी](../hi/README.md) · [🇧🇷 Português](../pt-BR/README.md) · [🇰🇷 한국어](../ko/README.md) · [🇷🇺 Русский](../ru/README.md) · [🇩🇪 Deutsch](../de/README.md) · [🇫🇷 Français](../fr/README.md) · [🇮🇩 Bahasa Indonesia](../id/README.md) · [🌍 帮助翻译](../../../CONTRIBUTING.md#translations)
+[🇬🇧 English](../../../README.md) · [🇻🇳 Tiếng Việt](../vi/README.md) · 🇨🇳 **简体中文** · [🇪🇸 Español](../es/README.md) · [🇯🇵 日本語](../ja/README.md) · [🇮🇳 हिन्दी](../hi/README.md) · [🇧🇷 Português](../pt-BR/README.md) · [🇰🇷 한국어](../ko/README.md) · [🇷🇺 Русский](../ru/README.md) · [🇩🇪 Deutsch](../de/README.md) · [🇫🇷 Français](../fr/README.md) · [🇮🇩 Bahasa Indonesia](../id/README.md) · [🇹🇷 Türkçe](../tr/README.md) · [🌍 帮助翻译](../../../CONTRIBUTING.md#translations)
 
 [快速开始](#-快速开始) · [为什么选择 Javis](#-为什么选择-javis) · [大脑](#-12-种大脑一套工具) · [功能](#-功能特性) · [安装](#-安装) · [文档](../../../docs/en/README.md) · [支持](#-支持-javis-os)
 
@@ -56,9 +57,9 @@ Javis OS 把 **Claude、ChatGPT、Gemini、Grok** 以及你选择的模型，变
 
 | 机器 | 一条命令装好一切 |
 |---|---|
-| **Linux / macOS** | `git clone https://github.com/blogminhquy/javis-os.git javis && cd javis && chmod +x install.sh && ./install.sh` |
-| **Windows** | `git clone https://github.com/blogminhquy/javis-os.git javis; cd javis; powershell -ExecutionPolicy Bypass -File install.ps1` |
-| **Docker** | `curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml && docker compose up -d` |
+| **Linux / macOS** | `git clone https://git.javisos.com/javis-os.git javis && cd javis && chmod +x install.sh && ./install.sh` |
+| **Windows** | `git clone https://git.javisos.com/javis-os.git javis; cd javis; powershell -ExecutionPolicy Bypass -File install.ps1` |
+| **Docker** | `curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml && docker compose up -d` |
 
 然后打开 **http://localhost:7777**。安装程序会配置好 Python、四个订阅制 CLI 大脑（`claude`、`codex`、`agy`、`grok`）以及 `.env`，随后启动服务器。每个大脑都在**仪表盘的 Models（模型）页面**上登录，无需再敲命令。
 
@@ -151,7 +152,7 @@ Javis OS **不是**聊天机器人。它是一个运行在你自己的机器或 
 每个大脑都可以调用你已连接的 MCP 服务器、读写 Brain、运行 Skill、排入 Kanban 任务，以及创建 Agent、Workflow、Loop 和提醒。CLI 引擎还额外能运行 **shell 命令**、**抓取和搜索网页**，以及**启动并行的子 Agent**。
 
 > [!WARNING]
-> **让订阅账号运行后台任务之前的提示。** Anthropic 将 Claude Pro/Max 限定为 Claude Code 的**普通个人使用**。持续的后台执行（Loop、提醒、Kanban 任务、聊天机器人）、在 VPS 上运行，或多人共用一个账号，都超出了这个范围，因此存在账号**被锁定**的风险，不过到目前为止 Javis 尚未收到任何此类案例。如果你遇到了，请通过 [Issues](https://github.com/blogminhquy/javis-os/issues/new/choose) 告诉开发者。Javis 从不读取你的登录令牌：它运行的是真正的 `claude` 程序，但这并不能让全天候的后台使用变得合规。稳妥起见，请在 Models 页面把 Claude Code 设置为使用 **API key** 运行，或把**后台任务模型**指向其他提供商。同样的注意事项也适用于 xAI 订阅。参见 `server/claude_auth.py`。
+> **让订阅账号运行后台任务之前的提示。** Anthropic 将 Claude Pro/Max 限定为 Claude Code 的**普通个人使用**。持续的后台执行（Loop、提醒、Kanban 任务、聊天机器人）、在 VPS 上运行，或多人共用一个账号，都超出了这个范围，因此存在账号**被锁定**的风险，不过到目前为止 Javis 尚未收到任何此类案例。如果你遇到了，请通过 [Issues](https://git.javisos.com/javis-os/issues/new) 告诉开发者。Javis 从不读取你的登录令牌：它运行的是真正的 `claude` 程序，但这并不能让全天候的后台使用变得合规。稳妥起见，请在 Models 页面把 Claude Code 设置为使用 **API key** 运行，或把**后台任务模型**指向其他提供商。同样的注意事项也适用于 xAI 订阅。参见 `server/claude_auth.py`。
 
 ---
 
@@ -282,7 +283,7 @@ https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.hosti
 ```bash
 # Docker required (don't have it?  curl -fsSL https://get.docker.com | sh)
 mkdir javis && cd javis
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
 
 docker compose run --rm javis claude auth login --claudeai   # sign in to Claude once (optional)
 docker compose up -d                                          # pull the image and run
@@ -298,7 +299,7 @@ docker compose up -d                                          # pull the image a
 <summary><b>方式三：Linux 或 macOS，不使用 Docker</b></summary>
 
 ```bash
-git clone https://github.com/blogminhquy/javis-os.git javis && cd javis
+git clone https://git.javisos.com/javis-os.git javis && cd javis
 chmod +x install.sh && ./install.sh
 ```
 
@@ -312,7 +313,7 @@ chmod +x install.sh && ./install.sh
 <summary><b>方式四：Windows（个人电脑）</b></summary>
 
 ```powershell
-git clone https://github.com/blogminhquy/javis-os.git javis; cd javis
+git clone https://git.javisos.com/javis-os.git javis; cd javis
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
@@ -349,7 +350,7 @@ Dashboard:                             http://localhost:7777
 1. **管理员账号**：公开运行时必须设置，用来阻止陌生人进入。
 2. **选择一个大脑**：用订阅账号登录一次，或粘贴一个 API key。Claude Code 卡片上有一个 **"Runs on"** 开关，可在你已登录的订阅和 Anthropic API key 之间切换。
 3. **选择一个模型**：以后切换提供商不会损失任何功能（shell 命令除外，只有 CLI 引擎才有）。
-4. **接入连接**（可选）：打开 **Connections（连接）**，选择一个服务，粘贴 key 或扫描二维码。之后 Javis 就会基于其中的真实数据进行汇报。
+4. **接入连接**（可选）：打开 **Apps**，选择一个服务，粘贴 key 或扫描二维码。之后 Javis 就会基于其中的真实数据进行汇报。
 
 ---
 
@@ -363,7 +364,7 @@ Dashboard:                             http://localhost:7777
 | **Code** | Terminal, Coding | [代码终端](../../../docs/en/27-code-terminal.md) |
 | **Capabilities** | Partners（Agent 和 Workflow）, Chatbot, Skills, Plugins | [Agent 与 Workflow](../../../docs/en/07-agents-and-workflows.md) · [聊天机器人](../../../docs/en/25-chatbots.md) · [客户对话](../../../docs/en/28-customer-conversations.md) · [Skill](../../../docs/en/06-skills.md) · [Plugin](../../../docs/en/20-plugins.md) |
 | **Work** | Tasks, Scheduled | [任务（Kanban）](../../../docs/en/21-kanban-work.md) · [周期任务与提醒](../../../docs/en/08-recurring-jobs.md) |
-| **Connections** | Connections, Javis Store, Channels, Models | [连接与业务数据](../../../docs/en/09-connections-and-business-data.md) · [Telegram](../../../docs/en/11-telegram.md) · [Zalo](../../../docs/en/12-zalo-agent-mcp.md) · [模型与引擎](../../../docs/en/10-models-and-engines.md) |
+| **Connections** | Apps, Javis Store, Channels, Models | [连接与业务数据](../../../docs/en/09-connections-and-business-data.md) · [Telegram](../../../docs/en/11-telegram.md) · [Zalo](../../../docs/en/12-zalo-agent-mcp.md) · [模型与引擎](../../../docs/en/10-models-and-engines.md) |
 | **System** | Settings, Share links, Account | [入门](../../../docs/en/01-getting-started.md) · [安全与账号](../../../docs/en/14-security-and-accounts.md) · [用量与费用](../../../docs/en/23-usage-and-cost.md) · [Javis CLI](../../../docs/en/24-cli.md) |
 
 更多：[Second Brain：记忆、Wiki 和 INGEST](../../../docs/en/13-second-brain.md) · [GitHub 备份](../../../docs/en/18-github-backup.md) · [笔记中的任务与 Dataview](../../../docs/en/19-tasks-and-dataview.md) · [品牌定制与自定义域名](../../../docs/en/15-branding-and-domains.md) · [故障排查](../../../docs/en/17-troubleshooting.md)
@@ -475,7 +476,7 @@ javis-os/
 | [ARCHITECTURE.md](../../../ARCHITECTURE.md) | 各部分如何协同工作，以及服务器模块地图 |
 | [docs/dev/GLOSSARY.md](../../../docs/dev/GLOSSARY.md) | 代码库是用越南语编写的：这里解释诸如 `nhac_hen`（提醒）之类的名称 |
 | [docs/dev/adding-a-language.md](../../../docs/dev/adding-a-language.md) | 一步步把 Javis 翻译成你的语言 |
-| [Issue 模板](https://github.com/blogminhquy/javis-os/issues/new/choose) | Bug 报告、功能请求、翻译意向 |
+| [Issue 模板](https://git.javisos.com/javis-os/issues/new) | Bug 报告、功能请求、翻译意向 |
 
 请遵守[行为准则](../../../CODE_OF_CONDUCT.md)，并按照 [SECURITY.md](../../../SECURITY.md) 中的说明私下报告安全问题。
 
@@ -509,6 +510,7 @@ Javis OS 免费且开源，目前仍是一个人在写代码、支付测试服�
 
 <div align="center">
 <br>
+<a href="https://nguyenminhquy.com"><img src="../../assets/author.webp" width="96" height="96" alt="Minh Quý"></a><br>
 <b><a href="https://javisos.com">javisos.com</a></b><br>
-由 <b><a href="https://minhquy.vn">Minh Quý</a></b> 在越南用 ☕ 制作
+由 <b><a href="https://nguyenminhquy.com">Minh Quý</a></b> 在越南用 ☕ 制作
 </div>

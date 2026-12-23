@@ -11,9 +11,9 @@ Một Bot chuyên trách trả lời được khách nhắn vào **WeChat Offici
 | **Official Account** (tài liệu này) | Mọi người dùng WeChat đã theo dõi tài khoản | Tài khoản đã xác minh, tên miền công khai | Có, kênh **WeChat** |
 | **WeChat ClawBot** (iLink Bot API của Tencent, 2026) | Chỉ đúng người quét mã QR | Một nick WeChat cá nhân | Chưa. Đây là trợ lý riêng, không phải kênh khách hàng |
 | **WeCom, Chăm sóc khách hàng** | Người dùng WeChat bấm vào link của doanh nghiệp | Doanh nghiệp WeCom đã xác minh | Chưa |
-| Nick cá nhân qua công cụ không chính thức | Ai cũng nhắn được | Phần mềm lách giao thức | Không. Trái điều khoản WeChat, nick dễ bị khoá |
+| Nick cá nhân qua công cụ không chính thức | Ai cũng nhắn được | Phần mềm lách giao thức | Không có trong lõi: trái điều khoản WeChat, nick dễ bị khoá. Ai chấp nhận rủi ro thì cài gói **WeChat cá nhân** ở Kho cài đặt (đăng nhập bằng quét QR, [hướng dẫn](https://git.javisos.com/javis-store/blob/huong-dan/wechat-ca-nhan.md)) |
 
-Chatbot là để KHÁCH nhắn vào, nên chỉ Official Account hợp việc. Javis đi qua API chính thức của WeChat (`api.weixin.qq.com`).
+Chatbot là để KHÁCH nhắn vào, nên trong các đường chính thức chỉ Official Account hợp việc. Javis đi qua API chính thức của WeChat (`api.weixin.qq.com`).
 
 | | WeChat Official Account |
 |---|---|
@@ -76,7 +76,7 @@ Javis siết thêm hai điều: yêu cầu nào có thời điểm cũ hơn 15 p
 - **5 giây:** WeChat đòi máy chủ trả lời trong 5 giây, mà một lượt của Agent thường lâu hơn. Nên Javis báo "đã nhận" ngay rồi gửi câu trả lời sau qua API tin chăm sóc khách hàng. Khách vẫn thấy câu trả lời như thường.
 - **48 giờ:** quá 48 giờ kể từ tin cuối của khách thì không gửi được nữa. Khách nhắn lại là mở lại.
 - **Số tin sau mỗi tin của khách có hạn.** Javis gộp câu trả lời vào ít tin nhất có thể; trả lời rất dài bị chia nhiều tin thì có thể chạm trần.
-- **Sự kiện** theo dõi, bấm menu, quét mã không mở lượt trả lời. Bot chỉ trả lời khi khách nhắn.
+- **Nút menu:** khách bấm một nút menu loại "click" thì bot nhận như một tin nhắn, kèm mã của nút (ví dụ `[The user tapped the WeChat menu button: NY_PRICE]`). Nên đặt mã dễ hiểu, hoặc ghi trong hướng dẫn của bot mỗi mã nghĩa là gì. Các sự kiện khác (theo dõi, nút menu mở đường link, quét mã) không mở lượt trả lời. Tin chăm sóc khách hàng không gửi được ghim vị trí, nên nút "địa chỉ" chỉ trả lời được bằng chữ kèm link bản đồ.
 
 ## 7. Khi bot im lặng
 

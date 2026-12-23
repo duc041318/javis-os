@@ -73,8 +73,10 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
+import child_env
 import localefmt
-from claude_cli import _home_dir, _no_window, tim_binary
+import own_writes
+from claude_cli import _home_dir, _no_window, _yield_cpu, tim_binary
 
 try:                       # Python 3.11+ có sẵn; đọc TOML, KHÔNG ghi được.
     import tomllib
@@ -104,7 +106,8 @@ LENH_CAI_WIN = "irm https://x.ai/cli/install.ps1 | iex"
 # chặn. Thêm tên mới vào đây phải kiểm là Grok thật sự có tool đó (test_grok_cli canh).
 _LUAT_CHAN = {
     # suggest: CHỈ ĐỌC. Chặn cả ghi file lẫn lệnh máy.
-    "suggest": ("Write(*)", "Edit(*)", "Bash(*)"),
+    # `**` as well (2026-12-23): Grok's guide says `*` in a path rule may stop at a folder.
+    "suggest": ("Write(*)", "Edit(*)", "Bash(*)", "Write(**)", "Edit(**)"),
     # auto: ghi file nháp được, KHÔNG chạy lệnh máy.
     "auto": ("Bash(*)",),
     # full: không chặn gì ở tầng CLI.
@@ -170,7 +173,7 @@ def _mark_env(env, tag):
         return env
 
 
-def _moi_truong(home=None) -> dict:
+def _grok_env(home=None) -> dict:
     """Môi trường cho một lượt chạy `grok`: kế thừa của server, tắt bộ tự cập nhật.
 
     Vì sao phải tắt: Javis chạy `grok` headless trên VPS và trong container. Bộ tự cập nhật của
@@ -182,7 +185,7 @@ def _moi_truong(home=None) -> dict:
     trường thì bản nào cũng nhận hoặc lặng lẽ bỏ qua - không bao giờ làm CLI thoát lỗi. Hai lớp
     phủ cho nhau.
     """
-    env = dict(os.environ)
+    env = child_env.for_engine()   # the server's environment without Javis's own secrets (after Harness2#37)
     env.setdefault("GROK_DISABLE_AUTOUPDATER", "1")
     if home:
         env["GROK_HOME"] = str(home)   # an extra Grok account's folder (plan_accounts, 0.353.0)
@@ -213,7 +216,7 @@ def _help_text() -> str:
         # bàn phím vô hình ăn trọn timeout (cùng bài học với `agy`, 2026-08-30).
         r = subprocess.run([cli, "--help"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=20, creationflags=_no_window(),
-                           env=_moi_truong(), stdin=subprocess.DEVNULL)
+                           env=_grok_env(), stdin=subprocess.DEVNULL)
         txt = (r.stdout or "") + "\n" + (r.stderr or "")
     except Exception:
         txt = ""
@@ -288,8 +291,70 @@ def permission_cho_mode(mode: Optional[str]) -> list:
     return args
 
 
-# Kept only when the CLI build lacks `--permission-mode` (see `GrokCLI.turn_cap`).
+# A run of the owner's below Full access with the hub at hand (2026-12-23, `hub_only`): its file work goes through the hub
+# (javis_read_file, javis_write_file...) at the level of the run. The rule names and `**` come from Grok's
+# published guide (permissions, headless mode), where `*` alone may not cross a folder; they were not run on a real CLI.
+# A build that does not know the Read rule says so and refuses the whole turn: `query` then drops that rule and asks again.
+HUB_ONLY_DENY = ("Read(*)", "Read(**)", "Write(*)", "Write(**)", "Edit(*)", "Edit(**)")
+HUB_ONLY_RULE = ("\n\n# === TOOLS FOR THIS MESSAGE ===\nThis message runs below Full access (a later one may not): "
+                 "your own file tools and terminal are refused. For the brain's files use the tools of the Javis MCP server: javis_read_file, "
+                 "javis_list_dir, javis_search_files, javis_write_file. A refusal is a permission rule, not a broken "
+                 "tool: do not try the same step another way now.")
+_UNKNOWN_RULE_RE = re.compile(r"unsupported tool prefix:?\s*[\"'`]?(\w+)", re.I)
+_unknown_rules: set = set()          # rule names this machine's Grok refused, for the life of the server
+
+
+def hub_only(g, on: bool = True):
+    """Turn the restricted level above on or off for this GrokCLI. Call it after `extra_deny` is set."""
+    g.hub_only = bool(on)
+    kept = tuple(r for r in (getattr(g, "extra_deny", ()) or ()) if r not in HUB_ONLY_DENY)
+    g.extra_deny = kept + (HUB_ONLY_DENY if on else ())
+    return g
+
+
+def permission_no_tools() -> list:
+    """Flags for a turn that must run no native tool at all (the member chat, 2026-12-15).
+
+    `permission_cho_mode` passes `bypassPermissions` whenever the build has `--permission-mode`, but the deny rules only
+    when it also has `--deny`; on a build with the first and not the second that approves every native tool, Bash
+    included. Here bypass goes only together with the full read-only deny list. Without `--deny` no approval flag is
+    passed: the CLI then asks before a native tool, which a headless run cannot answer, so nothing runs; the turn waits
+    until `GrokCLI.turn_cap` and the caller's tripwire stops it at the first tool call. Not measured on a real CLI
+    build without `--deny` (none is known to exist): whether it reports the tool call before it asks."""
+    if co_co("--deny"):
+        return permission_cho_mode("suggest")
+    return []
+
+
+# Kept when the CLI build lacks `--permission-mode`, and for a no-tools turn on a build without `--deny`
+# (see `GrokCLI.turn_cap`).
 NO_PERMISSION_FLAG_CAP = 900.0
+
+
+# Grok's own web tools, refused on top of the read-only level in a turn that may not reach the web.
+WEB_DENY = ("WebFetch(*)", "WebSearch(*)")
+
+
+# Event types that mean a tool ran or is about to. The lists a CLI prints at start (`available_commands`, `tools`) are not.
+_TOOL_EVENT_RE = re.compile(r"^tool(?!s)|tool.?(call|use|result|output|start|exec)|(function|mcp).?call|command.?exec", re.I)
+# Told to the model of a background turn that `aux_engine.strip_tools` makes text-only.
+NO_TOOLS_RULE = "\n\nYou have no tools in this turn. Do not call anything: answer with text only."
+
+
+def text_only(g):
+    """Put a GrokCLI in text-only mode: the read-only deny list, its web tools refused, and the tripwire of
+    `GrokCLI.query`. For a turn that carries a stranger's words (a customer bot, another account, the judge of a group).
+    Grok has no measured switch that takes ALL its tools away: a read may still run before the tripwire stops the turn,
+    but nothing the turn wrote is kept."""
+    hub_only(g, False)          # the tripwire holds the turn, and it has no second ask for a build without the Read rule
+    g.mode = "suggest"
+    g.no_tools = True
+    g.extra_deny = tuple(dict.fromkeys(tuple(getattr(g, "extra_deny", ()) or ()) + WEB_DENY))
+    return g
+
+
+def tripped_error(tool: str) -> str:
+    return f"Grok Build reached for a tool ({str(tool)[:60]}); the turn was stopped."
 
 
 def turn_cap_seconds() -> float:
@@ -447,15 +512,76 @@ def ghi_mcp_settings(vault_root, hub: Optional[dict]) -> Optional[str]:
         else:
             cu.pop("mcp_servers", None)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(_toml_dump(cu), encoding="utf-8")
-        try:
-            os.chmod(p, 0o600)   # chứa hub token
-        except Exception:
-            pass
+        # Issue 1950: the server's own write, so a gated team step running meanwhile is not blamed for it.
+        with own_writes.server_write(p):
+            p.write_text(_toml_dump(cu), encoding="utf-8")
+            try:
+                os.chmod(p, 0o600)   # chứa hub token
+            except Exception:
+                pass
         return str(p)
     except Exception as e:
         print(f"[grok mcp settings] {e}", file=sys.stderr)
         return None
+
+
+def _home_server_names() -> Optional[list]:
+    """Names of the MCP servers in the owner's own Grok config (GROK_HOME or ~/.grok), which `grok` loads by itself.
+    None when that file exists but cannot be read here (syntax `tomllib` does not know yet, for one): `grok` may still
+    load servers from it, so a caller that needs the list must treat None as unknown, never as "none"."""
+    ok, d = _doc_toml_ky(_grok_home() / "config.toml")
+    if not ok or not isinstance(d, dict):
+        return None
+    servers = d.get("mcp_servers")
+    if servers is None:
+        return []
+    return [str(k) for k in servers] if isinstance(servers, dict) else None
+
+
+def write_member_config(folder, hub: Optional[dict], server: str, home: Optional[list] = None) -> Optional[str]:
+    """`<folder>/.grok/config.toml` for one turn of an account given Grok Build's own tools (engine_grants.py, D8):
+    `server` (engine_grants.GROK_HUB_SERVER) is that turn's hub entry (or a server with no tools), and every server of
+    the owner's own Grok config, "javis" included, is named again as a server with no tools, so the folder's config
+    stands over the owner's servers if Grok lets a folder's server replace a HOME one of the same name (not measured on
+    a real CLI: main._grok_member_granted_stream also stops the turn at any tool that is not the account's). Written
+    whole, never merged. None when not written, and when the owner's config cannot be read (`_home_server_names` None):
+    its servers could not be masked. `home`: that list, already read by the caller; None reads it here."""
+    empty = {"command": sys.executable, "args": ["-I", str(Path(__file__).resolve().with_name("mcp_null_server.py"))]}
+    names = _home_server_names() if home is None else home
+    if names is None:
+        print("[grok member config] the owner's Grok config cannot be read; not written", file=sys.stderr)
+        return None
+    # Names compared the way engine_grants.grok_step_ok compares them (case and separators ignored): an owner server
+    # named like `server` would stand beside or over the turn's own, and grok_step_ok refuses every hub step then, so
+    # the turn's server gets no tools either.
+    from engine_grants import _norm
+    clash = any(_norm(name) == _norm(server) for name in names)
+    servers = {name: dict(empty) for name in names if name != server}
+    servers[server] = dict(hub) if hub and not clash else dict(empty)
+    try:
+        p = mcp_config_path(folder)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with own_writes.server_write(p):
+            p.write_text(_toml_dump({"mcp_servers": servers}), encoding="utf-8")
+            try:
+                os.chmod(p, 0o600)   # carries the turn's key
+            except Exception:
+                pass
+        return str(p)
+    except Exception as e:  # noqa: BLE001
+        print(f"[grok member config] {e}", file=sys.stderr)
+        return None
+
+
+def mask_home_servers(folder) -> Optional[str]:
+    """For a text-only turn (`text_only`): name every MCP server of the owner's own Grok config again in the turn's
+    folder, as a server with no tools. The tripwire stops a call to one too, but only once it has begun. None when the
+    owner has no such server, or when that config cannot be read: then the tripwire is all there is."""
+    names = _home_server_names()
+    if not names:
+        return None
+    from engine_grants import GROK_HUB_SERVER
+    return write_member_config(folder, None, GROK_HUB_SERVER, names)
 
 
 def trang_thai_mcp(vault_root) -> dict:
@@ -823,7 +949,7 @@ def login_start(cho_giay: float = 30.0, home=None) -> dict:
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="replace", bufsize=1, creationflags=_no_window(),
-                                env=_moi_truong(home), start_new_session=(os.name != "nt"))
+                                env=_grok_env(home), start_new_session=(os.name != "nt"))
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     from collections import deque
@@ -909,7 +1035,7 @@ def logout() -> dict:
     try:
         r = subprocess.run([cli, "logout"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=30, creationflags=_no_window(),
-                           env=_moi_truong(), stdin=subprocess.DEVNULL)
+                           env=_grok_env(), stdin=subprocess.DEVNULL)
     except Exception as e:
         return {"ok": False, "error": f"{type(e).__name__}: {e}"}
     if r.returncode != 0:
@@ -933,7 +1059,7 @@ def list_models() -> Optional[list]:
         try:
             r = subprocess.run([cli, "models", "--json"], capture_output=True, text=True,
                                encoding="utf-8", errors="replace", timeout=20,
-                               creationflags=_no_window(), env=_moi_truong(),
+                               creationflags=_no_window(), env=_grok_env(),
                                stdin=subprocess.DEVNULL)
             if r.returncode == 0:
                 d = json.loads((r.stdout or "").strip() or "[]")
@@ -1063,6 +1189,9 @@ class GrokCLI:
     nơi gọi (chat dashboard, Telegram, việc nền) không phải biết đây là engine nào.
     """
 
+    # Runs below the web server's CPU priority (cpu_yield.py). A voice call turns this off: its answer is spoken live.
+    yield_cpu = True
+
     def __init__(self, cwd: Optional[str] = None, tag: str = "chat", model: Optional[str] = None,
                  instructions: Optional[str] = None):
         self.cli_path = find_grok_cli()
@@ -1084,11 +1213,47 @@ class GrokCLI:
         self.timeout = turn_cap_seconds()
         # Folder of an extra Grok account (plan_accounts.use, 0.353.0). None = account 1 (~/.grok).
         self.grok_home = None
+        self._proc = None               # the running `grok` process of this turn, for `stop`
+        self._stopped = False
+        # True = the turn runs no native tool at all (`permission_no_tools`), whatever `mode` says.
+        self.no_tools = False
+        # The tool a `no_tools` turn reached for, "" when it reached for none (`query`).
+        self.tripped = ""
+        # More `--deny` rules on top of the mode's own (a granted member turn adds the web tools, engine_grants.py).
+        self.extra_deny = ()
+        # Below Full access with the hub at hand: see HUB_ONLY_DENY.
+        self.hub_only = False
+
+    def stop(self) -> None:
+        """End this turn's `grok` process (and its children) now. A turn stopped before it started never starts.
+        Used by the tripwire of a turn that must not use Grok's own tools (main._grok_member_stream)."""
+        self._stopped = True
+        self._kill()
+
+    def _kill(self) -> None:
+        """End the running process, if any; the next `query` still runs."""
+        proc = self._proc
+        if proc is None or proc.poll() is not None:
+            return
+        try:
+            if os.name != "nt":
+                import signal as _signal
+                if os.getpgid(proc.pid) == proc.pid:
+                    os.killpg(proc.pid, _signal.SIGKILL)
+                    return
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
 
     def turn_cap(self) -> float:
         """The cap this turn really runs under, in seconds; 0 = none."""
         if self.timeout and self.timeout > 0:
             return float(self.timeout)
+        if self.no_tools and not co_co("--deny"):
+            return NO_PERMISSION_FLAG_CAP          # no approval flag passed: a tool request waits for an answer
         return 0.0 if co_co("--permission-mode") else NO_PERMISSION_FLAG_CAP
 
     def is_available(self) -> bool:
@@ -1100,7 +1265,11 @@ class GrokCLI:
         args = [self.cli_path]
         if self.model and co_co("--model"):
             args += ["--model", self.model]
-        args += permission_cho_mode(self.mode)
+        args += permission_no_tools() if self.no_tools else permission_cho_mode(self.mode)
+        if self.extra_deny and co_co("--deny"):
+            for r in self.extra_deny:
+                if str(r).split("(")[0] not in _unknown_rules:
+                    args += ["--deny", str(r)]
         args += co_effort(self.effort)
         if self.max_turns and co_co("--max-turns"):
             args += ["--max-turns", str(int(self.max_turns))]
@@ -1127,6 +1296,67 @@ class GrokCLI:
         return args
 
     async def query(self, prompt: str) -> AsyncIterator[dict]:
+        """One turn, as events {delta, tool_call, usage, final, error}.
+
+        A `no_tools` turn is held until it ends. The first event about a tool (`_TOOL_EVENT_RE`) ends the process and
+        drops what the turn wrote, so nothing a native tool read reaches the answer: only an error comes out, and
+        `tripped` names the tool. For the same reason its answer is only ever the text events: a plain line, or text
+        found in events Javis does not know, is not used, and the second try keeps the stream, where a tool can be
+        seen. Not measured on a real CLI: whether Grok reports a native read before it runs it."""
+        self.tripped = ""
+        held = []
+        if self.hub_only and not self.no_tools:
+            async for ev in self._hub_only_query(prompt):
+                yield ev
+            return
+        stream = self._query(prompt)
+        try:
+            async for ev in stream:
+                if not self.no_tools:
+                    yield ev
+                    continue
+                if ev.get("type") == "tool_call":
+                    self.tripped = str(ev.get("name") or "tool")
+                    break
+                held.append(ev)
+        finally:
+            if self.tripped:
+                self._kill()
+            await stream.aclose()
+        if self.tripped:
+            yield {"type": "error", "content": tripped_error(self.tripped)}
+            return
+        for ev in held:
+            yield ev
+
+    async def _hub_only_query(self, prompt: str) -> AsyncIterator[dict]:
+        """A turn below Full access. A Grok build that does not know the Read rule stops before the model is asked: the
+        rule is dropped for this machine and the turn asked once more. Only that rule: Write, Edit and Bash stay."""
+        before = self.instructions
+        self.instructions = str(before or "") + (getattr(self, "hub_only_rule", "") or HUB_ONLY_RULE)
+        try:
+            for last in (False, True):
+                again = started = False
+                stream = self._query(prompt)
+                try:
+                    async for ev in stream:
+                        m = _UNKNOWN_RULE_RE.search(str(ev.get("content") or "")) if ev.get("type") == "error" else None
+                        if m and m.group(1) == "Read" and not started and not last:
+                            _unknown_rules.add("Read")
+                            print("[grok] this build has no Read rule: its own reads stay open below Full access. "
+                                  "Update Grok Build to close them.", file=sys.stderr)
+                            again = True
+                            break
+                        started = started or ev.get("type") != "error"
+                        yield ev
+                finally:
+                    await stream.aclose()
+                if not again:
+                    return
+        finally:
+            self.instructions = before
+
+    async def _query(self, prompt: str) -> AsyncIterator[dict]:
         if not self.cli_path:
             yield {"type": "error",
                    "content": localefmt.chu(f"Không tìm thấy Grok CLI. Cài bằng `{lenh_cai()}` rồi chạy "
@@ -1144,6 +1374,9 @@ class GrokCLI:
                 f.write(full)
         except Exception:
             tep = None
+        # Warm the `--help` cache in a worker thread: `_build_args` asks it for every flag, and a cold cache
+        # runs `grok --help` right here, which froze the event loop for seconds (2026-11-25).
+        await asyncio.to_thread(_help_text)
         args = self._build_args(prompt_file=tep, prompt_argv=full)
         chan = _chan_moi()
         chan["qua_file"] = bool(tep and "--prompt-file" in args)
@@ -1167,7 +1400,7 @@ class GrokCLI:
         #      cờ BẬT chế độ headless, còn `--prompt-file` chỉ là chỗ lấy nội dung - thiếu `-p`
         #      thì nó vào chế độ tương tác, gặp stdin rỗng, thoát ngay không nói gì. Chữa:
         #      thử lại đúng một lần với prompt đưa thẳng qua argv.
-        if not text and not da_loi:
+        if not text and not da_loi and not self.no_tools:
             text = self._vot_chu(chan)
         if not text and not da_loi:
             # Lượt hai: prompt qua argv VÀ `--output-format json`.
@@ -1179,7 +1412,9 @@ class GrokCLI:
             # Đổi sang `json` chứ không lặp lại `streaming-json`: nó trả về MỘT cục kết quả
             # thay vì một luồng sự kiện, nên phần vớt chỉ phải hiểu một hình dạng duy nhất.
             # Đây cũng đúng định dạng `kiem_tra_nhanh` vẫn dùng để trả lời "chat được chưa".
-            args2 = self._build_args(prompt_file=None, prompt_argv=full, dinh_dang="json")
+            # A `no_tools` turn keeps `streaming-json`: one lump of result says nothing about the tools behind it.
+            args2 = self._build_args(prompt_file=None, prompt_argv=full,
+                                     dinh_dang="streaming-json" if self.no_tools else "json")
             chan2 = _chan_moi()
             chan2["lan_hai"] = True
             manh2: list = []
@@ -1187,13 +1422,13 @@ class GrokCLI:
                 if ra.get("type") == "error":
                     da_loi = True
                 yield ra
-            text = "".join(manh2).strip() or self._vot_chu(chan2)
-            if text:
+            text = "".join(manh2).strip() or ("" if self.no_tools else self._vot_chu(chan2))
+            if text and not self.no_tools:
                 # Ghi lại để còn biết mà đổi hẳn định dạng mặc định nếu đường kia luôn hụt.
                 print("[grok] `--output-format streaming-json` không ra nội dung, `json` qua "
                       "argv thì được. Sơ đồ sự kiện của bản CLI này khác bảng Javis đang đoán.",
                       file=sys.stderr)
-            else:
+            elif not text:
                 # Giữ cả hai để câu lỗi kể được cả hai lần, không chỉ lần sau.
                 chan2["loai"] |= set(chan.get("loai") or ())
             chan = chan2
@@ -1227,9 +1462,14 @@ class GrokCLI:
                     args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE, cwd=self.cwd, text=True, encoding="utf-8",
                     errors="replace", bufsize=1, creationflags=_no_window(),
-                    env=_mark_env(_moi_truong(getattr(self, "grok_home", None)), self.tag),
+                    env=_mark_env(_grok_env(getattr(self, "grok_home", None)), self.tag),
                     start_new_session=(os.name != "nt"),
                 )
+                self._proc = proc
+                if self.yield_cpu:
+                    _yield_cpu(proc)
+                if self._stopped:
+                    self.stop()
                 try:   # lệnh chạy ngầm Grok bỏ lại sẽ được theo dõi sau lượt (tien_trinh_nen)
                     import tien_trinh_nen
                     tien_trinh_nen.ghi_nhom(self.tag, proc.pid)
@@ -1452,7 +1692,8 @@ class GrokCLI:
     def _doi_su_kien(self, ev: dict, cac_manh: list, chan: Optional[dict] = None) -> list:
         """Một dòng NDJSON của Grok -> 0..n sự kiện theo hợp đồng của Javis."""
         if "_raw" in ev:
-            cac_manh.append(str(ev["_raw"]))
+            if not self.no_tools:       # a plain line does not say whether a tool wrote it
+                cac_manh.append(str(ev["_raw"]))
             return []
         if "_exit" in ev:
             loi = str(ev.get("_err") or "").strip()
@@ -1486,6 +1727,10 @@ class GrokCLI:
         if sid:
             self.session_id = sid
 
+        # An update with no call before it, or a tool event under a name Javis does not know, counts as a call.
+        if self.no_tools and _TOOL_EVENT_RE.search(t):
+            return [{"type": "tool_call", "id": "", "input": {},
+                     "name": str(self._lay(ev, "name", "tool_name", "tool") or t)}]
         if t == "text":
             # `data` ĐỨNG ĐẦU vì đó là khoá THẬT, đo trên máy người dùng ngày 29/08:
             #
@@ -1590,7 +1835,7 @@ def kiem_tra_nhanh(timeout: float = 30.0) -> dict:
     try:
         r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, creationflags=_no_window(),
-                           env=_moi_truong(), cwd=str(Path.home()),
+                           env=_grok_env(), cwd=str(Path.home()),
                            stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": localefmt.chu("Grok CLI không trả lời kịp.", "Grok CLI did not answer in time.")}

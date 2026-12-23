@@ -9,6 +9,7 @@ This is where you create specialised AI assistants (Agents) and chain them into 
 - **An Agent** is an "AI employee" with a fixed role. Each agent has: a name, a role description, a detailed working instruction (system prompt), a list of skills it may use, a **model to run on**, and its **own memory** that accumulates over time. The model can come from **any provider you connected** on the Models page: Claude (Claude Code), ChatGPT (Codex), Grok Build CLI, Antigravity CLI, OpenRouter, Anthropic API, OpenAI, Google Gemini, Groq. The picker reads straight from your connected providers, so connecting more adds more choices. Every provider can read and write vault files and use MCP; Claude Code and Codex additionally have shell commands and can browse the web. If the chosen provider fails at runtime, Javis falls back to another brain rather than leaving the agent silent. (Ollama cannot run agents yet, so it does not appear here.) An agent's model is REALLY applied when the workflow runs.
   - Safety note: when a workflow runs **automatically in the background** (the Kanban dispatcher, restricted file-tool mode), the agent uses Claude Code to keep the safe tool restrictions, even if you picked another provider. Your chosen model applies when you send a message on the **Partners** page.
   - The one exception is an agent set to **ChatGPT**: its restricted background step really runs on ChatGPT (Codex). It can call only the step's own tool list through Javis Hub, at the job's permission level; shell commands, web, sub-agents and apps outside the Hub are off, and file writes go through the Hub. If Codex is not installed or the restricted environment cannot be built, that step runs on Claude Code as before.
+  - An agent set to **Ollama** (local or Ollama Cloud) works the same way: its restricted background step runs on Ollama with only the tools the step grants and no shell. If Ollama is not set up or cannot be reached, the step fails with a clear error instead of moving to Claude Code without a word.
 - **A Workflow** is a chain of steps, each handing one task to one agent. The result of a step can flow into the next. You can attach a **verification step**: another agent playing the reviewer, which by default assumes the result is wrong and must be proven otherwise; if it fails, the workflow retries a few times.
 - Every agent and workflow is stored as an **.md file in the vault** (the selected brain), so you can read them, edit them by hand, and Javis can create them from chat.
 
@@ -16,7 +17,7 @@ Related: choosing an agent model in [Models & engines](10-models-and-engines.md)
 
 ## Where to find it in Javis
 
-Open **Capabilities > Partners** in the dashboard sidebar (port 7777 by default). The page has **Agents | Workflows** tabs. Skills and Plugins remain in Capabilities.
+Open **Work > Partners** in the dashboard sidebar (port 7777 by default). The page has **Agents | Workflows** tabs. Skills and Plugins remain in Capabilities.
 
 - Left: choose a tab, search or filter by tag (workflows: by group), then select a partner. Recently used agents and workflows appear first.
 - Centre: chat with the selected partner.
@@ -51,7 +52,8 @@ From 0.403.0 Javis Core decides which notices ring (red dot on the bell, phone p
 
 Turning **Auto** on for an assistant gives it **full access**. Javis asks once when you turn it on.
 
-- **It looks around.** In its private chat with you, each time it wakes on its own the assistant uses every connected tool (email, calendar, sales, ads, web search...) within its role.
+- **It looks around, inside its role.** In its private chat with you, each time it wakes on its own the assistant opens only the sources its role works with (the ads assistant looks at ads, the website assistant at the website). Full access says how far it may go inside that role, not that it may do another assistant's work.
+- **Work outside its role is left alone.** What you just discussed with Javis or another assistant is background only: the assistant does not act on it, set a check-back for it or report on it. The one exception is something about to cause harm if nobody says it; then it tells you in one sentence and stops. To have an assistant look after more, write it into its **Role** line.
 - **It acts** when the job is within its role and you surely want it. Whatever it did is always reported.
 - **It sets its own check-backs.** When something has a date (a race, a meeting, a deadline) the assistant sets a time, such as the morning or evening before. At that time it checks the sources again, then decides whether to message you. Pending check-backs show under **Will check back** in the assistant's Proactive pulse section; it cancels the ones that no longer matter.
 - **It only messages when it is worth it.** New, timely and actionable. At most two short paragraphs, one concrete piece of advice, with real source links.
@@ -67,7 +69,7 @@ Tell Javis or an assistant "improve yourself", "rework the email skill", "improv
 - **Changes in the brain, with a backup.** The assistant's own role, instructions, skills and model (`agents/<slug>.md`), other assistants, skills, workflows, loops, memory and the brain's `CLAUDE.md`. Every change gets an id and a few lines showing what changed.
 - **Undo by saying so.** "Undo #12" puts the file back as it was; a file it created is removed. The undo has an id too, so it can be undone.
 - **Javis's own code too.** Needs the GitHub card connected with a token that can reach `blogminhquy/javis-os`. The assistant attaches the repo to the chat and works on its own branch; after the turn Javis checks locally, opens a PR, follows CI and merges on green (see [GitHub in chat](34-github-in-chat.md)). The Release workflow numbers the new version.
-- **It updates itself.** Once the new version is released, say "update now": Javis waits for the chat turn to end, then runs exactly what the Update button runs, and rolls back by itself if the new version does not come up.
+- **You press Update.** Javis never updates itself. Once a new version is released, Javis only tells you its number and points you to **Settings → Updates**, where you press Update yourself; if the new version does not come up, the machine rolls back as always.
 
 Only **you** can order it: your own chat, or a Kanban job or reminder you set up. Auto's own wake-ups and customer-facing bots never change themselves; they only suggest. Plugins keep their own path (`javis_plugin`, always off until you turn them on).
 
@@ -114,6 +116,20 @@ A tag is **not** a chat group: tagging adds the agent to no group chat. It also 
 5. The new agent card appears in the list with a 🤖 icon, the model name and the assigned skill labels. With no skills assigned, the card reads "no skills assigned".
 
 A note on the Skills field: the list comes from the vault's skill folder. If the vault has no skills, the panel says so and notes that you can create the agent now and assign skills later. Creating skills is covered on the [Skills](06-skills.md) page.
+
+### The assistant's picture
+
+The editor opens with the assistant's picture. By default it is a Javis figure; change its shape, colour and eyes under **Change avatar**. To use your own picture:
+
+1. Click **Upload a picture** and choose an image (PNG, JPG, WEBP or GIF).
+2. The **Fit your picture** box opens. Drag the picture to move it. Zoom in or out with the slider, the **-** and **+** buttons, the mouse wheel, or two fingers on a phone. What sits inside the circle becomes the avatar.
+3. Click **Use this picture** (**Cancel** keeps the old one), then **Save changes**.
+
+**See the whole picture:** click the avatar to open the whole picture, uncropped, with zoom and download like a picture in the chat. Javis keeps a large copy, at most 2048px on the long side, without the location where it was taken.
+
+A picture uploaded before this feature only has its small 256px copy, so it opens small with a line saying so. Upload it once more to see it whole.
+
+A Team's picture (in the team settings) works the same way: fit it when you upload it, click it to see it whole. The mascot's own picture also goes through the fitting box when you upload it.
 
 ### What the Model picker offers
 

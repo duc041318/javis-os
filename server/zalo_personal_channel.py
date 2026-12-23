@@ -2,7 +2,7 @@
 đổ vào kho `conversations`.
 
 Ở Việt Nam khách nhắn qua Zalo cá nhân nhiều hơn mọi kênh khác, và không phải ai bán hàng cũng
-có Zalo OA. Nên tài khoản Zalo đã quét QR ở trang Kết nối phải là một KÊNH của Hộp thư, không
+có Zalo OA. Nên tài khoản Zalo đã quét QR ở trang Ứng dụng phải là một KÊNH của Hộp thư, không
 phải một tool mà chỉ khi chủ hỏi Javis mới đọc.
 
 Cách làm: vòng lặp nền, mỗi `NHIP` giây gọi `zalo_get_messages` với cursor lần trước, chuẩn hoá
@@ -50,7 +50,10 @@ from typing import Any, Dict, List, Optional
 import config as cfgmod
 import localefmt
 import conversations
+import zalo_deletions
+import zalo_e2ee
 import zalo_push
+import zalo_sent_ledger
 
 CONNECTOR_ID = "zalo"
 KENH = "zalo_personal"
@@ -63,6 +66,14 @@ MAX_TRANG = 5           # số lô tối đa đọc liên tiếp trong MỘT lư
 TEN_TTL = 300           # giây giữ bảng tên thread (zalo_list_threads) trước khi hỏi lại
 THU_LAI_TEN_GIAY = 15     # giây tối thiểu giữa hai lần làm mới CƯỠNG BỨC bảng (cuộc chat lạ), chống dồn dập
 THU_TEN_LAI = 600       # giây nhớ "đã làm mới bảng vì cuộc chat này mà vẫn không thấy tên", khỏi hỏi lại mỗi nhịp
+ALIAS_TTL = 900         # seconds between two reads of the account's friend aliases (a CLI run, see `_alias_turn`)
+ALIAS_RETRY = 1800      # seconds before trying again after a failed read
+ALIAS_FIRST = 60        # seconds after an account's first read before its first alias read (javis-zalo is starting)
+MISSING_NAME_INTERVAL = 60
+MISSING_NAME_RETRY = 900
+MISSING_NAME_BATCH = 5
+ALIAS_PAGE = 100        # aliases per page (`friend alias-list -c`)
+ALIAS_MAX_PAGES = 20
 MAX_TEN = 2000
 
 _task: Optional[asyncio.Task] = None
@@ -92,8 +103,8 @@ def bat(conn_id: str, on: bool) -> dict:
     if not cid:
         return {"ok": False, "error": localefmt.chu("thiếu id kết nối", "missing connection id")}
     if not any(c["id"] == cid for c in _ket_noi()):
-        return {"ok": False, "error": localefmt.chu("không có kết nối Zalo nào id đó (hoặc đang tắt ở trang Kết nối)",
-                                                    "no Zalo connection has that id (or it is turned off on the Connections page)")}
+        return {"ok": False, "error": localefmt.chu("không có kết nối Zalo nào id đó (hoặc đang tắt ở trang Ứng dụng)",
+                                                    "no Zalo connection has that id (or it is turned off on the Apps page)")}
     cfg = cfgmod.read_settings()
     ht = cfg.setdefault("conversations", {})
     if not isinstance(ht, dict):
@@ -103,6 +114,9 @@ def bat(conn_id: str, on: bool) -> dict:
         zp = ht["zalo_personal"] = {}
     zp[cid] = bool(on)
     cfgmod.write_settings(cfg)
+    name_task = _TT.get(cid, {}).get("missing_name_task")
+    if name_task is not None and not name_task.done():
+        name_task.get_loop().call_soon_threadsafe(name_task.cancel)
     if on:
         # Bật là bắt đầu từ BÂY GIỜ: bỏ cursor cũ để không kéo lại bộ đệm cũ của một lần bật trước.
         _TT.pop(cid, None)
@@ -115,7 +129,7 @@ def bat(conn_id: str, on: bool) -> dict:
 # Kết nối Zalo đang có
 # ============================================================
 def _ket_noi() -> List[dict]:
-    """Kết nối Zalo đang BẬT ở trang Kết nối, bản đầy đủ (có env HOME) cho dial spec."""
+    """Kết nối Zalo đang BẬT ở trang Ứng dụng, bản đầy đủ (có env HOME) cho dial spec."""
     try:
         import mcp_store
         return [c for c in mcp_store.resolved(enabled_only=True)
@@ -158,7 +172,11 @@ async def _goi(conn: dict, tool: str, args: dict) -> Any:
     spec = mcp_client._conn_spec(conn)
     raw = await mcp_client.pool.call_tool(spec, tool, args or {})
     if isinstance(raw, str) and raw.startswith("ERROR:"):
-        raise RuntimeError(raw[6:].strip()[:300])
+        # javis-zalo prints why it exited LAST, after a long "[mcp] Config loaded: {...}" line. Cutting the first
+        # 300 characters kept the config line and threw the reason away, so the bot card read "...(non-fatal): No"
+        # instead of "Not logged in" (2026-11-29). Drop the config line and keep the tail when it is long.
+        msg = _DONG_CAU_HINH.sub("", raw[6:].strip()).strip()
+        raise RuntimeError(msg if len(msg) <= 1200 else msg[:300] + " ... " + msg[-900:])
     return _json_cua(raw)
 
 
@@ -312,6 +330,9 @@ def _chua_ro_loai(msg: dict, ten: dict) -> bool:
 
 
 def _loai_tin(msg: dict) -> str:
+    event = zalo_deletions.kind(msg)
+    if event:
+        return event
     t = str(_lay(msg, "type", "msgType", "message_type", mac_dinh="text") or "text").lower()
     if t in conversations.LOAI_TIN:
         return t
@@ -380,6 +401,60 @@ def link_card_text(card: dict) -> str:
         if part and part.lower() not in "\n".join(lines).lower():
             lines.append(part)
     return "\n".join(lines)
+
+
+# A shared location (Zalo `chat.location.new`) is read as a text message carrying its coordinates, the same line the
+# Telegram, WhatsApp and Zalo OA channels write, plus `metadata.location`. Issue #2216: it was filed as "other", which
+# the bot never answers, so a customer asked to pin their address got no reply. javis-zalo hands over only the text it
+# flattened from Zalo's `content` (its title or description, else the short JSON) and `attachment` (href, title); an
+# older MCP may pass the raw `content` with its `params` JSON. Coordinates are looked for in all of them.
+# A number must end where the value ends ((?![\d.])): a scaled 10776900 is refused, not cut to 10. A bare pair needs
+# 4+ decimals so a price in a place title ("Kho 12.500, 30.000d") is not read as coordinates; a map link may use fewer.
+_LAT_KEY = re.compile(r'\blat(?:itude)?\\*"?\s*[:=]\s*\\*"?(-?\d{1,2}(?:\.\d+)?)(?![\d.])', re.I)
+_LNG_KEY = re.compile(r'\b(?:lng|lon|long|longitude)\\*"?\s*[:=]\s*\\*"?(-?\d{1,3}(?:\.\d+)?)(?![\d.])', re.I)
+_COORD_PAIR = re.compile(r"(?:(?:[?&](?:q|query|ll|daddr|center)=|@)(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)"
+                         r"|(?:^|[\s(\[:])(-?\d{1,2}\.\d{4,})\s*,\s*(-?\d{1,3}\.\d{4,}))(?![\d.])")
+
+
+def _coordinates(values: List[str]) -> Optional[tuple]:
+    for v in values:
+        lat, lng = _LAT_KEY.search(v), _LNG_KEY.search(v)
+        pair = (lat.group(1), lng.group(1)) if lat and lng else None
+        m = None if pair else _COORD_PAIR.search(v)
+        pair = pair or ((m.group(1) or m.group(3), m.group(2) or m.group(4)) if m else None)
+        if pair:
+            la, ln = float(pair[0]), float(pair[1])
+            if abs(la) <= 90 and abs(ln) <= 180 and (la, ln) != (0, 0):
+                return la, ln
+    return None
+
+
+def location_of(msg: dict) -> Optional[dict]:
+    """`{"lat", "lng", "address"}` of a shared-location message (lat/lng None when not found), else None."""
+    if not isinstance(msg, dict):
+        return None
+    att = msg.get("attachment") if isinstance(msg.get("attachment"), dict) else {}
+    kind = str(_lay(msg, "type", "msgType", "message_type", mac_dinh="") or "").lower()
+    if "location" not in kind and "location" not in str(att.get("type") or "").lower():
+        return None
+    content = next((c for c in (msg.get("content"), msg.get("text")) if isinstance(c, dict)), {})
+    params = content.get("params")
+    plain = msg.get("text") if isinstance(msg.get("text"), str) else ""
+    values = [json.dumps(params, ensure_ascii=False) if isinstance(params, dict) else str(params or ""),
+              json.dumps({k: v for k, v in content.items() if k != "params"}, ensure_ascii=False),
+              plain, str(att.get("url") or ""), str(att.get("description") or "")]
+    coords = _coordinates([v for v in values if v])
+    address = next((s for s in (str(x or "").strip() for x in (content.get("title"), content.get("description"),
+                                                                 att.get("description"), plain))
+                    if s and not s.startswith("[") and not _http_link(s) and not _coordinates([s])), "")
+    return {"lat": coords[0] if coords else None, "lng": coords[1] if coords else None, "address": address}
+
+
+def location_text(loc: dict) -> str:
+    """The line the inbox and the bot read: `[location: <lat>, <lng> - <address>]`, whatever of it is known."""
+    parts = [f"{loc['lat']}, {loc['lng']}" if loc.get("lat") is not None else "", str(loc.get("address") or "")]
+    body = " - ".join(p for p in parts if p)
+    return f"[location: {body}]" if body else "[location]"
 
 
 def _link_anh(msg: dict) -> str:
@@ -488,6 +563,13 @@ def _reaction_meta(conn: dict, msg: dict, thread: str, sender_id: str) -> dict:
     }
 
 
+def _reply_readable(reply):
+    """A quoted message from an end-to-end encrypted chat carries the same ciphertext: show the sentence there too."""
+    if isinstance(reply, dict) and zalo_e2ee.is_ciphertext(reply.get("text")):
+        return dict(reply, text=zalo_e2ee.placeholder())
+    return reply
+
+
 def chuan_hoa_tin(conn: dict, msg: dict, ten: Dict[str, dict]) -> Optional[dict]:
     """Một tin của `zalo_get_messages` -> sự kiện chung của kho. None nếu không biết thread."""
     if not isinstance(msg, dict):
@@ -497,19 +579,42 @@ def chuan_hoa_tin(conn: dict, msg: dict, ten: Dict[str, dict]) -> Optional[dict]
         return None
     th = ten.get(thread) or {}
     nhom = _la_nhom(msg, th)
+    loai = _loai_tin(msg)
+    base = {
+        "channel": KENH,
+        "account_id": conn["id"],
+        "account_name": conn.get("label") or "Zalo",
+        "bot_id": "",
+        "external_chat_id": thread,
+        "chat_type": "group" if nhom else "private",
+        "chat_title": str(th.get("name") or "") if nhom else "",
+        "external_message_id": str(_lay(msg, "id", "msgId", "message_id", mac_dinh="") or ""),
+        "created_at": _ts(_lay(msg, "ts", "timestamp", "time", mac_dinh=0)),
+    }
+    if loai in ("delete", "recall"):
+        notice = zalo_deletions.notice(msg, loai, base["external_message_id"], base["created_at"])
+        return {**base, **notice}
     sender_id = str(_lay(msg, "from", "senderId", "sender_id", "uidFrom", mac_dinh="") or "").strip()
     sender_name = str(_lay(msg, "senderName", "sender_name", "fromName", "dName", mac_dinh="") or "").strip()
     if not sender_name and not nhom:
         sender_name = str(th.get("name") or "")
     card = link_card(msg)
-    loai = "text" if card else _loai_tin(msg)
+    location = None if card else location_of(msg)
+    if card or location:
+        loai = "text"
     from zalo_attachments import normalize as normalize_attachment
     text = _lay(msg, "text", "content", "msg", "message", mac_dinh="")
     if card:
         text = link_card_text(card)
+    elif location:
+        text = location_text(location)
     elif isinstance(text, dict):
         text = _lay(text, "text", "title", "description", "href", mac_dinh="")
     text = strip_mention_markup(str(text or ""))
+    # A chat with Zalo's end-to-end encryption on reaches us as ciphertext only (`zalo_e2ee`): say so instead.
+    e2ee = loai == "text" and zalo_e2ee.is_ciphertext(text)
+    if e2ee:
+        text = zalo_e2ee.placeholder()
     if loai != "text" and not text.strip():
         # The account's own photo (isSelf, from the owner's phone) is not "the customer sent".
         text = (f"[{conversations.KENH_NHAN[KENH]}: gửi {loai}]" if _la_cua_minh(msg)
@@ -529,29 +634,25 @@ def chuan_hoa_tin(conn: dict, msg: dict, ten: Dict[str, dict]) -> Optional[dict]
         text = bot_reaction.describe(localefmt.chu("Bên mình", "We") if cua_minh else (sender_name or sender_id),
                                      reaction)
     return {
-        "channel": KENH,
-        "account_id": conn["id"],
-        "account_name": conn.get("label") or "Zalo",
-        "bot_id": "",
-        "external_chat_id": thread,
-        "chat_type": "group" if nhom else "private",
-        "chat_title": str(th.get("name") or "") if nhom else "",
+        **base,
         # Tin do CHÍNH chủ gửi (từ điện thoại) là tin người thật, không phải tin khách.
         "sender_type": "human" if cua_minh else "customer",
         "sender_id": "" if cua_minh else (sender_id or ("" if nhom else thread)),
         "sender_name": sender_name,
         "message_type": loai,
         "text": text,
-        "external_message_id": str(_lay(msg, "id", "msgId", "message_id", mac_dinh="") or ""),
-        "created_at": _ts(_lay(msg, "ts", "timestamp", "time", mac_dinh=0)),
-        "metadata": dict({k: msg.get(k) for k in ("replyTo", "mentions", "mediaUrl", "url", "fileName", "cliMsgId")
+        "metadata": dict({k: (_reply_readable(msg.get(k)) if k == "replyTo" else msg.get(k))
+                          for k in ("replyTo", "mentions", "mediaUrl", "url", "fileName", "cliMsgId")
                           if msg.get(k) not in (None, "")},
                          **({"reaction": reaction} if reaction is not None else {}),
                          **({"link_card": card} if card else {}),
+                         **({"location": location} if location else {}),
+                         **({"e2ee": True} if e2ee else {}),
                          **({"chua_ro_loai": True} if _chua_ro_loai(msg, ten) else {}),
                          **({"member_join": vao_nhom} if vao_nhom is not None else {}),
                          **({"join_request": xin_vao} if xin_vao is not None else {}),
                          **({"attachment": normalize_attachment(msg)} if loai == "file" else {}),
+                         **({"sticker_url": _link_anh(msg)} if loai == "sticker" and _link_anh(msg) else {}),
                          **({"image_url": _link_anh(msg)} if loai == "image" and _link_anh(msg) else {}),
                          # 0.433.0: the clip's link (javis-zalo `attachment.url`), so the bot can look at its frames.
                          **({"video_url": _link_anh(msg)} if loai == "video" and _link_anh(msg) else {}),
@@ -590,8 +691,8 @@ async def nhap_lich_su(conn_id: str, ngay: int = NHAP_NGAY) -> dict:
     cid = str(conn_id or "")
     conn = ket_noi_theo_id(cid)
     if not conn:
-        return {"ok": False, "loi": localefmt.chu("Tài khoản Zalo này không còn ở trang Kết nối (hoặc đang tắt).",
-                                                   "This Zalo account is no longer on the Connections page (or is off).")}
+        return {"ok": False, "loi": localefmt.chu("Tài khoản Zalo này không còn ở trang Ứng dụng (hoặc đang tắt).",
+                                                   "This Zalo account is no longer on the Apps page (or is off).")}
     if cid in _DANG_NHAP:
         return {"ok": False, "loi": localefmt.chu("Đang nhập tin cũ cho tài khoản này, chờ chút rồi xem lại Hộp thư.",
                                                    "Old messages are already being imported for this account.")}
@@ -676,7 +777,11 @@ async def nhap_lich_su(conn_id: str, ngay: int = NHAP_NGAY) -> dict:
 #   3. A recovered message is never handed to the bot (it is late; the owner sees it unread in the inbox). The owner's
 #      own recovered message still counts as typing by hand, so the bot keeps yielding in that chat.
 #   4. The account's own message is skipped when the inbox already holds the same sentence from the bot or the owner
-#      around that time (written before Zalo gave it an id); that row gets the id instead.
+#      around that time (written before Zalo gave it an id); that row gets the id instead. A long answer leaves as
+#      several messages but is ONE inbox row, which keeps the id of its first part, so a later part is also skipped
+#      when it lies inside a stored message of the account (field report #1734). So is an echo the live feed already
+#      recognised (`_echo_id_seen`) or one the bot just sent (`_own_echo`). Written as the owner's, such a part made
+#      the bot step aside for `nhuong_tay_phut` after every long answer.
 #   5. Stickers and short emoji stay out, as in the live feed (javis-zalo `ThreadFilter.shouldKeep`).
 #   6. A message from before this server started reading the account is only written when the inbox already holds an
 #      older message of that chat (a hole in a chat it follows), so turning an account on never pulls hours of old
@@ -684,6 +789,7 @@ async def nhap_lich_su(conn_id: str, ngay: int = NHAP_NGAY) -> dict:
 RECONCILE_WINDOW = 2 * 3600  # a filed message older than this is never written (an old replay, not a hole of now)
 RECONCILE_MIN_AGE = 90       # seconds a new line waits so the live read gets its message first
 RECONCILE_OWN_MATCH_S = 600  # rule 4 looks this far around the message's time
+RECONCILE_PART_MIN = 8       # rule 4: characters a message needs to be matched as a part of a longer stored one
 HISTORY_FILE = (".zalo-agent-cli", "history.jsonl")
 HISTORY_READ_MAX = 4 * 1024 * 1024   # bytes read per turn at most (a big replay is read over several turns)
 HISTORY_TAIL = 512 * 1024            # bytes looked at after a start or a rewrite of the file
@@ -714,18 +820,29 @@ def _live_feed_keeps(ev: dict) -> bool:
 
 
 def _own_already_stored(conn_id: str, ev: dict) -> bool:
-    """Rule 4. True when the inbox already holds this sentence of the account around the message's time."""
+    """Rule 4. True when the inbox already holds this sentence of the account around the message's time, whole or
+    as one part of a longer message."""
     echo = _chuan(ev.get("text"))
     if not echo:
         return False
     ts = float(ev.get("created_at") or time.time())
-    for row in conversations.own_messages_between(KENH, conn_id, ev["external_chat_id"],
-                                                  ts - RECONCILE_OWN_MATCH_S, ts + RECONCILE_OWN_MATCH_S):
+    rows = conversations.own_messages_between(KENH, conn_id, ev["external_chat_id"],
+                                              ts - RECONCILE_OWN_MATCH_S, ts + RECONCILE_OWN_MATCH_S)
+    for row in rows:
         if str(row.get("external_message_id") or ""):
             continue        # a message Zalo already named: another one, even with the same words ("ok" twice)
         sent = _chuan(row.get("text"))
         if sent and (echo == sent or sent.startswith(echo[:80]) or echo.startswith(sent[:80])):
             conversations.set_message_id(int(row["id"]), str(ev.get("external_message_id") or ""))
+            return True
+    if len(echo) < RECONCILE_PART_MIN:
+        return False
+    # A later part of an answer sent in several messages (`channels.zalo_personal.gui`): its row holds the whole answer
+    # and usually has the first part's id already. Only a STRICT part counts, so the same words sent again stay a
+    # message of their own. The first 80 characters are enough, as above: Zalo may change a long message's end.
+    for row in rows:
+        sent = _chuan(row.get("text"))
+        if len(sent) > len(echo) and (echo in sent or echo[:80] in sent):
             return True
     return False
 
@@ -797,7 +914,7 @@ def catch_up(conn: dict, messages: List[dict], now: Optional[float] = None) -> i
     tt = _TT.setdefault(cid, {})
     names = tt.get("ten") or {}
     oldest = now - RECONCILE_WINDOW
-    by_chat: Dict[str, List[dict]] = {}
+    by_chat: Dict[str, List[tuple]] = {}
     for m in messages:
         if not isinstance(m, dict) or not _is_dm(m, names):
             continue
@@ -806,25 +923,34 @@ def catch_up(conn: dict, messages: List[dict], now: Optional[float] = None) -> i
             continue
         if float(ev.get("created_at") or 0) < oldest or not _live_feed_keeps(ev):
             continue
-        by_chat.setdefault(ev["external_chat_id"], []).append(ev)
+        by_chat.setdefault(ev["external_chat_id"], []).append((ev, m))
     written = 0
     first_read = float(tt.get("first_read") or now)
-    for chat, evs in by_chat.items():
-        known = conversations.known_message_ids(KENH, cid, chat, [e["external_message_id"] for e in evs])
-        evs.sort(key=lambda e: float(e.get("created_at") or 0))
+    for chat, pairs in by_chat.items():
+        known = conversations.known_message_ids(KENH, cid, chat, [e["external_message_id"] for e, _m in pairs])
+        pairs.sort(key=lambda p: float(p[0].get("created_at") or 0))
         first_stored = None
-        for ev in evs:
+        for ev, m in pairs:
             if known is not None and ev["external_message_id"] in known:
                 continue
+            if _echo_id_seen(cid, chat, ev["external_message_id"]):
+                continue        # rule 4: the live feed already took this message for an echo of the bot
             at = float(ev.get("created_at") or 0)
             if at < first_read:
                 if first_stored is None:
                     first_stored = conversations.first_message_at(KENH, cid, chat) or float("inf")
                 if at < first_stored:
                     continue        # rule 6
-            if ev["sender_type"] == "human" and _own_already_stored(cid, ev):
-                continue
-            ev["metadata"] = dict(ev.get("metadata") or {}, recovered=True)
+            if ev["sender_type"] == "human":
+                # Rule 4. Both checks run: the first uses up what the bot remembered sending, the second gives the
+                # stored row its id. Only a message that is neither is the owner typing by hand (rule 3).
+                echo = _own_echo(cid, ev, m, blind=False)
+                if _own_already_stored(cid, ev) or echo:
+                    continue
+            # Issue #1775: an own message Javis sent with a Zalo tool is its work, not the owner typing.
+            sent_by_javis = ev["sender_type"] == "human" and zalo_sent_ledger.take(cid, ev)
+            ev["metadata"] = dict(ev.get("metadata") or {}, recovered=True,
+                                  **(zalo_sent_ledger.MARK if sent_by_javis else {}))
             r = conversations.ghi_su_kien(ev, late=True)
             if not (r.get("ok") and not r.get("trung")):
                 continue
@@ -832,7 +958,7 @@ def catch_up(conn: dict, messages: List[dict], now: Optional[float] = None) -> i
             if known is None:
                 known = set()
             known.add(ev["external_message_id"])
-            if ev["sender_type"] == "human":
+            if ev["sender_type"] == "human" and not sent_by_javis:
                 key = (cid, chat)
                 _TAY[key] = max(float(_TAY.get(key) or 0), at)
     if written:
@@ -906,12 +1032,151 @@ async def _nap_ten(conn: dict, tt: dict, cuong_buc: bool = False) -> Dict[str, d
         if len(bang) > MAX_TEN:
             bang = dict(list(bang.items())[-MAX_TEN:])
         tt["ten"], tt["ten_ts"] = bang, time.time()
+        _sync_group_names(conn, bang)
     except Exception as e:
         tt["ten_ts"] = time.time()      # đừng hỏi dồn dập khi đang hỏng
         if tt.get("ten") is None:
             tt["ten"] = {}
         print(f"[zalo-personal {conn.get('label')}] list_threads: {e}", file=sys.stderr)
     return tt["ten"]
+
+
+def _sync_group_names(conn: dict, table: Dict[str, dict]) -> None:
+    """A group renamed on Zalo while nobody writes in it: the thread table already has the new name (javis-zalo keeps
+    its cache fresh from Zalo's group events), so carry it to the inbox now instead of at the next message (owner,
+    2026-11-27: a name changed on Zalo must come back to Javis). Never raises."""
+    try:
+        groups = {tid: str(v.get("name") or "") for tid, v in (table or {}).items()
+                  if isinstance(v, dict) and str(v.get("type") or "").lower() == "group"}
+        if groups:
+            conversations.sync_group_titles(KENH, str(conn.get("id") or ""), groups)
+    except Exception as e:      # noqa: BLE001
+        print(f"[zalo-personal {conn.get('label')}] group names: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def note_thread_name(conn_id: str, thread_id: str, name: str) -> None:
+    """Javis just renamed group `thread_id` on Zalo: the thread table says so at once, so the next message there is not
+    read as Zalo still calling it by the old name."""
+    tt = _TT.get(str(conn_id))
+    if not tt or not isinstance(tt.get("ten"), dict):
+        return
+    row = dict(tt["ten"].get(str(thread_id)) or {"type": "group"})
+    row["name"] = str(name or "")[:120]
+    tt["ten"][str(thread_id)] = row
+
+
+def note_alias(conn_id: str, user_id: str, alias: str) -> None:
+    """Javis just set a friend alias on Zalo: keep the last list read in step until the next read."""
+    tt = _TT.get(str(conn_id))
+    if tt and isinstance(tt.get("aliases"), dict):
+        tt["aliases"][str(user_id)] = str(alias or "")
+
+
+def parse_alias_page(data: Any) -> List[tuple]:
+    """`[(user id, alias)]` out of one `friend alias-list --json` reply (zca-js `getAliasList`: `{items: [{userId,
+    alias}]}`)."""
+    items = (data or {}).get("items") if isinstance(data, dict) else data
+    out = []
+    for it in items or []:
+        if not isinstance(it, dict):
+            continue
+        uid = str(it.get("userId") or it.get("uid") or "").strip()
+        alias = str(it.get("alias") or "").strip()
+        if uid and alias:
+            out.append((uid, alias))
+    return out
+
+
+async def read_aliases(conn: dict) -> Optional[Dict[str, str]]:
+    """Every friend alias of the account, `{user id: alias}`, or None when Zalo could not be read (never a partial
+    list: a missing alias means "removed" to `conversations.sync_aliases`)."""
+    import zalo_cli
+    home = zalo_cli.home_of(conn)
+    if not home:
+        return None
+    out: Dict[str, str] = {}
+    for page in range(1, ALIAS_MAX_PAGES + 1):
+        ok, data, err = await zalo_cli.run_cli({"home": home}, ["friend", "alias-list"],
+                                               options=["-c", str(ALIAS_PAGE), "-p", str(page)], timeout=60)
+        if not ok:
+            print(f"[zalo-personal {conn.get('label')}] alias-list: {err}", file=sys.stderr)
+            return None
+        rows = parse_alias_page(data)
+        out.update(dict(rows))
+        raw = (data or {}).get("items") if isinstance(data, dict) else data
+        if len(raw or []) < ALIAS_PAGE:
+            return out
+    return out
+
+
+async def _alias_turn(conn: dict, tt: dict, now: Optional[float] = None) -> None:
+    """Every ALIAS_TTL seconds: read the account's friend aliases and rename the private chats whose alias changed on
+    Zalo (owner, 2026-11-27). A person's messages carry their own display name, never the nickname the owner gave
+    them, so this list is the only way an alias set in the Zalo app reaches Javis. Never raises."""
+    now = time.time() if now is None else float(now)
+    if now < float(tt.get("alias_due") or 0):
+        return
+    tt["alias_due"] = now + ALIAS_RETRY
+    try:
+        aliases = await read_aliases(conn)
+        if aliases is None:
+            return
+        tt["aliases"] = aliases
+        tt["alias_due"] = now + ALIAS_TTL
+        await asyncio.to_thread(conversations.sync_aliases, KENH, str(conn.get("id") or ""), aliases)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:      # noqa: BLE001
+        print(f"[zalo-personal {conn.get('label')}] aliases: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def _start_alias_turn(conn: dict, tt: dict, now: Optional[float] = None) -> None:
+    """Run `_alias_turn` beside the read loop when it is due: a CLI run takes seconds (up to a minute on a slow
+    machine), and the loop that reads every account's messages must not wait for it."""
+    now = time.time() if now is None else float(now)
+    if "alias_due" not in tt:
+        tt["alias_due"] = now + ALIAS_FIRST
+        return
+    task = tt.get("alias_task")
+    if (task is not None and not task.done()) or now < float(tt.get("alias_due") or 0):
+        return
+    tt["alias_task"] = asyncio.create_task(_alias_turn(conn, tt, now))
+
+
+async def _sync_missing_names(conn: dict, state: dict, now: float) -> None:
+    """Ask Zalo for private-chat names missing from the inbox, including chats opened by the owner."""
+    import conversation_actions
+
+    account_id = str(conn["id"])
+    retries = {uid: until for uid, until in state.get("missing_name_retries", {}).items() if until > now}
+    state["missing_name_retries"] = retries
+    try:
+        candidates = await asyncio.to_thread(conversations.nameless_customers, KENH, account_id,
+                                              MISSING_NAME_BATCH, private_only=True, exclude=tuple(retries))
+        for uid in candidates:
+            retries[uid] = now + MISSING_NAME_RETRY
+            try:
+                result = await conversation_actions.profile({
+                    "channel": KENH, "channel_account_id": f"{KENH}:{account_id}",
+                    "external_chat_id": uid, "chat_type": "private",
+                })
+                name = str(result.get("name") or "").strip()
+                if result.get("ok") and name and name not in (uid, "?"):
+                    await asyncio.to_thread(conversations.set_customer_name, KENH, account_id, uid, name)
+                    retries.pop(uid, None)
+            except Exception as error:  # noqa: BLE001 - one unavailable profile must not block the other chats
+                print(f"[zalo-personal {conn.get('label')}] profile: {type(error).__name__}", file=sys.stderr)
+    except Exception as error:  # noqa: BLE001 - retry on the next pass
+        print(f"[zalo-personal {conn.get('label')}] missing names: {type(error).__name__}", file=sys.stderr)
+
+
+def _start_missing_name_turn(conn: dict, state: dict, now: float) -> None:
+    if now < state.get("missing_name_due", 0):
+        return
+    state["missing_name_due"] = now + MISSING_NAME_INTERVAL
+    task = state.get("missing_name_task")
+    if task is None or task.done():
+        state["missing_name_task"] = asyncio.create_task(_sync_missing_names(conn, state, now))
 
 
 async def _lam_moi_ten_neu_thieu(conn: dict, tt: dict, tin: list, ten: dict) -> dict:
@@ -946,6 +1211,15 @@ def _ghi_lo(conn: dict, tin: list, ten: dict) -> tuple:
         ev = chuan_hoa_tin(conn, m, ten)
         if not ev:
             continue
+        if ev["sender_type"] == "system":
+            # Neither a customer turn nor a manual reply from the owner's phone.
+            kq = conversations.ghi_su_kien(ev, dem_chua_doc=False)
+            if kq.get("ok"):
+                if kq.get("trung"):
+                    trung += 1
+                else:
+                    moi += 1
+            continue
         if ev.get("message_type") == "reaction":
             # A reaction (0.334.0) is never the owner typing and never an echo of a sentence: it goes to the inbox as
             # it is. This account's own one is the bot's when the bot just put it (`remember_bot_reaction`), else the owner's.
@@ -969,21 +1243,22 @@ def _ghi_lo(conn: dict, tin: list, ten: dict) -> tuple:
             # Tin chủ gửi đi. Tiếng vọng của câu BOT vừa gửi thì bỏ (bot đã tự ghi câu đó vào
             # Hộp thư, ghi thêm lần nữa là hiện hai lần, lần hai mang nhãn "người thật"). Còn
             # lại là chủ tự tay nhắn: nhớ giờ để bot nhường cuộc chat đó.
-            if _la_tieng_vong(conn["id"], ev["external_chat_id"], ev["text"]):
-                _is_link_echo(conn["id"], ev["external_chat_id"], ev, m, blind=False)    # its card record too
-                attach_echo_id(conn["id"], ev)
+            if _own_echo(conn["id"], ev, m):
                 trung += 1
                 continue
-            if (ev.get("message_type") == "image" and _la_vong_anh(conn["id"], ev["external_chat_id"])) or (
-                    _is_link_echo(conn["id"], ev["external_chat_id"], ev, m)):
-                attach_echo_id(conn["id"], ev)
-                trung += 1
-                continue
-            _TAY[(conn["id"], ev["external_chat_id"])] = float(ev.get("created_at") or time.time())
-            # Chủ đã vào cuộc: mấy tin khách đang gom chờ là việc của chủ, không phải của bot. This holds even when
-            # the bot is set to yield 0 minutes: 0 means "do not go quiet", not "repeat what I just answered".
-            _GOM.pop((conn["id"], ev["external_chat_id"]), None)
-            bo_cho_chu(conn["id"], ev["external_chat_id"])
+            if zalo_sent_ledger.take(conn["id"], ev):
+                # Issue #1775: Javis sent this one itself with a Zalo tool (a schedule, a report, an admin chat turn).
+                # The inbox keeps it, marked as Javis's work (counted as A.I., not as a manual reply), and it is not
+                # the owner stepping in: the bot on duty neither steps aside nor drops what it is waiting on.
+                ev["metadata"] = dict(ev.get("metadata") or {}, **zalo_sent_ledger.MARK)
+            else:
+                key = (conn["id"], ev["external_chat_id"])
+                _TAY[key] = max(_TAY.get(key, 0), float(ev.get("created_at") or time.time()))
+                # Chủ đã vào cuộc: mấy tin khách đang gom chờ là việc của chủ, không phải của bot. This holds even when
+                # the bot is set to yield 0 minutes: 0 means "do not go quiet", not "repeat what I just answered".
+                _GOM.pop((conn["id"], ev["external_chat_id"]), None)
+                bo_cho_chu(conn["id"], ev["external_chat_id"])
+                _note_staff_question(conn["id"], ev)
         elif _la_tieng_vong(conn["id"], ev["external_chat_id"], ev["text"], TIENG_VONG_TOI_THIEU):
             # Ví dụ trong tài liệu của MCP không có cờ "tin của chính mình", nên câu bot vừa gửi
             # có thể quay về như tin của một KHÁCH. Để lọt thì trong nhóm bot sẽ tự trả lời chính
@@ -1003,9 +1278,21 @@ def _ghi_lo(conn: dict, tin: list, ten: dict) -> tuple:
                     nhom = xin_vao.setdefault(ev["external_chat_id"], {"ten": ev.get("chat_title") or "", "nguoi": []})
                     nhom["nguoi"].append(ev.get("sender_name") or ev.get("sender_id") or "")
                     continue
-                _giao_cho_bot(conn, ev)
+                _deliver_or_queue(conn, ev)
     _bao_xin_vao(conn, xin_vao)
     return moi, trung
+
+
+def _note_staff_question(conn_id: str, ev: dict) -> None:
+    """The owner typed into a chat by hand: if it asks one person something, the bot on duty remembers that person's
+    next message answers it (issue #1852, `chatbot_runtime.PolicyHooks.staff_wrote`)."""
+    pol = getattr(_BOTS.get(str(conn_id)), "policy", None)
+    if pol is None or not hasattr(pol, "staff_wrote"):
+        return
+    try:
+        pol.staff_wrote(ev)
+    except Exception as e:      # noqa: BLE001 - the inbox row is written; only the memory is lost
+        print(f"[zalo-personal {conn_id}] open question not noted: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 def _so_nguyen(v: Any) -> Optional[int]:
@@ -1069,6 +1356,8 @@ async def doc_mot_lan(conn: dict) -> dict:
         drained = False
     tt["drained"] = drained
     tt.setdefault("first_read", bat_dau)
+    if drained:
+        _release_replay(conn, tt)
     tt["lan_cuoi"] = time.time()
     tt["loi"] = ""
     tt["so_tin"] = int(tt.get("so_tin") or 0) + moi
@@ -1088,17 +1377,18 @@ _LOI_ZALO = (
      "Zalo closed Javis's session because this account was just opened somewhere else: Zalo Web in a "
      "browser (chat.zalo.me) or another Javis machine signed in to the same account. An account keeps only "
      "one such session. Close the other one; Javis reconnects by itself in about 2 minutes."),
-    (re.compile(r"auto-login failed|re-login retry failed|re-login failed", re.I),
-     "Phiên đăng nhập Zalo của tài khoản này đã hết hạn hoặc bị đăng xuất. Vào trang Kết nối, đăng nhập "
-     "lại Zalo bằng mã QR.",
-     "This account's Zalo sign-in has expired or was signed out. Go to the Connections page and sign in "
-     "to Zalo again with the QR code."),
+    (re.compile(r"auto-login failed|re-login retry failed|re-login failed|not logged in", re.I),
+     "Phiên đăng nhập Zalo của tài khoản này đã hết hạn hoặc bị đăng xuất, cần đăng nhập lại. Vào trang Ứng dụng, "
+     "bấm Kết nối lại trên thẻ Zalo này rồi quét mã QR bằng đúng nick đó: kết nối và bot được giữ nguyên.",
+     "This account's Zalo sign-in has expired or was signed out, so it needs signing in again. On the Apps "
+     "page, click Reconnect on this Zalo card and scan the QR code with the same account: the connection and its bot "
+     "stay as they are."),
 )
 _DONG_CAU_HINH = re.compile(r"\[mcp\] Config loaded: \{.*?\}\s*(\|\s*)?")
 
 
 def mo_ta_loi(raw: str, cap: int = 300) -> str:
-    """Câu lỗi cho thẻ bot và trang Kết nối khi đọc tin Zalo hỏng.
+    """Câu lỗi cho thẻ bot và trang Ứng dụng khi đọc tin Zalo hỏng.
 
     Trước 0.88.6 thẻ chỉ giữ 300 ký tự ĐẦU của lỗi thô, mà dòng "[mcp] Config loaded: {...}" in lúc khởi
     động đã chiếm gần hết chỗ, nên lý do thật nằm SAU nó (Zalo đá phiên, mất đăng nhập) bị cắt mất; chủ
@@ -1157,6 +1447,8 @@ async def _vong() -> None:
                         # line JSON-parsed and missed messages written to SQLite. On the loop it froze every request
                         # for 1.19 s on the owner's VPS (/health/loop: _parse_lines < watch_history < _history_turn).
                         await asyncio.to_thread(_history_turn, conn, tt)
+                        _start_alias_turn(conn, tt)
+                        _start_missing_name_turn(conn, tt, time.time())
                     _soi_tranh_phien(conn)
                     # Hạn sớm hơn một nhịp chút ít: vòng ngủ đúng một nhịp thì lần thức sau chắc chắn đã tới hạn.
                     # A wake-up that arrived during this read: read again on the next pass, no wait. The interval
@@ -1188,7 +1480,7 @@ def wake() -> None:
 
     With live push the loop does not tick while there is nothing to do, so everything that gives it something to do
     calls this: a wake-up from javis-zalo, a javis-zalo process that exited, a turn put on hold, a bot that took or
-    left its post, an account switched on, a connection saved on the Connections page."""
+    left its post, an account switched on, a connection saved on the Apps page."""
     ev, loop = _WAKE, _LOOP
     if ev is None or loop is None:
         return
@@ -1238,6 +1530,12 @@ def _loop_wait(conns: List[dict], on_ids: set, now: Optional[float] = None) -> O
             waits.append(float(NHIP_NHANH))
         elif any(k[0] == cid for k in _CHO_CHU) or tt.get("history_pending"):
             waits.append(float(NHIP))
+        else:
+            # Names changed on Zalo (aliases, group names) come back even while nobody writes (2026-11-27).
+            # Never before the account's own next turn (`doc_toi`): a due beat must not spin the loop until then.
+            for key in ("alias_due", "missing_name_due"):
+                if tt.get(key):
+                    waits.append(max(1.0, max(float(tt[key]), float(tt.get("doc_toi") or 0)) - now))
     return min(waits) if waits else None
 
 
@@ -1294,6 +1592,10 @@ async def _idle_turn(conn: dict, tt: dict, now: float) -> None:
         xa_cho_chu(cid, now)
         if tt.get("history_pending"):
             await asyncio.to_thread(_history_turn, conn, tt)
+        _start_missing_name_turn(conn, tt, now)
+        if now >= float(tt.get("alias_due") or 0) and tt.get("alias_due"):
+            await _nap_ten(conn, tt)        # group names, on the same quiet beat (TEN_TTL keeps it to one call)
+        _start_alias_turn(conn, tt, now)
         _soi_tranh_phien(conn)
     except asyncio.CancelledError:
         raise
@@ -1368,11 +1670,11 @@ def _soi_tranh_phien(conn: dict) -> None:
             f"Zalo ({tk}) đang bị một phiên khác của cùng nick giành kết nối: bot chỉ nghe được tin vài giây sau mỗi lần "
             f"nối lại, tin tag và tin nhắn riêng ở giữa bị lỡ.{don} Nếu vẫn tiếp diễn: đóng Zalo Web (chat.zalo.me) của "
             "nick này trên mọi trình duyệt, tắt Javis hoặc Claude khác đang dùng cùng nick, rồi bấm Kiểm tra ở trang "
-            "Kết nối.",
+            "Ứng dụng.",
             f"Zalo ({tk}) is being evicted by another session of the same account: the bot only hears messages for a few "
             f"seconds after each reconnect, and tags and private messages in between are missed.{don} If it goes on: "
             "close Zalo Web (chat.zalo.me) for this account in every browser, stop any other Javis or Claude client "
-            "using it, then click Check on the Connections page.")
+            "using it, then click Check on the Apps page.")
         loop = asyncio.get_running_loop()
         t = loop.create_task(NOTIFY_OWNER("", cau, kind="system", label="Zalo", source="zalo"))
         _VIEC.add(t)
@@ -1417,7 +1719,7 @@ def start() -> bool:
 
 def _listen_for_wake_sources() -> None:
     """Ask the two modules that change things behind the loop's back to call it: a stdio MCP process that ends, and a
-    connection saved on the Connections page. Registered once; each is a plain list of callables there."""
+    connection saved on the Apps page. Registered once; each is a plain list of callables there."""
     try:
         import mcp_client
         if _on_mcp_exit not in mcp_client.STDIO_EXIT_LISTENERS:
@@ -1438,6 +1740,10 @@ def stop() -> None:
     if _task and not _task.done():
         _task.cancel()
     _task = None
+    for state in _TT.values():
+        task = state.pop("missing_name_task", None)
+        if task is not None:
+            task.cancel()
     try:
         import zalo_friend_intake
         zalo_friend_intake.cancel_all()
@@ -1457,8 +1763,9 @@ def trang_thai() -> dict:
 # hai người đọc). Bot chuyên trách không tự đọc mà đăng ký ở đây; tin khách mới ghi xong thì
 # được đưa cho nó. Các rào để bot không nhắn bậy dưới tên chủ nằm ở `channels.zalo_personal.
 # Transport.xu_ly` và ở hằng số dưới.
-TUOI_TOI_DA = 180       # giây: tin cũ hơn thế thì KHÔNG trả lời. Lần đầu bật, bộ đệm của MCP
-                        # còn cả những tin từ trước; trả lời chúng là dội lại câu hỏi của hôm qua.
+TUOI_TOI_DA = 180       # only the initial buffer, events without a stable id, and non-message events
+REPLAY_MAX_AGE = 3600   # reconnect while a bot is on duty, never answer yesterday's questions
+REPLAY_MAX = 100        # newest delayed messages per account, across read pages
 TAY_IM = 600            # giây bot im sau khi chủ TỰ TAY nhắn cuộc chat đó (chủ đang nói chuyện rồi)
 ECHO_TTL = 900          # giây nhớ câu bot vừa gửi để nhận ra tiếng vọng của nó ở vòng đọc
 TIENG_VONG_TOI_THIEU = 25   # tin của KHÁCH phải dài ít nhất chừng này chữ mới bị coi là tiếng vọng (xem doc_mot_lan)
@@ -1522,8 +1829,9 @@ def anh_rieng_gan_day(conn_id: str, thread: str, now: Optional[float] = None) ->
 _VIEC: set = set()                  # giữ tham chiếu task đang chạy, kẻo bị thu gom giữa chừng
 _GOM: Dict[tuple, dict] = {}        # (conn_id, thread) -> {"evs": [...], "cuoi": ts}: chat riêng đang chờ khách nhắn xong
 _NONG: Dict[str, float] = {}        # conn_id -> giờ thấy tin khách chat riêng gần nhất (đọc dày, xem `_nhip_cua`)
-_SEQ: Dict[tuple, int] = {}         # (conn_id, thread) -> số tin khách chat riêng CÓ CHỮ đã thấy (xem "Câu trả lời đã cũ")
-_BO_DO: Dict[tuple, dict] = {}      # (conn_id, thread) -> {"texts": [...], "n": số lần bỏ, "luc": giờ}: tin khách của câu trả lời đã bỏ
+_SEQ: Dict[tuple, int] = {}         # (conn_id, thread) -> số tin khách chat riêng CÓ CHỮ đã thấy (xem "Câu trả lời đã cũ");
+                                    # (conn_id, group, sender) -> the same per group member (issue #2372)
+_BO_DO: Dict[tuple, dict] = {}      # same keys -> {"texts": [...], "n": số lần bỏ, "luc": giờ}: tin khách của câu trả lời đã bỏ
 _ID_MINH: Dict[str, dict] = {}      # conn_id -> {"uid", "ten"} của CHÍNH nick này, học từ tin của nó
 
 # The Zalo connection can restart without replaying an own message. Retain only
@@ -1587,6 +1895,28 @@ def _save_self_uid(conn_id: str, uid: str) -> None:
                 pass
 
 
+def _registry_self(conn_id: str) -> tuple:
+    """(uid, display name) of the account this connection is signed in as, from the CLI's own `accounts.json` in the
+    connection's session folder; ("", "") unless that folder holds exactly one account.
+
+    Issue #2287: the identity learned from the account's own echoes is empty after a restart, and stays empty for a
+    bot that has not yet spoken in a group, so a real tag of the bot read as a tag of someone else. The session
+    folder records who signed in there, which is not a guess. A connection with no folder of its own (the user's
+    home, possibly with several accounts) is not used."""
+    try:
+        import zalo_cli
+        import zalo_login
+        home = zalo_cli.home_of(ket_noi_theo_id(conn_id))
+        reg = zalo_login._registry(home) if home else {}
+    except Exception as e:  # noqa: BLE001 - an unreadable registry only means: unknown, as before
+        print(f"[zalo-personal {conn_id}] own account registry: {type(e).__name__}: {e}", file=sys.stderr)
+        return "", ""
+    if len(reg) != 1:
+        return "", ""
+    uid, name = next(iter(reg.items()))
+    return (uid, name) if re.fullmatch(r"[0-9]{4,30}", uid) else ("", "")
+
+
 def _hoc_danh_tinh(conn_id: str, msg: dict) -> None:
     """Nhớ id + tên Zalo của CHÍNH nick này từ một tin nó gửi. Cần để biết một tin trong nhóm có
     tag mình không (`mentions` chỉ có id, tag trong chữ chỉ có tên hiển thị). Tài liệu của MCP
@@ -1642,6 +1972,17 @@ def nhan_dien_goi(conn_id: str, ev: dict, ten_khac=()) -> tuple:
             minh = _ID_MINH.setdefault(str(conn_id), {})
             minh["uid"] = cached
             minh["_da_thay"] = {cached}
+    if not minh.get("uid"):
+        # Still unknown (no echo yet, cache expired) or the echoes disagree: the session folder's own record decides,
+        # and in a disagreement only when it names one of the ids the echoes showed.
+        r_uid, r_name = _registry_self(conn_id)
+        seen = minh.get("_da_thay") or set()
+        if r_uid and (not seen or r_uid in seen):
+            minh = _ID_MINH.setdefault(str(conn_id), {})
+            minh["uid"] = r_uid
+            minh.setdefault("_da_thay", set()).add(r_uid)
+            if r_name and not minh.get("ten"):
+                minh["ten"] = r_name
     uid = str(minh.get("uid") or "").strip()
     ten = {_chuan_ten(x) for x in (list(ten_khac or ()) + [minh.get("ten")]) if x}
     ten.discard("")
@@ -1738,6 +2079,53 @@ def take_bare_files(conn_id: str, thread: str, sender: str, now: Optional[float]
     return [att for t, att in items if now - t < BARE_FILE_TTL]
 
 
+# Issue #2094: a file sent to the group before the bot was called still reaches the call when it came from someone else,
+# after BARE_FILE_TTL, or before a restart: the bot already sees its name in the group context, so the newest files of
+# the group's stored messages (the same window as that context) are fetched. Each file is handed to the bot once.
+HISTORY_FILE_MESSAGES = 30      # messages looked back through: the group context the bot is shown (`ngu_canh_nhom`)
+HISTORY_FILE_TTL = 3600         # seconds; an older file is only read when a message quotes it
+_FILES_GIVEN: Dict[tuple, list] = {}     # (account, chat) -> links of files already handed to the bot
+
+
+def mark_files_given(conn_id: str, thread: str, files: list) -> None:
+    key = (str(conn_id), str(thread))
+    links = _FILES_GIVEN.get(key, []) + [str(a.get("url") or "") for a in files if isinstance(a, dict)]
+    _FILES_GIVEN[key] = links[-100:]
+    if len(_FILES_GIVEN) > 500:
+        for k in list(_FILES_GIVEN)[:250]:
+            _FILES_GIVEN.pop(k, None)
+
+
+# A call reaches back into the group's history for files only when it talks about one: an unrelated "@bot what time do
+# you open?" should not download other members' files into its turn (cost, a skewed answer, a planted file).
+_ASKS_FILE = re.compile(r"(?<!\w)(file|tệp|tep|tài liệu|tai lieu|pdf|docx?|word|excel|xlsx?|csv|pptx?|slide|"
+                        r"hợp đồng|hop dong|báo giá|bao gia|văn bản|van ban|đính kèm|dinh kem|attachment|document)(?!\w)",
+                        re.I)
+
+
+def asks_for_file(text: str) -> bool:
+    """True when a call's words point at a file or document (see `_ASKS_FILE`)."""
+    return bool(_ASKS_FILE.search(str(text or "")))
+
+
+def recent_group_files(conn_id: str, thread: str, message_id: str = "", now: Optional[float] = None) -> list:
+    """Files people sent to this group shortly before message `message_id`, oldest first, not handed to the bot yet."""
+    now = time.time() if now is None else now
+    given = set(_FILES_GIVEN.get((str(conn_id), str(thread)), []))
+    out = []
+    for r in conversations.tin_gan_day(KENH, str(conn_id), str(thread), HISTORY_FILE_MESSAGES + 1):
+        if (r.get("message_type") != "file" or r.get("sender_type") not in ("customer", "human")
+                or (message_id and str(r.get("external_message_id") or "") == str(message_id))
+                or now - float(r.get("created_at") or 0) > HISTORY_FILE_TTL):
+            continue
+        att = conversations._loads(r.get("metadata_json"), {}).get("attachment")
+        url = str((att or {}).get("url") or "") if isinstance(att, dict) else ""
+        if url.startswith("https://") and url not in given:
+            given.add(url)
+            out.append(dict(att))
+    return out[-BARE_FILE_MAX:]
+
+
 def quoted_file(conn_id: str, thread: str, md: dict) -> list:
     """The file a message QUOTES (replies to), from the inbox row of that message: `[attachment]` or []."""
     rt = (md or {}).get("replyTo")
@@ -1753,6 +2141,7 @@ def quoted_file(conn_id: str, thread: str, md: dict) -> list:
 
 def dang_ky_bot(conn_id: str, tb: Any) -> None:
     _BOTS[str(conn_id)] = tb
+    _TT.setdefault(str(conn_id), {})["bot_since"] = time.time()
     wake()
     start()
 
@@ -1761,6 +2150,8 @@ def huy_dang_ky_bot(conn_id: str, tb: Any = None) -> None:
     cid = str(conn_id)
     if tb is None or _BOTS.get(cid) is tb:
         _BOTS.pop(cid, None)
+        _TT.get(cid, {}).pop("replay", None)
+        _TT.get(cid, {}).pop("bot_since", None)
         # KHÔNG xoá tin đang gom ở đây: lưu cài đặt bot cũng đi qua đây (start_bot -> stop_bot rồi
         # đăng ký lại ngay), xoá là khách vừa nhắn trong mấy giây đó không được trả lời. Bot tắt hẳn
         # thì `xa_hang_cho` tự bỏ hàng chờ khi không còn bot trực, và tin quá `TUOI_TOI_DA` cũng bị
@@ -1816,13 +2207,40 @@ def ghi_da_gui_anh(conn_id: str, thread: str, so: int = 1) -> None:
             _DA_GUI_ANH.pop(k, None)
 
 
+_ECHO_IDS: Dict[tuple, float] = {}  # (account, chat, Zalo message id) -> when the live feed took it for an echo
+ECHO_IDS_MAX = 5000
+
+
+def _remember_echo_id(conn_id: str, thread: str, msg_id: str) -> None:
+    """The live feed took this message for an echo of the bot. Remembered for the history catch-up, which sees the
+    same message again ~90 s later: a long answer is one inbox row holding only its first part's id, so the id of a
+    later part (or of an image the bot sent) is stored nowhere, and the catch-up wrote it as the owner typing by hand
+    (field report #1734). Kept as long as the catch-up may still write a message (RECONCILE_WINDOW)."""
+    if not msg_id:
+        return
+    now = time.time()
+    _ECHO_IDS[(str(conn_id), str(thread), str(msg_id))] = now
+    if len(_ECHO_IDS) > ECHO_IDS_MAX:
+        for k in [k for k, at in _ECHO_IDS.items() if now - at >= RECONCILE_WINDOW]:
+            _ECHO_IDS.pop(k, None)
+        for k in list(_ECHO_IDS)[:max(0, len(_ECHO_IDS) - ECHO_IDS_MAX // 2)]:
+            _ECHO_IDS.pop(k, None)      # still too many: the oldest go first (a dict keeps insertion order)
+
+
+def _echo_id_seen(conn_id: str, thread: str, msg_id: str) -> bool:
+    at = _ECHO_IDS.get((str(conn_id), str(thread), str(msg_id or "")))
+    return at is not None and time.time() - at < RECONCILE_WINDOW
+
+
 def attach_echo_id(conn_id: str, ev: dict) -> bool:
     """The echo of a message this account sent came back with Zalo's id: give the inbox row of that message the id
     (0.334.0, `conversations.own_messages_without_id`). A customer's reaction names the message by it. Matched like
-    the echo itself (same text, or one starts with the other: a long answer goes out in parts). Never raises."""
+    the echo itself (same text, or one starts with the other: a long answer goes out in parts). Every echo passes here,
+    so its id is also remembered for the history catch-up (`_remember_echo_id`). Never raises."""
     msg_id = str((ev or {}).get("external_message_id") or "")
     if not msg_id:
         return False
+    _remember_echo_id(conn_id, str(ev.get("external_chat_id") or ""), msg_id)
     echo = _chuan((ev or {}).get("text"))
     try:
         for row in conversations.own_messages_without_id(KENH, str(conn_id), str(ev.get("external_chat_id") or ""),
@@ -1865,8 +2283,43 @@ def _bot_reaction_echo(conn_id: str, thread: str, reaction) -> Optional[str]:
     return None
 
 
-def _la_vong_anh(conn_id: str, thread: str) -> bool:
-    """One remembered image echo for this chat, used up. False when the bot sent none lately."""
+def forget_sent_images(conn_id: str, thread: str, count: int = 1) -> None:
+    """The `count` images `ghi_da_gui_anh` just remembered did not go out: drop those records again.
+
+    A record matches any image of this account in the chat (an image has no text to compare), so one left behind by a
+    failed send took the next own image within ECHO_TTL for its echo, and that image never reached the inbox (field
+    report 2026-12-02: a bill photo an agent sent with `zalo_send_image` was missing from the chat). Like
+    `forget_link_echo`, called only when the send surely failed: a send that may have reached Zalo keeps its record."""
+    khoa = (str(conn_id), str(thread))
+    ds = list(_DA_GUI_ANH.get(khoa, []))
+    if count > 0:
+        del ds[-count:]
+    if ds:
+        _DA_GUI_ANH[khoa] = ds
+    else:
+        _DA_GUI_ANH.pop(khoa, None)
+
+
+def _image_caption(ev: dict) -> str:
+    """The words sent WITH this image, "" for a bare one. javis-zalo gives a bare photo its own link as text, and
+    `chuan_hoa_tin` puts a bracketed placeholder where there is no text at all."""
+    text = str((ev or {}).get("text") or "").strip()
+    if not text or text == str(((ev or {}).get("metadata") or {}).get("image_url") or "").strip():
+        return ""
+    if re.fullmatch(r"https?://\S+", text) or (text.startswith("[") and text.endswith("]") and "\n" not in text):
+        return ""
+    return text
+
+
+def _la_vong_anh(conn_id: str, thread: str, ev: Optional[dict] = None) -> bool:
+    """One remembered image echo for this chat, used up. False when the bot sent none lately.
+
+    Never for an image that carries a caption: what remembers an image here (the bot's own images, the inbox's
+    `send_file`) sends it bare and its words as a separate message, so a captioned image of this account was sent by
+    something else (a Zalo tool, the owner's phone). Swallowed as an echo, it vanished from the inbox, since no inbox
+    row was ever written for it (field report 2026-12-02)."""
+    if ev is not None and _image_caption(ev):
+        return False
     khoa = (str(conn_id), str(thread))
     now = time.time()
     ds = [x for x in _DA_GUI_ANH.get(khoa, []) if now - x < ECHO_TTL]
@@ -1965,6 +2418,21 @@ def _la_tieng_vong(conn_id: str, thread: str, text: str, toi_thieu: int = 0) -> 
     return False
 
 
+def _own_echo(conn_id: str, ev: dict, msg: Any = None, blind: bool = True) -> bool:
+    """True when this message of the account is the echo of what the bot (or the inbox) just sent: a sentence or one
+    part of a long answer (`ghi_da_gui`), an image (`ghi_da_gui_anh`) or a link card (`remember_link_echo`). The record
+    is used up and the inbox row of that message gets Zalo's id (`attach_echo_id`). `blind`: see `_is_link_echo`
+    (the history catch-up passes False: it runs long after the card went out)."""
+    thread = ev["external_chat_id"]
+    if _la_tieng_vong(conn_id, thread, ev["text"]):
+        _is_link_echo(conn_id, thread, ev, msg, blind=False)    # its card record too
+    elif not ((ev.get("message_type") == "image" and _la_vong_anh(conn_id, thread, ev))
+              or _is_link_echo(conn_id, thread, ev, msg, blind=blind)):
+        return False
+    attach_echo_id(conn_id, ev)
+    return True
+
+
 def tay_im_cua(conn_id: str) -> int:
     """Số giây bot của tài khoản này nhường sau khi chủ nhắn tay: cài đặt "Nhường khi bạn nhắn tay" của bot đang trực
     (0.172.0, 0 = không nhường), không có bot hay bot không khai thì `TAY_IM`."""
@@ -2009,10 +2477,73 @@ def owner_typed_after(conn_id: str, thread: str, ts: float) -> bool:
     return bool(t) and float(t) > float(ts or 0)
 
 
+def too_old(ev: dict, now: float, extra: float = 0) -> bool:
+    """Only the live reader can admit an inbox-deduplicated turn to the longer window."""
+    limit = REPLAY_MAX_AGE if ev.get("_live_turn") else TUOI_TOI_DA
+    return now - float(ev.get("created_at") or 0) > limit + extra
+
+
+def _deliver_or_queue(conn: dict, ev: dict) -> None:
+    """Called only for newly inserted live rows. Historical imports never enter this queue (#2589)."""
+    cid = conn["id"]
+    if ev.get("sender_type") != "customer" or cid not in _BOTS:
+        return
+    now = time.time()
+    if not ev.get("external_message_id") or (ev.get("metadata") or {}).get("member_join") is not None:
+        if not too_old(ev, now):
+            _giao_cho_bot(conn, ev)
+        return
+    if not too_old(ev, now):
+        _giao_cho_bot(conn, dict(ev, _live_turn=True))
+        return
+    tt = _TT.get(cid, {})
+    at = float(ev.get("created_at") or 0)
+    if at < max(float(tt.get("bot_since") or now), now - REPLAY_MAX_AGE):
+        return
+    pending = tt.setdefault("replay", [])
+    pending.append(dict(ev, _live_turn=True))
+    if len(pending) > REPLAY_MAX:
+        pending.sort(key=lambda e: e["created_at"])
+        del pending[:-REPLAY_MAX]
+
+
+def _release_replay(conn: dict, tt: dict) -> None:
+    """Wait for all pages so a later staff reply or a more recent live turn takes precedence."""
+    pending = tt.pop("replay", [])
+    cid = conn["id"]
+    if not pending or cid not in _BOTS:
+        return
+    now = time.time()
+    by_chat = {}
+    for ev in pending:
+        if not too_old(ev, now):
+            by_chat.setdefault(ev["external_chat_id"], []).append(ev)
+    for chat, events in by_chat.items():
+        # The inbox includes outgoing replies from other transports and turns already handled
+        # before the MCP restarted. If we cannot see a queued id in this bounded window, skip it.
+        rows = conversations.tin_gan_day(KENH, cid, chat, LIMIT * MAX_TRANG)
+        ids = {e["external_message_id"] for e in events}
+        seen = {r.get("external_message_id") for r in rows if r.get("sender_type") == "customer"}
+        answered = max([_TAY.get((cid, chat), 0)] + [float(r.get("created_at") or 0) for r in rows
+                       if r.get("sender_type") in ("human", "ai")])
+        for ev in sorted(events, key=lambda e: e["created_at"]):
+            if ev["external_message_id"] not in seen or ev["created_at"] <= answered:
+                continue
+            if any(r.get("sender_type") == "customer" and r.get("external_message_id") not in ids
+                   and r.get("sender_id") == ev.get("sender_id")
+                   and float(r.get("created_at") or 0) > ev["created_at"] for r in rows):
+                continue
+            _giao_cho_bot(conn, ev)
+
+
 def _giao_cho_bot(conn: dict, ev: dict) -> None:
     cid = str(conn.get("id") or "")
     tb = _BOTS.get(cid)
     if not tb or ev.get("sender_type") != "customer":
+        return
+    if (ev.get("metadata") or {}).get("e2ee"):
+        # Encrypted end to end (`zalo_e2ee`): nobody here can read it, so the bot has nothing to answer. The inbox row
+        # shows the owner it arrived; the owner reads it in the Zalo app.
         return
     nhom = ev.get("chat_type") == "group"
     if (CHO_CHU_TRA_LOI > 0 and (not nhom or yield_explicit(cid))
@@ -2040,18 +2571,17 @@ def _giao_cho_bot(conn: dict, ev: dict) -> None:
 
 def _cho_cua(tb: Any, thread: str) -> float:
     """Seconds this private chat must be quiet before the bot answers: the chat's own exception (0.172.0,
-    `chatbot_store.ngoai_le_cua`) when it sets one, otherwise `CHO_KHACH_IM`. The exception must name this very
-    account (`tb.account_id`, set by `chatbot_runtime.start_bot`). Personal Zalo only: no other channel gathers."""
+    `chatbot_store.ngoai_le_cua`) when it sets one, then the bot's own "wait for the customer" setting (issue #1873,
+    the same one every other channel reads in `bot_gateway`), otherwise `CHO_KHACH_IM`. The exception must name this
+    very account (`tb.account_id`, set by `chatbot_runtime.start_bot`)."""
     try:
         import chatbot_store
         cfg = (tb.cfg_fn() if getattr(tb, "cfg_fn", None) else None) or {}
-        e = chatbot_store.ngoai_le_cua(cfg, {"chat_type": "private", "chat_id": thread,
-                                             "account_id": str(getattr(tb, "account_id", "") or "")})
+        return chatbot_store.quiet_wait_of(cfg, {"chat_type": "private", "chat_id": thread,
+                                                 "account_id": str(getattr(tb, "account_id", "") or "")},
+                                           default=CHO_KHACH_IM)
     except Exception:       # noqa: BLE001 - a broken bot record must not stop the read loop
-        e = None
-    if e and e.get("cho_giay") is not None:
-        return float(e["cho_giay"])
-    return CHO_KHACH_IM
+        return CHO_KHACH_IM
 
 
 def _chay(tb: Any, ev: dict) -> None:
@@ -2080,9 +2610,12 @@ def _chay(tb: Any, ev: dict) -> None:
 # chat riêng trong `NONG_GIAY` giây qua được đọc mỗi `NHIP_NHANH` giây (`_nhip_cua`). `zalo_get_messages`
 # đọc bộ đệm của tiến trình MCP trên máy, không hỏi máy chủ Zalo, và chỉ tài khoản đang nóng đọc dày.
 #
-# NHÓM không gom: ở nhóm mỗi tin còn đi qua nhận diện tag và bộ phán xử (nhớ ngữ cảnh theo từng tin,
-# đúng thứ tự giữa nhiều người), gộp tin của một người là đổi những thứ đó. Chế độ Tự đánh giá vẫn
-# chờ `NHUONG_GIAY` như cũ.
+# NHÓM không chờ trước: ở nhóm mỗi tin còn đi qua nhận diện tag và bộ phán xử (nhớ ngữ cảnh theo từng tin,
+# đúng thứ tự giữa nhiều người), và tin gọi bot được trả lời ngay. Issue #2372: messages of ONE member that come
+# close together still end in one answer, by the same idea as "Câu trả lời đã cũ" below, keyed by (group, sender):
+# a member's message that will be answered makes that member's earlier answer still being written stale, and photos
+# the member sends while their own call is being answered join it (`channels.zalo_personal.Transport.xu_ly`). Other
+# members' messages are never merged into it. Chế độ Tự đánh giá vẫn chờ `NHUONG_GIAY` như cũ.
 CHO_KHACH_IM = 5        # giây khách phải im ở chat riêng trước khi bot trả lời; 0 = giao từng tin ngay như trước 0.128.0
 MAX_GOM_TIN = 50        # trần số tin giữ cho một cuộc chat đang gom (người lạ dán cả trăm dòng thì không phình theo)
 MAX_FILE_GOP = 5        # trần số file một lượt gộp mang theo để tải (gửi cả chục file thì lấy mấy file cuối)
@@ -2094,7 +2627,7 @@ def _xep_cho(conn_id: str, ev: dict, now: Optional[float] = None) -> None:
     # Giờ tin theo Zalo, nhưng không cho vượt giờ máy: đồng hồ máy chậm hơn Zalo thì tin "từ tương
     # lai" sẽ giữ cuộc chat chờ mãi.
     ts = min(float(ev.get("created_at") or now), now)
-    if now - ts > TUOI_TOI_DA:
+    if too_old(ev, now):
         return      # tin cũ của bộ đệm: `xu_ly` cũng bỏ, đừng để nó giữ tài khoản ở nhịp đọc dày
     o = _GOM.setdefault((str(conn_id), str(ev.get("external_chat_id") or "")), {"evs": [], "cuoi": 0.0})
     wake()      # a turn is on hold from now: the loop ticks until it is released (see _loop_wait)
@@ -2132,14 +2665,15 @@ def gop_tin(evs: List[dict]) -> dict:
     ảnh rồi nhắn 'xem giúp em'" tới bot thành một câu hỏi kèm ảnh. File đi theo lượt trong
     `metadata.attachments` (tối đa `MAX_FILE_GOP` file mới nhất), nên "gửi file rồi nhắn 'xem giúp
     em'" cũng thành một câu hỏi kèm file; lượt chỉ có file là tin file. Tiếng, sticker chỉ tính là
-    khách còn đang nhắn, không góp chữ. Cảm xúc khách thả (0.334.0) góp dòng mô tả của nó; lượt chỉ có cảm
-    xúc là tin `reaction`.
+    khách còn đang nhắn, không góp chữ; lượt chỉ có sticker là tin `sticker`. Cảm xúc khách thả (0.334.0)
+    góp dòng mô tả của nó; lượt chỉ có cảm xúc là tin `reaction`.
     `metadata.gop` = số tin đã gộp: `xu_ly` lấy chữ nguyên như đã gộp, không bóc chú thích lại.
     `metadata.react_to` = mã tin khách cuối có nội dung, tin bot được thả cảm xúc vào ("" khi lượt chỉ có cảm xúc)."""
     import bot_gateway
     cuoi = evs[-1]
     phan: List[str] = []
     co_anh, link = False, ""
+    photos: List[dict] = []
     video, video_msg = "", ""
     audios: List[str] = []
     files: List[dict] = []
@@ -2173,6 +2707,8 @@ def gop_tin(evs: List[dict]) -> dict:
         elif loai == "image":
             co_anh = True
             link = str((e.get("metadata") or {}).get("image_url") or "") or link
+            if (e.get("metadata") or {}).get("image_url"):
+                photos.append({"url": link, "msg": str(e.get("external_message_id") or "")})
             t = conversations.chu_thich_anh(e.get("text"))
         else:
             continue
@@ -2182,6 +2718,8 @@ def gop_tin(evs: List[dict]) -> dict:
           if k not in ("image_url", "attachment", "video_url", "audio_url")}
     if link:
         md["image_url"] = link
+        # Issue #2215: several photos in one merged turn (an album) are all shown, not only the last.
+        md["more_images"] = photos[:-1]
     if video:
         md["video_url"], md["video_msg"] = video, video_msg
     if audios:
@@ -2192,7 +2730,10 @@ def gop_tin(evs: List[dict]) -> dict:
     md.pop("reaction", None)
     md["react_to"], md["react_to_cli"] = react_to, react_to_cli
     only_reactions = all(e.get("message_type") == "reaction" for e in evs)
-    kieu = ("image" if co_anh else "reaction" if only_reactions else "video" if video and not phan and not files
+    # Issue #2216: a turn of stickers only is a 'sticker' turn, which `xu_ly` answers in a private chat.
+    only_stickers = all(e.get("message_type") == "sticker" for e in evs)
+    kieu = ("image" if co_anh else "reaction" if only_reactions else "sticker" if only_stickers
+            else "video" if video and not phan and not files
             else "audio" if audios and not phan and not files
             else "text" if phan or not files else "file")
     return dict(cuoi, message_type=kieu, text=bot_gateway.noi_tin(phan), metadata=md)
@@ -2214,7 +2755,7 @@ def xa_hang_cho(conn_id: str, luc: Optional[float] = None) -> int:
             continue
         _GOM.pop(khoa, None)
         evs = [e for e in o.get("evs") or []
-               if luc - min(float(e.get("created_at") or luc), luc) <= TUOI_TOI_DA]
+               if not too_old(e, luc)]
         if evs:
             _chay(tb, _dong_dau_seq(gop_tin(evs), khoa))
             n += 1
@@ -2233,6 +2774,9 @@ def xa_hang_cho(conn_id: str, luc: Optional[float] = None) -> int:
 # chữ của khách trong lượt đó được giữ lại (`bo_do_gui`) để lượt kế tiếp, vốn đang chờ khoá cuộc chat, đọc
 # cùng tin mới và trả lời MỘT lần (`lay_bo_do`). Tối đa `MAX_BO_DO` lần liền, để khách nhắn mãi không bao giờ
 # nhận được câu nào.
+#
+# Groups (issue #2372) use the same counters per member (`group_turn_seq`): there is no wait before a turn, so it only
+# joins what one member sends while the bot is still answering that member.
 MAX_BO_DO = 3           # số lần liền một cuộc chat được bỏ câu đã cũ; tới đó thì gửi dù khách còn nhắn thêm
 BO_DO_TUOI = 300        # giây: chữ giữ lại quá cũ thì bỏ, không trộn vào một cuộc trò chuyện đã nguội
 
@@ -2244,21 +2788,46 @@ def _dong_dau_seq(ev: dict, khoa: tuple) -> dict:
     return dict(ev, metadata=md)
 
 
-def co_tin_moi(conn_id: str, thread: str, seq_cuoi: int) -> bool:
-    """Từ lúc lượt có dấu `seq_cuoi` được giao, khách có nhắn thêm chữ vào cuộc chat này không."""
-    return _SEQ.get((str(conn_id), str(thread)), 0) > int(seq_cuoi)
+def _turn_key(conn_id: str, thread: str, sender: str = "") -> tuple:
+    """Key of one person's turns: the chat in a private chat; the chat AND the sender in a group (issue #2372), so one
+    member's messages never make another member's answer stale or ride along in it."""
+    return (str(conn_id), str(thread), str(sender)) if sender else (str(conn_id), str(thread))
 
 
-def bo_do_gui(conn_id: str, thread: str, texts: List[str], n: int) -> None:
-    """Giữ chữ của khách trong một lượt có câu trả lời đã bỏ, cho lượt kế tiếp đọc lại."""
+def co_tin_moi(conn_id: str, thread: str, seq_cuoi: int, sender: str = "") -> bool:
+    """Từ lúc lượt có dấu `seq_cuoi` được giao, khách có nhắn thêm chữ vào cuộc chat này không. `sender` (group): the
+    count of that one member, see `group_turn_seq`."""
+    return _SEQ.get(_turn_key(conn_id, thread, sender), 0) > int(seq_cuoi)
+
+
+def group_turn_seq(conn_id: str, thread: str, sender: str) -> int:
+    """Issue #2372: one more message of this group member is on its way to a turn (or photos that join the member's
+    turn still being answered). Returns the new count: a turn of the same member stamped with a smaller one is stale."""
+    k = _turn_key(conn_id, thread, sender)
+    if len(_SEQ) > 5000:
+        # Only a live turn compares against these counts, and a group key is made again on its member's next message.
+        for x in [x for x in _SEQ if len(x) == 3]:
+            _SEQ.pop(x, None)
+    _SEQ[k] = _SEQ.get(k, 0) + 1
+    return _SEQ[k]
+
+
+def bo_do_gui(conn_id: str, thread: str, texts: List[str], n: int, sender: str = "", photos=None,
+              called: bool = False) -> None:
+    """Giữ chữ của khách trong một lượt có câu trả lời đã bỏ, cho lượt kế tiếp đọc lại. Group turns (issue #2372) also
+    keep the photos the dropped turn showed (`[{url, msg}]`) and whether that member had called the bot."""
     texts = [t for t in texts if str(t or "").strip()]
-    if texts:
-        _BO_DO[(str(conn_id), str(thread))] = {"texts": texts[-MAX_GOM_TIN:], "n": int(n), "luc": time.time()}
+    photos = [x for x in (photos or []) if isinstance(x, dict) and x.get("url")]
+    if texts or photos:
+        o = {"texts": texts[-MAX_GOM_TIN:], "n": int(n), "luc": time.time()}
+        if sender:
+            o.update(photos=photos[-MAX_GOM_TIN:], called=bool(called))
+        _BO_DO[_turn_key(conn_id, thread, sender)] = o
 
 
-def lay_bo_do(conn_id: str, thread: str, now: Optional[float] = None) -> dict:
+def lay_bo_do(conn_id: str, thread: str, now: Optional[float] = None, sender: str = "") -> dict:
     """Lấy (và xoá) chữ khách của các câu trả lời đã bỏ của cuộc chat này; trống nếu không có hay đã nguội."""
-    o = _BO_DO.pop((str(conn_id), str(thread)), None) or {}
+    o = _BO_DO.pop(_turn_key(conn_id, thread, sender), None) or {}
     now = time.time() if now is None else now
     if not o or now - float(o.get("luc") or 0) > BO_DO_TUOI:
         return {}
@@ -2294,7 +2863,7 @@ def _giu_cho_chu(conn_id: str, ev: dict, now: Optional[float] = None) -> None:
     """Giữ một tin khách chat riêng tới lúc chủ đang nhắn tay, chờ xem chủ có trả lời không."""
     now = time.time() if now is None else now
     ts = min(float(ev.get("created_at") or now), now)
-    if now - ts > TUOI_TOI_DA:
+    if too_old(ev, now):
         return      # tin cũ của bộ đệm lúc mới bật, như `_xep_cho`
     o = _CHO_CHU.setdefault((str(conn_id), str(ev.get("external_chat_id") or "")), {"evs": [], "dau": ts})
     wake()      # held for the owner from now: the loop ticks until the yield time is over (see _loop_wait)
@@ -2380,7 +2949,7 @@ def xa_cho_chu(conn_id: str, luc: Optional[float] = None) -> int:
         _CHO_CHU.pop(khoa, None)
         # Chủ nhắn sau tin nào thì tin đó đã có người đáp; tin quá cũ (đồng hồ lệch, hàng chờ kẹt) thì thôi.
         evs = [e for e in o.get("evs") or [] if float(e.get("created_at") or 0) > tay]
-        evs = [e for e in evs if luc - float(e.get("created_at") or luc) <= cho + TUOI_TOI_DA]
+        evs = [e for e in evs if not too_old(e, luc, cho)]
         if not evs:
             continue
         if evs[-1].get("chat_type") == "group":

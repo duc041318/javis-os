@@ -60,8 +60,11 @@ AJ.setStrings(S);
 const now = 2_000_000_000;
 const job = (o) => Object.assign({ id: "kanban:k1", source: "chat", title: "Email", bucket: "waiting", roles: ["worker"],
   open: { kind: "chat", session_id: "s1" }, updated_at: now - 300 }, o);
-let h = AJ.jobHtml(job({}), { now });
+let h = AJ.jobHtml(job({ bucket: "running" }), { now });
 check("thẻ có thời gian cập nhật tương đối (5 phút trước)", h.includes(T("ajobs.updated", { when: T("noti.ago_min", { count: 5 }) })), h);
+// 2026-12-09: a queued job says when it joined the queue.
+h = AJ.jobHtml(job({}), { now });
+check("việc đang chờ: nói vào hàng bao lâu", h.includes(T("ajobs.wait.since", { when: T("noti.ago_min", { count: 5 }) })), h);
 check("relTime: vừa xong, giờ, ngày", AJ.relTime(now - 10, now) === T("noti.ago_now")
   && AJ.relTime(now - 7200, now) === T("noti.ago_hour", { count: 2 }) && AJ.relTime(now - 86400 * 3, now) === T("noti.ago_day", { count: 3 }));
 const nexts = [
@@ -74,10 +77,11 @@ const nexts = [
 check("bước kế tiếp đọc bằng lời cho mọi mã server trả", nexts.every(([n, txt]) => AJ.nextText({ next: n }) === txt && !/ajobs\./.test(txt)),
   JSON.stringify(nexts.map(([n]) => AJ.nextText({ next: n }))));
 h = AJ.jobHtml(job({ bucket: "needs_you", reason: "Thiếu <b>", next: { code: "needs_you", reason: "Thiếu <b>" } }), {});
-check("Cần bạn: 'Chờ bạn: lý do' (escape), không lặp dòng lý do", h.includes("aj-next") && h.includes("Thiếu &lt;b&gt;")
-  && !h.includes("aj-reason"), h);
+// 2026-12-09: a Needs you card leads with what to do; the reason is its body (no "Waiting for you:" prefix, said once).
+check("Cần bạn: lý do là thân thẻ (escape), nói một lần, không còn tiền tố 'Chờ bạn:'", h.includes("aj-ask-q") && h.includes("Thiếu &lt;b&gt;")
+  && !h.includes("aj-reason") && !h.includes("aj-next") && h.split("Thiếu &lt;b&gt;").length === 2, h);
 h = ["coordinator", "worker", "helper", "verifier", "verifier_legacy", "assignee", "owner", "reviewer"]
-  .map((r) => AJ.jobHtml(job({ roles: [r] }), {})).join("");
+  .map((r) => AJ.jobHtml(job({ roles: [r], bucket: "running" }), {})).join("");
 // 17/11/2026 (owner): the assistant who leads a team is the deputy lead ("phó nhóm"), no longer "điều phối".
 check("vai: Phó nhóm, Thực hiện, Hỗ trợ, Kiểm chứng; mã cũ cũng ra nhãn mới",
   ["Phó nhóm", "Thực hiện", "Hỗ trợ", "Kiểm chứng", "Kiểm chứng (kiểu cũ)"].every((x) => h.includes(">" + x + "<"))
@@ -88,8 +92,24 @@ check("việc kiểm chứng: hiện mục được kiểm (escape) và nút m�
   h.includes("Bản &lt;tổng hợp&gt;") && /data-aj-link="kanban:k1"/.test(h) && !/data-aj-verify=/.test(h), h);
 h = AJ.jobHtml(job({ id: "goal:g1", source: "auto", resume: { goal_id: "g1", revision: 4 },
   cancel: { kind: "goal", goal_id: "g1", revision: 4 } }), { canVerify: true });
-check("mục tiêu đang dừng: Tiếp tục, Huỷ, Giao kiểm chứng", /data-aj-resume="goal:g1"/.test(h) && /data-aj-cancel="goal:g1"/.test(h)
-  && /data-aj-verify="goal:g1"/.test(h), h);
+// Since 30/11/2026 a job with nothing finished has nothing to re-check, so no such button.
+check("mục tiêu đang dừng: Tiếp tục, Huỷ, không có Nhờ kiểm tra lại", /data-aj-resume="goal:g1"/.test(h) && /data-aj-cancel="goal:g1"/.test(h)
+  && !/data-aj-verify=/.test(h) && h.includes(">" + T("ajobs.resume") + "<"), h);
+h = AJ.jobHtml(job({ id: "goal:g5", source: "auto", bucket: "done" }), { canVerify: true });
+check("việc đã xong: có Nhờ kiểm tra lại", /data-aj-verify="goal:g5"/.test(h) && h.includes(T("ajobs.verify_this"))
+  && T("ajobs.verify_this") === "Nhờ kiểm tra lại", h);
+h = AJ.jobHtml(job({ id: "goal:g6", source: "auto", bucket: "done", cancelled: true }), { canVerify: true });
+check("việc đã huỷ: không có Nhờ kiểm tra lại", !/data-aj-verify=/.test(h), h);
+// Stuck on the background engine: says the fix, Change engine opens Models, Retry, auto-close line, no raw reason.
+h = AJ.jobHtml(job({ id: "goal:g7", source: "auto", bucket: "needs_you", reason: "engine_blocked", next: { code: "engine" },
+  fix: "models", auto_close_days: 3, resume: { goal_id: "g7", revision: 2, label: "retry" },
+  cancel: { kind: "goal", goal_id: "g7", revision: 2 } }), { canVerify: true });
+check("kẹt vì bộ não việc nền: câu nói rõ cách gỡ, nút Đổi bộ não và Thử lại, dòng tự đóng",
+  h.includes(T("ajobs.next.engine")) && /data-aj-fix="models"/.test(h) && h.includes(">" + T("ajobs.retry") + "<")
+  && h.includes(T("ajobs.auto_close", { n: 3 })) && !h.includes("aj-reason") && !/data-aj-verify=/.test(h)
+  && !/engine_blocked/.test(h.replace(/data-[^ ]+/g, "")), h);
+h = AJ.jobHtml(job({ id: "goal:g8", source: "auto", bucket: "done", cancelled: true, reason_code: "stuck_closed" }), {});
+check("tự đóng vì kẹt: thẻ nói lý do", h.includes(T("ajobs.reason.stuck_closed")), h);
 h = AJ.jobHtml(job({ id: "team:t1", source: "team", priority: { kind: "team", team_id: "tm1", task_id: "t1", on: true, version: 3 } }), {});
 check("việc chờ trong nhóm: nút Ưu tiên", h.includes(T("ajobs.prio_on")) && /data-aj-prio="team:t1"/.test(h), h);
 
@@ -122,8 +142,11 @@ check("bước xác nhận: giao cho ai, tiêu chí, kết quả về đâu; Xá
 // Huy hiệu việc trên thẻ trợ lý.
 check("huy hiệu: không có việc thì rỗng", AJ.badgeHtml(null) === "" && AJ.badgeHtml({ running: 0, needs_you: 0 }) === "");
 h = AJ.badgeHtml({ running: 2, needs_you: 1 });
-check("huy hiệu: số Đang làm và Cần bạn, có nhãn đọc được", h.includes("ws-jb-run")
-  && /ws-jb-run">[^<]*2</.test(h) && /ws-jb-need">[^<]*1</.test(h) && h.includes(T("ajobs.badge_aria", { running: 2, needs: 1 })), h);
+check("huy hiệu: chỉ còn Cần bạn kèm số, có nhãn đọc được", /ws-jb-need">[^<]*1</.test(h)
+  && h.includes(T("ajobs.dot_need", { n: 1 })), h);
+// 2026-12-03: the blue ring already says an assistant is working, so the card no longer spells out "Đang làm n".
+check("huy hiệu: không còn chữ Đang làm, việc đang chạy thôi thì rỗng", !h.includes("ws-jb-run")
+  && AJ.badgeHtml({ running: 3, needs_you: 0 }) === "", h);
 check("thẻ trợ lý vẽ huy hiệu ở ô riêng, tách khỏi công tắc Auto",
   /badgeHtml\(S\.jc\[x\.slug\]\)/.test(ws) && ws.indexOf("badgeHtml(S.jc[x.slug])") < ws.indexOf("rowToggleHtml(he ? coreAutoRow(x) : S.rs[x.slug]"));
 check("huy hiệu tải lại theo cùng sự kiện với tab Công việc", /\["javis:team-event", "javis:sessions-changed", "javis:agent-jobs-changed"\]/.test(ws)

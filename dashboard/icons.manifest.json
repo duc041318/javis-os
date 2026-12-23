@@ -56,7 +56,8 @@
       "arrow-left",
       "hand",
       "list-checks",
-      "brain-cog"
+      "brain-cog",
+      "layout-grid"
     ],
     "hanh-dong": [
       "save",
@@ -97,7 +98,14 @@
       "unplug",
       "plug-zap",
       "archive",
-      "archive-restore"
+      "archive-restore",
+      "bold",
+      "italic",
+      "heading-1",
+      "heading-2",
+      "list-ordered",
+      "power",
+      "keyboard"
     ],
     "dieu-huong": [
       "chevron-down",
@@ -112,7 +120,8 @@
       "maximize",
       "menu",
       "house",
-      "panel-left"
+      "panel-left",
+      "arrow-right"
     ],
     "trang-thai": [
       "check",
@@ -132,6 +141,7 @@
       "loader-circle",
       "pause",
       "clock",
+      "cloud",
       "sunrise",
       "snowflake",
       "trophy",
@@ -156,7 +166,8 @@
       "package",
       "paperclip",
       "table-2",
-      "list-todo"
+      "list-todo",
+      "file-spreadsheet"
     ],
     "he-thong": [
       "brain",
@@ -203,7 +214,10 @@
       "send",
       "palette",
       "type",
-      "pin"
+      "pin",
+      "monitor",
+      "smartphone",
+      "monitor-smartphone"
     ]
   }
 }

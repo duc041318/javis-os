@@ -3,7 +3,8 @@
     python tests/run.py chatbot_gio_truc      (no network)
 
 The owner wants a customer bot that stays silent at night (e.g. on duty 08:00 to 02:00), with every message the
-bot would have answered still landing in the inbox for whoever is on duty in the morning. What this file guards:
+bot stays silent on still landing in the inbox for whoever is on duty in the morning (since 2026-12-17 group
+chatter too, not only what the bot would have answered). What this file guards:
 
   1. PARSING. Empty = all day (old records unchanged); HH:MM pairs; a broken value is REJECTED on save, never
      silently dropped (the form would say "saved" while the bot keeps answering at 3 am).
@@ -80,6 +81,27 @@ check("CANARY: a stored value that no longer parses = all day, never a silenced 
       chatbot_store.trong_gio_truc({"tu": "99:99", "den": "x"}, luc(3)) is True)
 
 # ============================================================
+# 2b. The bot's own timezone (owner, 2026-12-14): empty = the system timezone in Settings
+# ============================================================
+from datetime import timezone, timedelta  # noqa: E402
+check("tz kept and validated", chatbot_store.parse_gio_truc({"tu": "08:00", "den": "22:00", "tz": "Asia/Tokyo"})
+      == ({"tu": "08:00", "den": "22:00", "tz": "Asia/Tokyo"}, ""))
+check("empty tz = no tz key (follows the system)",
+      chatbot_store.parse_gio_truc('{"tu":"08:00","den":"22:00","tz":""}') == (TRONG_NGAY, ""))
+g, loi = chatbot_store.parse_gio_truc({"tu": "08:00", "den": "22:00", "tz": "Mars/Olympus"})
+check("unknown tz is refused on save, never stored and ignored", g is None and bool(loi), (g, loi))
+check("tz without hours = all day", chatbot_store.parse_gio_truc({"tu": "", "den": "", "tz": "Asia/Tokyo"}) == ({}, ""))
+# 23:30 UTC is 08:30 the next morning in Tokyo (UTC+9): on duty there, while 06:30 in Ho Chi Minh (UTC+7) is not.
+utc = datetime(2026, 10, 13, 23, 30, tzinfo=timezone.utc)
+check("08:00-22:00 Tokyo at 23:30 UTC (08:30 Tokyo) -> on duty",
+      chatbot_store.trong_gio_truc({"tu": "08:00", "den": "22:00", "tz": "Asia/Tokyo"}, utc) is True)
+check("08:00-22:00 Ho Chi Minh at 23:30 UTC (06:30 there) -> off duty",
+      chatbot_store.trong_gio_truc({"tu": "08:00", "den": "22:00", "tz": "Asia/Ho_Chi_Minh"}, utc) is False)
+check("no tz reads the hours in the system timezone, as before",
+      chatbot_store.trong_gio_truc(TRONG_NGAY, utc) is chatbot_store.trong_gio_truc(TRONG_NGAY, utc.astimezone(localefmt.tz())))
+check("localefmt.tz_of('') is the system timezone", localefmt.tz_of("") is localefmt.tz())
+
+# ============================================================
 # 3. Store: create, update, whitelist, old records
 # ============================================================
 check("gio_truc is in the edit whitelist", "gio_truc" in chatbot_store._PATCHABLE)
@@ -101,6 +123,9 @@ ok, err = chatbot_store.update_bot(b0, {"gio_truc": "08:00-02:00"})
 check("update sets hours", ok and chatbot_store.get_bot(b0)["gio_truc"] == DEM, err)
 ok, err = chatbot_store.update_bot(b0, {"gio_truc": ""})
 check("update with empty value goes back to all day", ok and chatbot_store.get_bot(b0)["gio_truc"] == {}, err)
+ok, err = chatbot_store.update_bot(b0, {"gio_truc": '{"tu":"08:00","den":"02:00","tz":"Asia/Bangkok"}'})
+check("update stores the chosen timezone", ok and chatbot_store.get_bot(b0)["gio_truc"] == dict(DEM, tz="Asia/Bangkok"), err)
+ok, err = chatbot_store.update_bot(b0, {"gio_truc": ""})
 ok, err = chatbot_store.update_bot(b0, {"name": "Khong dung gio"})
 check("a patch without the key leaves hours alone", ok and chatbot_store.get_bot(b0)["gio_truc"] == {}, err)
 
@@ -159,7 +184,10 @@ try:
     akey = chatbot_runtime._tai_khoan_cua(chatbot_store.get_bot(bid), nhom)
     r = chan("cả nhà ngủ ngon", dict(nhom, message_id="g-1"))
     check("night, auto mode, group chatter: silent", r == {}, r)
-    check("... and chatter does NOT flood the inbox", not conversations.tin_gan_day(akey[1], akey[0], "5551234"))
+    # 2026-12-17 (#2237): every message the bot stays silent on is filed for staff; a group keeps its last
+    # GIU_TIN_NHOM messages only, so the volume stays bounded.
+    check("... and the chatter is still filed in the inbox, under its group",
+          any("ngủ ngon" in (t.get("text") or "") for t in conversations.tin_gan_day(akey[1], akey[0], "5551234")))
     r = chan("@bot cho em hỏi lịch thi", dict(nhom, message_id="g-2", mentioned=True))
     check("night, group, bot tagged: silent", r == {}, r)
     check("... but the tagged question is in the inbox",

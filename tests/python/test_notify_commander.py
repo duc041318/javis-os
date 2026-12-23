@@ -85,8 +85,11 @@ def items():
 st = NP.status()
 # Owner, 2026-11-14: an assistant's own suggestions (Auto) are their own group and ring from "important"; every other
 # group keeps the 2026-10-29 default.
-check("every group starts on 'urgent only', assistant suggestions on 'important'",
-      all(g["mode"] == ("important" if g["group"] == "suggest" else "urgent") and g["set_by"] == "default"
+# Owner, 2026-11-23: chat answers (group "answer") ring as before, on "all"; the owner lowers them here.
+# Owner, 2026-11-23: Store updates (group "update") ring too, on "all": one notice per new version.
+check("every group starts on 'urgent only', assistant suggestions on 'important', chat answers and updates on 'all'",
+      all(g["mode"] == {"suggest": "important", "answer": "all", "update": "all"}.get(g["group"], "urgent")
+          and g["set_by"] == "default"
           for g in st["groups"]) and st["default"] == "urgent" and len(st["groups"]) == len(NP.GROUPS), st["groups"])
 check("levels: a reminder and a question are urgent, a quiet notice is info, the rest important",
       NP.level_of(group="reminder") == "urgent" and NP.level_of(group="question") == "urgent" and
@@ -130,7 +133,8 @@ check("CANARY: the engine down is urgent, broken connections after a restart are
       'connect_health.on_engine_down = lambda text: _loop_notify(text, source="engine", level="urgent")' in src and
       'connect_health.on_connections_down = lambda text: _loop_notify(text, source="connections", level="important")' in src)
 check("CANARY: every chatbot notice is urgent (a customer waits), team questions are urgent questions",
-      'level="urgent"))' in src.split("notify=lambda text: _bo_vao_hom_thu(\"\", text, kind=\"system\", source=\"chatbot\"")[1][:200]
+      'level="urgent", channel=channel))' in src.split(
+          "notify=lambda text, channel=\"\": _bo_vao_hom_thu(\"\", text, kind=\"system\", source=\"chatbot\"")[1][:300]
       and 'group="question" if asks else "team"' in src)
 check("a team asking the owner is recognised", bool(main._TEAM_ASKS_OWNER.search('Nhóm "Bán hàng" xin duyệt: Chạy QC')) and
       not main._TEAM_ASKS_OWNER.search('Việc nhóm "X" bị chặn: thiếu file'))
@@ -147,6 +151,24 @@ for i in range(5):
     run(main._bo_vao_hom_thu("", f"Javis chưa dùng được lần {i + 1}", kind="system", source="engine", level="urgent"))
 rep = [x for x in inbox.danh_sach(300) if x["title"].startswith("Javis chưa dùng được")]
 check("an urgent notice is never filtered as a repeat", len(rep) == 5 and not any(x.get("filtered") for x in rep), rep)
+
+# A targeted mute also suppresses the failed-check card in the originating web chat.
+review = "Review found 2 issues: Localized docs"
+review_args = dict(kind="report", level="urgent", viec={"kind": "task", "status": "kiem"})
+rule = NP.set_rule("job", NP.signature(review), "mute", set_by="owner")
+sent.clear()
+ok, _ = run(main._notify_owner("web:" + core, review, **review_args))
+check("muted review stays filtered without a web card", ok and not sent and items()[review]["why"] == "muted", sent)
+sent.clear()
+run(main._notify_owner("web:" + core, review, **dict(review_args, viec={"kind": "task", "status": "done"})))
+check("other task results still reach the originating chat", len(sent) == 1, sent)
+sent.clear()
+run(main._notify_owner("web:" + core, "Review found 1 issue: Imports", **review_args))
+check("a different review still reaches its chat", len(sent) == 1, sent)
+NP.undo(rule["id"])
+sent.clear()
+run(main._notify_owner("web:" + core, review, **review_args))
+check("undo restores review cards", len(sent) == 1, sent)
 
 # ---- 3. feedback and Javis Core's own changes ----
 sent.clear()
@@ -271,22 +293,23 @@ core_md = (ROOT / "system/agents/javis-core.md").read_text(encoding="utf-8")
 check("Javis Core's role says it is the notification commander and uses javis_notify", "javis_notify" in core_md)
 
 # ---- 6. the bell ----
-js = (ROOT / "dashboard/notifications.js").read_text(encoding="utf-8")
+# 2026-11-29: bell-panel.js draws the bell (one list with a filter); notifications.js keeps the data and the actions.
+js = (ROOT / "dashboard/notifications.js").read_text(encoding="utf-8") + (ROOT / "dashboard/bell-panel.js").read_text(encoding="utf-8")
 html = (ROOT / "dashboard/index.html").read_text(encoding="utf-8")
 vi = json.loads((ROOT / "dashboard/i18n/vi.json").read_text(encoding="utf-8"))
 en = json.loads((ROOT / "dashboard/i18n/en.json").read_text(encoding="utf-8"))
-check("bell: filtered notices leave the main list for a 'Filtered (N)' view",
-      "!!x.filtered === loc" in js and '"noti.filtered_n"' in js and "data-noti-filtered" in js)
-check("bell: only Needed / Not needed on a notice, sent to /inbox/react; no emoji there (they go on it in Javis Core)",
-      'data-react-a="needed"' in js and 'data-react-a="not_needed"' in js and '"/inbox/react"' in js and
+check("bell: filtered notices leave the main list for the filter menu's 'Filtered notices' view",
+      "!!x.filtered !== filtered" in js and '"noti.m_filtered"' in js and "data-noti-filtered" in js)
+check("bell: only Useful / Not needed on a notice (its ... menu), sent to /inbox/react; no emoji there (they go on it in Javis Core)",
+      'b("needed", "bell"' in js and 'b("not_needed", "bell-off"' in js and '"/inbox/react"' in js and
       "JavisReactions" not in js and "data-react-v" not in js and "noti-emo" not in js)
-check("bell: a Filter tab with each group's mode, rules and undo", 'id="notiTabFilter"' in html and '"/notify/policy/group"' in js and
-      '"/notify/policy/undo"' in js and '"/notify/policy/rule"' in js)
+check("bell: the filter menu's settings view has each group's mode, rules and undo", 'id="notiFilterBtn"' in html and
+      "data-noti-settings" in js and '"/notify/policy/group"' in js and '"/notify/policy/undo"' in js and '"/notify/policy/rule"' in js)
 keys = set()
 import re  # noqa: E402
 for m in re.finditer(r'"(noti\.[a-z_]*[a-z])"', js):
     keys.add(m.group(1))
-keys |= {f"noti.grp_{g}" for g in NP.GROUPS} | {f"noti.mode_{m}" for m in NP.MODES} | {"noti.filter_btn"}
+keys |= {f"noti.grp_{g}" for g in NP.GROUPS} | {f"noti.mode_{m}" for m in NP.MODES}
 miss = sorted(k for k in keys if k not in vi or k not in en)
 check("every noti.* key the bell uses is in vi and en", not miss, miss)
 check("long explanations sit behind (i): the filter's text is only in an info pair", "JavisInfo.pair(" in js and

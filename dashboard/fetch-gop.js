@@ -53,7 +53,7 @@
 
   // ── Stale-while-revalidate for the console pages (2026-11-08) ──
   // Owner, 2026-11-08: pages "load" for seconds. Measured over a 250 ms tunnel: 0.3-1.4 s per page, spent waiting for
-  // the server, every visit. The reads below feed the console pages (Skills, Connections, Channels, Settings, Models,
+  // the server, every visit. The reads below feed the console pages (Skills, Apps, Channels, Settings, Models,
   // Self-learning, Usage, Webhooks...). While a page is first drawn (EARLY_MS after its visit began) each of them is
   // answered at once from the copy the last visit left (up to SWR_MAX_AGE_MS old) while the server is asked again;
   // console.js draws the page again when the answer differs. Later reads on the same visit (polling, a refresh button)
@@ -270,7 +270,11 @@
     catch (e) { return []; }
   }
   function writeManifest(kind, list) {
-    try { localStorage.setItem(manifestKey(kind), JSON.stringify(list.slice(0, BATCH_MAX))); } catch (e) {}
+    // The lists name chats by id, so none is stored once this browser signed out (chat-cache.js, "Leaving").
+    try {
+      if (typeof window !== "undefined" && window.JavisChatCache && window.JavisChatCache.left()) return;
+      localStorage.setItem(manifestKey(kind), JSON.stringify(list.slice(0, BATCH_MAX)));
+    } catch (e) {}
   }
   // A recording that ran its whole window replaces the manifest; one cut short (the moment came again) only adds.
   function endRec(r, whole) {
@@ -283,9 +287,17 @@
     writeManifest(r.kind, tpls);
   }
   function record(path) {
+    if (asideDepth) return;
     var now = Date.now();
     recs.forEach(function (r) { if (now <= r.until && r.paths.indexOf(path) < 0) r.paths.push(path); });
   }
+  // 2026-12-21: a read made ahead of need (a chat warmed while idle) is not part of the moment it happens in. Recorded,
+  // the next partner click sent 7 chats of the previous partner. See tests/js/test_read_batch.js.
+  var asideDepth = 0;
+  api.aside = function (fn) {
+    asideDepth++;
+    try { return fn(); } finally { asideDepth--; }
+  };
 
   // Server-sent events of POST /batch, handed one by one to `each` as they arrive.
   function readEvents(r, each) {
@@ -359,9 +371,13 @@
 
   // A moment begins: "boot", "page:<id>", "chat" ({sid}). Send what it read last time in one batch, record what it
   // reads this time.
+  // A member's page (2026-12-17) neither sends POST /batch (an owner route, past the member fetch net) nor records over
+  // the owner's lists. Read from the page: this file loads before account-mode.js.
+  var memberPage = false;
+  try { memberPage = JSON.parse(document.getElementById("javis-fresh").textContent).member === true; } catch (e) {}
   api.visit = function (kind, vars) {
     kind = String(kind || ""); vars = vars || {};
-    if (!kind) return;
+    if (!kind || memberPage) return;
     recs.filter(function (r) { return r.kind === kind; }).forEach(function (r) { endRec(r, false); });
     var r = { kind: kind, vars: vars, until: Date.now() + REC_MS, paths: [] };
     try { r.timer = setTimeout(function () { endRec(r, true); }, REC_MS + 100); } catch (e) {}
@@ -378,8 +394,33 @@
     if (list.length >= 2 && !batchOff) sendBatch(list.slice(0, BATCH_MAX));
   };
 
+  // 2026-12-21: the moment is over. The Partners page calls it as a partner is clicked, so that partner's own reads
+  // are not recorded as the tail of the chat leaving the screen (quick clicks piled them up to BATCH_MAX).
+  api.endMoment = function (kind) {
+    kind = String(kind || "");
+    recs.filter(function (r) { return r.kind === kind; }).forEach(function (r) { endRec(r, false); });
+  };
+
   // ── Kept copies for the console pages (see SWR above) ──
-  var copies = {};         // key -> { at, text, status, ct }
+  // Keep only data for recent views. Never retain live DOM, open sockets or form values.
+  var copies = {}, recentPages = [], copyOrder = new Map(), copyChars = 0;
+  function dropCopy(key) {
+    if (copies[key]) copyChars -= copies[key].text.length;
+    delete copies[key];
+    copyOrder.delete(key);
+  }
+  function touchCopy(key, owner) {
+    copyOrder.delete(key);
+    copyOrder.set(key, owner);
+  }
+  function enterPage(id) {
+    recentPages = recentPages.filter(function (old) { return old !== id; });
+    recentPages.push(id);
+    if (recentPages.length > 4) {
+      var oldest = recentPages.shift();
+      copyOrder.forEach(function (owner, key) { if (owner === oldest) dropCopy(key); });
+    }
+  }
   var inflight = {};       // key -> Promise<Response>, one request in flight per key
   var page = "";           // the console page being drawn (console.js tells, see api.pageStart)
   var readThisVisit = {};  // keys read on this page visit (a changed answer for one of them redraws the page)
@@ -390,11 +431,21 @@
 
   // Keep the answer's text as the copy of `key`; when it differs from the copy the page was drawn from, ask
   // console.js to draw the page again.
-  function keep(key, r) {
-    if (!r.ok) { delete copies[key]; return Promise.resolve(r); }
+  function keep(key, r, target, owner) {
+    if (target !== copies) return Promise.resolve(r);
+    if (!r.ok) { dropCopy(key); return Promise.resolve(r); }
     return r.clone().text().then(function (text) {
+      // A write or a brain change while a read was in flight invalidates its result too.
+      if (target !== copies || (owner && !recentPages.includes(owner))) return r;
       var c0 = copies[key];
-      copies[key] = { at: Date.now(), text: text, status: r.status, ct: r.headers.get("Content-Type") || "application/json" };
+      dropCopy(key);
+      // An oversized reply still invalidates a view drawn from a smaller copy.
+      if (text.length <= 1024 * 1024) {
+        copyChars += text.length;
+        touchCopy(key, owner);
+        while (copyChars > 2 * 1024 * 1024 || copyOrder.size > 64) dropCopy(copyOrder.keys().next().value);
+        copies[key] = { at: Date.now(), text: text, status: r.status, ct: r.headers.get("Content-Type") || "application/json" };
+      }
       if (c0 && c0.text !== text && page && readThisVisit[key]) {
         try { window.dispatchEvent(new CustomEvent("javis:page-data", { detail: { page: page, key: key } })); } catch (e) {}
       }
@@ -407,7 +458,9 @@
     if (inflight[key]) return inflight[key];
     var own = {};
     for (var k in (init || {})) if (k !== "signal") own[k] = init[k];
-    var p = net(input, own).then(function (r) { return keep(key, r); });
+    var target = copies, owner = page;
+    var p = net(input, own).then(function (r) { return keep(key, r, target, owner); });
+    p.at = Date.now();
     inflight[key] = p;
     var done = function () { if (inflight[key] === p) delete inflight[key]; };
     p.then(done, done);
@@ -416,6 +469,9 @@
 
   function fromCopyOrServer(key, input, init) {
     var c = copies[key], now = Date.now();
+    if (c) touchCopy(key, page);
+    // Switching through a view with no cacheable reads must not evict a useful page.
+    if (page && recentPages[recentPages.length - 1] !== page) enterPage(page);
     var early = now - visitAt <= EARLY_MS;
     readThisVisit[key] = true;
     if (c && now - c.at <= GIU_MS) return Promise.resolve(fromCopy(c));
@@ -424,8 +480,32 @@
       return Promise.resolve(fromCopy(c));
     }
     // No usable copy: a caller with its own timeout keeps its own request; the others share one.
-    if (init && init.signal) return net(input, init).then(function (r) { return keep(key, r); }).then(function (r) { return r.clone(); });
+    if (init && init.signal) {
+      // 2026-12-13: unless the very same read left a moment ago and is still on its way. At start-up /settings went out
+      // twice, 0.1 s apart, because the second caller carried a timeout. It now waits for the first one's answer; its
+      // signal still ends ITS wait and never cancels the shared request. An older request (GIU_MS) may be stuck, so a
+      // caller with a timeout asks on its own again.
+      var going = inflight[key];
+      if (going && now - going.at <= GIU_MS) return untilAborted(going.then(function (r) { return r.clone(); }), init.signal);
+      var target = copies, owner = page;
+      return net(input, init).then(function (r) { return keep(key, r, target, owner); }).then(function (r) { return r.clone(); });
+    }
     return refetch(key, input, init).then(function (r) { return r.clone(); });
+  }
+
+  // `p`, given up the moment `signal` aborts, with the error fetch itself would give.
+  function untilAborted(p, signal) {
+    return new Promise(function (ok, fail) {
+      var stop = function () {
+        var why = signal.reason;
+        if (!why) { try { why = new DOMException("The operation was aborted.", "AbortError"); } catch (e) { why = new Error("AbortError"); why.name = "AbortError"; } }
+        fail(why);
+      };
+      if (signal.aborted) { stop(); return; }
+      signal.addEventListener("abort", stop, { once: true });
+      var off = function () { try { signal.removeEventListener("abort", stop); } catch (e) {} };
+      p.then(function (r) { off(); ok(r); }, function (e) { off(); fail(e); });
+    });
   }
 
   // console.js: a page starts drawing (a visit, or a redraw). Its first read of each key may use a kept copy again.
@@ -434,11 +514,14 @@
     api.visit("page:" + page);
   };
   // Forget every kept copy (a chat turn ended: Javis may have changed what the pages show).
-  api.forget = function () { copies = {}; nho = {}; };
+  api.forget = function () {
+    copies = {}; nho = {}; inflight = {}; pending = {};
+    copyOrder.clear(); copyChars = 0; recentPages = [];
+  };
 
   window.fetch = function (input, init) {
     // Một lượt ghi: những gì đã nhớ có thể đã cũ.
-    if (!keepsCopies(input, init, location.origin)) { nho = {}; copies = {}; pending = {}; }
+    if (!keepsCopies(input, init, location.origin)) api.forget();
     if (recs.length) { var rp = batchPath(input, init, location.origin); if (rp) record(rp); }
     var copyKey = swrKey(input, init, location.origin);
     if (copyKey) return fromCopyOrServer(copyKey, input, init);

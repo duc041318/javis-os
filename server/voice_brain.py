@@ -109,7 +109,7 @@ SYSTEM_PROMPT = (
     "mcp (kết nối), packs (Javis Store), channels (kênh), models, usage (mức dùng), "
     "settings (cài đặt), pet (linh vật), logs (cập nhật), account (tài khoản))\n"
     "  " + UI_MARKER + " open_group <id nhóm>   (BUNG một mục đang gập trên thanh bên mà không đổi "
-    "trang: bo_nao (Bộ não), code (Code), nang_luc (Năng lực), viec (Việc), "
+    "trang: viec (Làm việc), bo_nao (Bộ não), code (Code), nang_luc (Năng lực), "
     "ket_noi (Kết nối), he_thong (Hệ thống))\n"
     "  " + UI_MARKER + " sidebar open | close    (bung hay thu gọn cả thanh bên)\n"
     "  " + UI_MARKER + " scroll top | bottom     (cuộn THỨ NGƯỜI DÙNG ĐANG XEM: có trang nội dung mở thì cuộn trang đó, không thì cuộn khung chat. Chỉ khi họ nói RÕ mới đổi thành "
@@ -512,6 +512,27 @@ class ApiVoiceBrain(VoiceBrain):
                     raise RuntimeError(str(ev.get("content") or localefmt.chu("lỗi provider", "provider error")))
 
 
+def _agy_account_env():
+    """The environment of a voice `agy` on the Antigravity account a run uses now, the one /voice/options lists the
+    models of (#2193). None for account 1, as before: the spawn then uses `child_env.for_engine()`, the server's own
+    environment without Javis's secrets, like every other `agy` turn."""
+    try:
+        import config as _cfg
+        import plan_accounts
+        env = plan_accounts.run_env(_cfg.read_settings().get("model") or {}, "antigravity-cli")[1]
+    except Exception:  # noqa: BLE001
+        return None
+    if not env:
+        return None
+    import child_env
+    return {**child_env.for_engine(), **env}
+
+
+def _engine_env():
+    import child_env
+    return child_env.for_engine()
+
+
 class AntigravityVoiceBrain(VoiceBrain):
     """Một tiến trình `agy` sống lâu, nhận từng lượt qua stdin NDJSON.
 
@@ -551,7 +572,8 @@ class AntigravityVoiceBrain(VoiceBrain):
         else:
             self.proc = await asyncio.create_subprocess_exec(
                 *self._args(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL, **winproc.kwargs_no_window())
+                stderr=asyncio.subprocess.DEVNULL, env=_agy_account_env() or _engine_env(),
+                **winproc.kwargs_no_window())
         self._seeded = False
         self.turns = 0
 
@@ -649,10 +671,12 @@ def codex_default_model() -> str:
 
 def _chatgpt_main_resting() -> bool:
     """ChatGPT account 1 is out of quota (resting, model_routing). The quick-reply brain runs on account 1's token only,
-    so while it rests the call's Basic path must not pick ChatGPT again (owner's report 06/11/2026)."""
+    so while it rests the call's Basic path must not pick ChatGPT again (owner's report 06/11/2026). Since 2026-12-09
+    also while the ChatGPT card is paused after a lock (plan_ban): every turn would be refused locally."""
     try:
         import model_routing
-        return bool(model_routing.resting_until("openai-oauth", "main"))
+        import plan_ban
+        return bool(model_routing.resting_until("openai-oauth", "main")) or plan_ban.paused("openai-oauth")
     except Exception:   # noqa: BLE001
         return False
 
@@ -781,6 +805,21 @@ class ClaudeVoiceBrain(VoiceBrain):
                 kw["env"] = {**os.environ, **_env}
         except Exception:
             pass
+        try:
+            # The Claude account that should run now (the card's order), not always account 1 (2026-12-02).
+            import config as _cfg
+            import plan_accounts
+            if "env" in fields:
+                _base = kw.get("env") or dict(os.environ)
+                _acc = plan_accounts.claude_env(_cfg.read_settings().get("model") or {}, _base)
+                if _acc is not _base:
+                    kw["env"] = _acc
+        except Exception:
+            pass
+        if "env" in fields:
+            # Javis's own secrets reach `claude` empty: the SDK copies the server's environment itself (child_env).
+            import child_env
+            kw["env"] = {**(kw.get("env") or {}), **child_env.blanked()}
         return ClaudeAgentOptions(**kw)
 
     async def _ensure(self):
@@ -887,6 +926,7 @@ class GrokVoiceBrain(VoiceBrain):
             self.cli.mode = "suggest"
             self.cli.max_turns = 1
             self.cli.timeout = TURN_TIMEOUT_S
+            self.cli.yield_cpu = False   # spoken in real time: keeps the server's CPU priority
 
     async def stream(self, text: str, history: List[dict]) -> AsyncIterator[str]:
         self.last_used = time.time()

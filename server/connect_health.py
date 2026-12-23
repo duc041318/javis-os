@@ -1,4 +1,4 @@
-"""Sức khoẻ kết nối - vòng check nền cho trang Kết nối.
+"""Sức khoẻ kết nối - vòng check nền cho trang Ứng dụng.
 
 Mỗi HEALTH_INTERVAL giây, ping từng connection đang bật bằng tools/list qua session
 pool (rẻ, không gọi tool thật, không tốn quota dịch vụ). Kết quả giữ IN-MEMORY:
@@ -28,6 +28,16 @@ _CHECK_TIMEOUT = 60       # trần một lần ping (stdio spawn nguội trên W
 _state: dict = {}         # conn_id -> {ok, kind, message, checked_at, tools}
 _task = None
 _main_loop = None       # the event loop `start()` ran on; a worker thread hands the owner notice to it (`_send`)
+
+# javis-zalo starts by signing in with the session saved in its folder, and when Zalo turns that session down it says
+# nothing about why: the server only stops with "Not logged in. Run: javis-zalo login". Javis can still tell whether a
+# session was saved at all, and both cases have one fix, a new QR scan from the card's Reconnect (zalo_login renews the
+# connection in place).
+ZALO_SIGNED_OUT = ("Zalo đã đăng xuất phiên của tài khoản này (phiên hết hạn, đăng xuất trên điện thoại, hoặc vừa đăng "
+                   "nhập Zalo Web/PC ở nơi khác). Bấm Kết nối lại rồi quét mã QR bằng đúng nick này: kết nối và các bot "
+                   "đang gắn được giữ nguyên. Máy chạy Javis vừa mất mạng thì bấm Kiểm tra trước.")
+ZALO_NO_SESSION = ("Kết nối Zalo này chưa có phiên đăng nhập trên máy chạy Javis (thư mục phiên trống). Bấm Kết nối lại "
+                   "rồi quét mã QR: kết nối và các bot đang gắn được giữ nguyên.")
 
 # Bản tiếng Anh của các câu cố định bên dưới. `_state` và `_engines` vẫn GIỮ câu tiếng Việt
 # (`javis_connections` của bộ não đọc chúng), chỉ lúc trả ra màn hình (`snapshot`,
@@ -65,6 +75,17 @@ _EN = {
     "để Javis dọn bản hỏng và cài lại.":
         "The connector's installed package is missing files (an interrupted install). Wait about "
         "two minutes, then click Check and Javis removes the broken copy and installs it again.",
+    "Bộ nhớ đệm npm của trình kết nối còn danh sách phiên bản cũ. Bấm Kiểm tra để Javis tải "
+    "lại danh sách mới.":
+        "The connector's npm cache holds an old list of package versions. Click Check and Javis "
+        "fetches a fresh one.",
+    ZALO_SIGNED_OUT:
+        "Zalo signed this account's session out (it ran out, the phone signed it out, or Zalo Web/PC was just signed "
+        "in somewhere else). Click Reconnect and scan the QR code with this same account: the connection and the bots "
+        "on it stay as they are. If the machine running Javis just lost its network, click Check first.",
+    ZALO_NO_SESSION:
+        "This Zalo connection has no saved sign-in on the machine running Javis (its session folder is empty). Click "
+        "Reconnect and scan the QR code: the connection and the bots on it stay as they are.",
     "Composio từ chối consumer key mà Javis đang dùng. Vào Composio "
     "For You → Connect my agent, lấy key ck_*, nhập vào thẻ Composio "
     "trong Javis rồi bấm Kết nối hoặc Kết nối lại. Kết nối lại riêng "
@@ -79,11 +100,15 @@ _EN = {
 def _hien(rec: dict) -> dict:
     """Bản ghi cho MÀN HÌNH: `message` theo ngôn ngữ giao diện, bỏ trường phụ `message_en`."""
     d = dict(rec)
+    d.pop("key_failed", None)          # internal: which key a failed key check was made with
     en = d.pop("message_en", "")
     vi = d.get("message") or ""
     if vi:
         import localefmt
         d["message"] = localefmt.chu(vi, en or _EN.get(vi) or vi)
+    if d.get("expires_at"):
+        import oauth_expiry
+        d["expiry_note"] = oauth_expiry.card_note(d["expires_at"], bool(d.get("expires_soon")))
     return d
 
 
@@ -99,6 +124,21 @@ _NET_HINTS = ("timeout", "timed out", "getaddrinfo", "connection refused",
               "connecterror", "connectionerror", "ssl", "network", "unreachable",
               "connection closed", "server disconnected")
 _NET_STATUS = ("502", "503", "504")
+
+
+def shown(vi: str) -> str:
+    """One of the fixed sentences below in the interface language."""
+    import localefmt
+    return localefmt.chu(vi, _EN.get(vi) or vi)
+
+
+def zalo_signed_out(err: str, conn=None) -> str:
+    """The sentence for a personal Zalo connection whose javis-zalo stopped because it is not signed in, else ""."""
+    c = conn or {}
+    if c.get("connector_id") != "zalo" or "not logged in" not in (err or "").lower():
+        return ""
+    import zalo_login
+    return ZALO_SIGNED_OUT if zalo_login.account_ids(zalo_login.conn_home(c)) else ZALO_NO_SESSION
 
 
 def _has_status(low: str, *codes: str) -> bool:
@@ -133,6 +173,9 @@ def classify_error(err: str, conn=None) -> tuple[str, str]:
                    "trong Javis rồi bấm Kết nối hoặc Kết nối lại. Kết nối lại riêng "
                    "Calendar không thay đổi key này.")
         return "auth", message
+    zalo = zalo_signed_out(err, conn)
+    if zalo:
+        return "auth", zalo
     if _has_status(low, "401") or any(s in low for s in _AUTH_HINTS):
         return "auth", "Hết phiên đăng nhập - bấm Kết nối lại để đăng nhập lại."
     # Node cannot load a module of the connector's own package: an install that was cut short
@@ -143,6 +186,13 @@ def classify_error(err: str, conn=None) -> tuple[str, str]:
         # alone (it may still be mid-install), so a Check right away would repair nothing.
         return "install", ("Gói cài đặt của trình kết nối bị thiếu file (cài dở). Chờ khoảng hai "
                            "phút rồi bấm Kiểm tra để Javis dọn bản hỏng và cài lại.")
+    # npm trusted an old cached package list (`--prefer-offline`) and found no version for a range the package now
+    # asks for (#2273). The failed start already made the next one fetch fresh metadata (npx_cache.want_online).
+    import npx_cache
+    # Only a connection started with `--prefer-offline` gets the fresh start; elsewhere ETARGET means the version is gone.
+    if npx_cache.stale_metadata(low) and _is_npx(conn) and "--prefer-offline" in ((conn or {}).get("args") or []):
+        return "install", ("Bộ nhớ đệm npm của trình kết nối còn danh sách phiên bản cũ. Bấm Kiểm tra để Javis tải "
+                           "lại danh sách mới.")
     if any(s in low for s in _SPAWN_HINTS):
         return "spawn", "Không khởi động được trình kết nối trên máy chạy Javis."
     if _has_status(low, *_NET_STATUS) or any(s in low for s in _NET_HINTS):
@@ -174,9 +224,13 @@ async def check_one(conn, pool=None) -> dict:
                            message="Chưa hoàn tất đăng nhập - bấm Kết nối lại để đăng nhập.")
                 _state[conn["id"]] = rec
                 return rec
+            # A sign-in Javis cannot renew (Meta's ~60-day token): its end date goes on the card, and the owner is
+            # reminded in the bell before it runs out (issue #1926 follow-up, oauth_expiry.py).
+            import oauth_expiry
+            rec.update(await oauth_expiry.review(conn["id"], conn.get("label") or "", oauth_mcp))
             # Đăng nhập rồi nhưng token THIẾU PHẠM VI QUYỀN: tools/list của Google không cần
             # token nên ping bên dưới vẫn xanh, chỉ tool thật mới chết. Không soi ở đây thì
-            # trang Kết nối nói dối là mọi thứ ổn (vụ Lịch thiếu calendar.events.freebusy).
+            # trang Ứng dụng nói dối là mọi thứ ổn (vụ Lịch thiếu calendar.events.freebusy).
             if missing:
                 rec.update(kind="auth",
                            message="Thiếu quyền: " + ", ".join(oauth_mcp.short_scopes(missing))
@@ -216,9 +270,15 @@ async def check_one(conn, pool=None) -> dict:
             rec.update(ok=False, kind="empty",
                        message="Nối được nhưng máy chủ không đưa ra công cụ nào - phiên có "
                                "thể vừa bị máy chủ xoá. Bấm Kiểm tra để nối lại.")
+        # A real call already turned this key down (see `note_key_check`): listing tools proves nothing about the key on
+        # a server that lists them to anyone (Google Maps), so the sweep keeps the red until the key changes or a person
+        # runs Test again and it passes.
+        prev = _state.get(conn["id"]) or {}
+        if rec.get("ok") and prev.get("key_failed") and prev["key_failed"] == _key_sig(conn):
+            rec = dict(prev, checked_at=rec["checked_at"])
     except Exception as e:
         # Quá hạn TRONG LÚC phiên đang chạy dở một tool call thật (lên đơn POS, gửi tin): ping
-        # chỉ đang xếp hàng chờ khoá chứ nguồn không hề hỏng. Báo đỏ ở đây là trang Kết nối nói
+        # chỉ đang xếp hàng chờ khoá chứ nguồn không hề hỏng. Báo đỏ ở đây là trang Ứng dụng nói
         # dối đúng lúc nguồn đang LÀM VIỆC, rồi người dùng đi sửa một thứ không hỏng.
         timed_out = isinstance(e, (asyncio.TimeoutError, TimeoutError))
         ban = timed_out and pool.dang_goi_tool(spec)
@@ -250,6 +310,8 @@ async def check_by_id(conn_id, pool=None) -> dict:
     if not conn:
         return _hien({"ok": False, "kind": "unknown", "message": "Không tìm thấy kết nối",
                       "checked_at": time.time(), "tools": 0})
+    import npx_cache
+    npx_cache.start_reset(conn_id)    # a person pressed the test button: no wait left over from failed starts
     return _hien(await check_one(conn, pool))
 
 
@@ -277,6 +339,39 @@ def forget(conn_id) -> None:
     _state.pop(conn_id, None)
 
 
+def _key_sig(conn) -> str:
+    """What a key check vouches for: the connection's own address and credentials. Not an OAuth bearer, which is renewed
+    every hour; a changed key or address gives a new signature, so an old failure never sticks to a new key."""
+    import hashlib
+    raw = json.dumps([conn.get("url") or "", conn.get("command") or "", list(conn.get("args") or []),
+                      sorted((conn.get("headers") or {}).items()), sorted((conn.get("env") or {}).items()),
+                      sorted((conn.get("secrets") or {}).items())], default=str, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+async def note_key_check(conn_id, res) -> dict | None:
+    """Record what a real call of the connector's `validate` tool said (`mcp_hub.validate_connection`, run by Test and
+    by a manual check). Some servers list their tools to anyone (Google Maps answers tools/list with no key), so the
+    ping alone stays green on a wrong key. A failure of that call is kept as the connection's state, flagged with the
+    key it was made with, and returned for display. A pass clears an earlier failure. Any other outcome (the server
+    could not be reached at all) is left to `check_one`, which tells a network fault from a sign-in one."""
+    conn_id = (conn_id or "").strip()
+    conn = next((c for c in await asyncio.to_thread(mcp_store.resolved, False) if c["id"] == conn_id), None)
+    if not conn:
+        return None
+    if (res or {}).get("ok"):
+        if (_state.get(conn_id) or {}).get("key_failed"):
+            _state.pop(conn_id, None)
+        return None
+    if (res or {}).get("stage") != "validate":
+        return None
+    msg = str(res.get("error") or "")
+    rec = {"ok": False, "kind": "auth", "message": msg, "message_en": msg, "checked_at": time.time(),
+           "tools": int(res.get("tools") or 0), "key_failed": _key_sig(conn)}
+    _state[conn_id] = rec
+    return _hien(rec)
+
+
 # ─────────────── Đèn báo não (engine health) ───────────────
 # Não chết thì chính não KHÔNG tự báo được (mọi thông báo thông minh đều đi qua engine),
 # nên tín hiệu phải do server tự thắp: (1) probe hạn token định kỳ trong sweep,
@@ -290,6 +385,12 @@ on_claude_token_soon = None
 TOKEN_REMIND_DAYS = 7
 # main.py sets it: fn() run on every probe, for checks of their own (the tokens of extra Claude accounts). Never raises.
 on_probe = None
+# main.py sets it (2026-12-03): fn() -> the provider id a chat turn runs on right now (MAIN, or the first card of the
+# usage order that can run when MAIN cannot). The light that counts is that card's, see engines_in_use.
+chat_route = None
+# main.py sets it (2026-12-03): fn() run on a worker thread before every round's probe, for checks slow enough to spawn
+# a CLI. on_probe also runs from request handlers (engine_reconnected), so it must stay quick. Never raises.
+on_round = None
 
 # Mẫu lỗi đăng nhập trong OUTPUT một lượt chạy engine (vụ 2026-07-27: Claude CLI hết phiên,
 # mọi task trả "Failed to authenticate: OAuth session expired and could not be refreshed").
@@ -432,6 +533,16 @@ def flag_engine_auth_error(name, raw) -> bool:
     low = (raw or "").lower()
     if not any(p in low for p in _ENGINE_AUTH_PATTERNS):
         return False
+    if name == "claude":
+        # 2026-11-26: the machine's login ran this turn with the long-lived token as backup (claude_auth.login_first):
+        # the token takes the next turns, chat and background alike, so the light stays green.
+        try:
+            import claude_auth
+            if claude_auth.note_login_failed(claim=False):
+                print("[engine health] Claude Code's login is gone: the long-lived token takes over", file=sys.stderr)
+                return True
+        except Exception as e:  # noqa: BLE001 - the light below still tells the owner
+            print(f"[engine health] login to token: {type(e).__name__}: {e}", file=sys.stderr)
     _set_engine(name, False, "Hết phiên đăng nhập (phát hiện khi chạy).", "run")
     return True
 
@@ -519,13 +630,23 @@ def engines_in_use() -> set:
     Codex chỉ vì cấu hình việc nền còn trỏ một model Claude (bản đầu lọc mỗi ca
     'anthropic-cli + model rỗng' của nút Về mặc định - vẫn sót ca chọn hẳn haiku theo
     gợi ý 'model rẻ đỡ hạn mức' của chính UI). Sức khoẻ việc nền có chỗ riêng của nó:
-    thẻ Model việc nền ở trang Models."""
+    thẻ Model việc nền ở trang Models.
+
+    2026-12-03: the card a chat turn RUNS on, not the card saved as MAIN (`chat_route`). A machine with OpenRouter
+    connected and Claude Code installed but never signed in had Claude Code as MAIN (the app's default): the bar said
+    "No AI model connected" and the owner was told Javis was not usable, while every turn ran on OpenRouter. The light
+    now means what the bar says: no card can take a chat turn."""
     try:
         import config as _cfg
         m = (_cfg.read_settings().get("model") or {})
     except Exception:
         return {"claude"}
     prov = (m.get("main") or {}).get("provider") or "anthropic-cli"
+    if chat_route:
+        try:
+            prov = chat_route() or prov
+        except Exception as e:  # noqa: BLE001 - MAIN then decides, as before
+            print(f"[engine health] chat route: {type(e).__name__}: {e}", file=sys.stderr)
     return {_PROVIDER_ENGINE[prov]} if prov in _PROVIDER_ENGINE else set()
 
 
@@ -628,6 +749,11 @@ async def _loop():
             # connection store, the token store and the smoke state. All of it ran on the event loop, and the
             # first round starts 25 s after a restart, when the disk is busiest: GET /health/loop on the owner's
             # VPS named this module among the five that froze the server. Now on worker threads.
+            if on_round:
+                try:
+                    await asyncio.to_thread(on_round)
+                except Exception as e:  # noqa: BLE001 - the probe and the sweep still run
+                    print(f"[engine health] round hook: {type(e).__name__}: {e}", file=sys.stderr)
             await asyncio.to_thread(probe_engines)
             # The first round after a restart or an update is the smoke test (it pings every
             # source like a sweep, then retries and reports); the next ones are plain sweeps.
@@ -651,7 +777,7 @@ def start() -> None:
 
 
 # ─────────────── Smoke test after a restart or an update ───────────────
-# The periodic sweep only paints the Connections page, and nobody opens that page right after an
+# The periodic sweep only paints the Apps page, and nobody opens that page right after an
 # update. A connector that died at boot then stays broken without a word: 2026-10-13 to 10-16, a
 # Google Search Console connector failed on every start for three and a half days.
 
@@ -754,9 +880,9 @@ async def startup_smoke(version: str = "", pool=None, retry_after: float | None 
             try:
                 coro = notify(localefmt.chu(
                     f"⚠ Sau khi Javis khởi động lại{ban}, {len(failed)} kết nối chưa chạy: {vi}. "
-                    "Mở trang Kết nối và bấm Kiểm tra.",
+                    "Mở trang Ứng dụng và bấm Kiểm tra.",
                     f"⚠ After Javis restarted{ver}, {len(failed)} connection(s) are not working: "
-                    f"{en}. Open the Connections page and click Check."))
+                    f"{en}. Open the Apps page and click Check."))
                 if asyncio.iscoroutine(coro):
                     await coro
                 sent = True

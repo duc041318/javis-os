@@ -170,6 +170,27 @@ async def prewarm_race():
 asyncio.run(prewarm_race())
 
 
+async def forget_while_prewarming():
+    """A conversation forgotten while its prewarm is still opening does not get that process back."""
+    pool, opened, gate = warm_pool.Pool(), [], asyncio.Event()
+
+    async def slow():
+        await gate.wait()
+        opened.append(FakeHandle("claude"))
+        return opened[-1]
+    pool.remember("G", "claude", "fpG", slow)
+    check("forget: prewarm scheduled", pool.prewarm("G"))
+    await settle()
+    pool.forget("G")
+    gate.set()
+    await settle()
+    check("forget: the process that opens afterwards is closed, not kept",
+          len(opened) == 1 and opened[0].closed and pool.take("G", "claude", "fpG") is None)
+
+
+asyncio.run(forget_while_prewarming())
+
+
 # ---- a warm Claude client must be quiet before reuse ----
 import anyio  # noqa: E402
 
@@ -269,6 +290,13 @@ check("another model is", claude_warm.fingerprint(eng, opts(model="opus")) != fp
 check("another session is", claude_warm.fingerprint(eng, opts(resume="S2")) != fp)
 check("another effort is", claude_warm.fingerprint(eng, opts(effort="high")) != fp)
 check("another hub URL is", claude_warm.fingerprint(eng, opts(mcp_servers={"javis": {"url": "http://other"}})) != fp)
+# #2252: a warm process started without `--chrome` kept serving the chat after the owner turned Claude in Chrome on.
+check("the per-turn prompt file path is not",
+      claude_warm.fingerprint(eng, opts(extra_args={"append-system-prompt-file": "/tmp/a"}))
+      == claude_warm.fingerprint(eng, opts(extra_args={"append-system-prompt-file": "/tmp/b"})))
+check("turning Claude in Chrome on is (CLI flags are read at start-up only)",
+      claude_warm.fingerprint(eng, opts(extra_args={"append-system-prompt-file": "/tmp/a", "chrome": None}))
+      != claude_warm.fingerprint(eng, opts(extra_args={"append-system-prompt-file": "/tmp/a"})))
 with open(os.path.join(eng.cwd, "CLAUDE.md"), "w") as f:
     f.write("edited")
 check("an edited CLAUDE.md is (Claude Code reads it at start-up only)", claude_warm.fingerprint(eng, opts()) != fp)
@@ -351,8 +379,9 @@ check("main: typing asks the pool to prewarm", 'action == "typing"' in src and "
 check("main: warm processes close at shutdown", "await warm_pool.POOL.close_all()" in src)
 # 2026-11-22: saving and removing the long-lived Claude token (claude_auth.TOKEN), and an extra account getting its own
 # token, drop them too: a warm `claude` keeps the credentials it started with.
-check("main: Claude sign-in (both ways), the long-lived tokens (saved, removed, an extra account's) and sign-out drop "
-      "the warm Claude processes", src.count('warm_pool.POOL.drop_kind("claude")') == 6)
+# 2026-11-30: so does a `claude update` run before a sign-in (main._claude_signin_ready): a warm `claude` is the old binary.
+check("main: Claude sign-in (both ways), the long-lived tokens (saved, removed, an extra account's), sign-out and the "
+      "update before a sign-in drop the warm Claude processes", src.count('warm_pool.POOL.drop_kind("claude")') == 7)
 check("main: ChatGPT disconnect drops the warm Codex processes", src.count('warm_pool.POOL.drop_kind("codex")') == 1)
 app = (ROOT / "dashboard" / "app.js").read_text(encoding="utf-8", errors="replace")
 check("dashboard: the composer sends a throttled typing hint", 'action: "typing"' in app and "20000" in app)

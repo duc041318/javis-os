@@ -16,7 +16,8 @@ const en = JSON.parse(read("dashboard/i18n/en.json"));
 let fails = 0;
 function check(name, ok) { console.log((ok ? "ok   " : "FAIL ") + name); if (!ok) fails++; }
 
-check("webhooks in the Work group", /ids: \["tasks", "webhooks"\]/.test(cons));
+// 2026-12-13 (owner, rail regrouped): Work is the four daily pages now, and Webhooks sits with the other ways in.
+check("webhooks in the Connections group", /id: "ket_noi",[^\n]*ids: \["mcp", "packs", "channels", "logins", "webhooks"\]/.test(cons));
 check("webhooks page has an icon, meta and a renderer",
   /webhooks: "webhook"/.test(cons) && /if \(id === "webhooks"\) return renderWebhooks\(el\);/.test(cons)
   && /"tasks", "webhooks", "chatbots"/.test(cons));
@@ -28,11 +29,13 @@ const keys = ["page.webhooks.label", "page.webhooks.sub"];
 check("strings in both languages", keys.every((k) => vi[k] && en[k]));
 check("no long dashes in the new strings", keys.every((k) => !/[–—]/.test(vi[k] + en[k])));
 
-const ma = noti.slice(noti.indexOf("function markAll()"), noti.indexOf("function kindLabel"));
-check("Read all reads both tabs", /docThu\(\{ all: true \}\)/.test(ma) && /guiDaDoc\(\{ all: true \}\)/.test(ma) && !/return;/.test(ma));
-check("Read all is disabled when nothing is unread", /readAll\.disabled = tong === 0;/.test(noti));
-check("Read all is a 14px button, dimmed when disabled", /#notificationReadAll \{[^}]*font-size: 14px/.test(css) && /#notificationReadAll \{[^}]*opacity: \.55/.test(css));
-check("empty tab counts hide", /\.noti-tab-count\[hidden\] \{ display: none; \}/.test(css));
+// 2026-11-29 (owner): one list with a filter; "Read all" reads what the filter shows, and dims when that is empty.
+const ma = noti.slice(noti.indexOf("function markAll()"), noti.indexOf("var NEED = "));
+check("Read all reads what the filter shows", /if \(f === "all"\)/.test(ma) && /docThu\(\{ all: true \}\)/.test(ma)
+  && /docThu\(\{ ids: ids \}\)/.test(ma) && /guiDaDoc\(\{ all: true \}\)/.test(ma) && !/return;/.test(ma));
+const panel = read("dashboard/bell-panel.js");
+check("Read all is disabled when the filter has nothing unread", /ra\.disabled = here === 0;/.test(panel));
+check("Read all is a 14px button, dimmed when disabled", /#notificationReadAll \{[^}]*font-size: 14px/.test(css) && /#notificationReadAll:disabled \{[^}]*opacity: \.55/.test(css));
 
 if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
 console.log("\nPASS");

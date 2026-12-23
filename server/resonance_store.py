@@ -297,6 +297,13 @@ _ADDED_COLUMNS = (
 _POST_MIGRATION = "CREATE UNIQUE INDEX IF NOT EXISTS outbox_idem ON outbox(goal_id, idem) WHERE idem IS NOT NULL;"
 
 
+# Who a host-policy write grant is recorded as (`auto_scope`), and the blocks that policy clears by itself.
+AUTO_SCOPE_BY = "host:auto_scope"
+SCOPE_WAITS = ("scope_pending", "grant_missing", "path_rejected")
+# The wait for the owner to approve a product, which `auto_accept` no longer needs.
+APPROVAL_WAIT = "human_confirmation"
+
+
 class ScopeError(Exception):
     """Thao tác ngoài phạm vi của principal (brain khác, bản ghi không tồn tại)."""
 
@@ -418,7 +425,7 @@ SERVED_TIMER_KEEP_S = 30 * 86400
 # Câu ghi vào `wakeups.reason` để bản 0.87 (đọc câu chữ) vẫn hiểu lịch.
 _WAKE_TEXT = {
     "created": "tạo mục tiêu", "revised": "sửa cách hiểu", "assigned": "chủ dự án gán trợ lý",
-    "feedback": "người dùng phản hồi", "user_schedule": "người dùng hẹn lần xem lại",
+    "feedback": "người dùng phản hồi", "user_schedule": "người dùng hẹn lần xem lại", "user_retry": "người dùng bấm Thử lại",
     "retry_not_met": "làm lại phần chưa đạt", "error_retry": "thử lại sau lỗi", "recovery": "phục hồi nếu lượt bị ngắt",
     "handoff_wait": "chờ bàn giao lượt chat", "handoff_done": "bàn giao lượt chat", "resumed": "người dùng cho tiếp tục",
     "agent_enabled": "trợ lý được bật", "agent_recheck": "kiểm lại công tắc trợ lý",
@@ -537,6 +544,13 @@ class GoalStore:
 
     # 0.142.0: mặc định KHÔNG gắn đội làm/review cho mục tiêu mới. Chỉ test của đường A5 cũ bật lên.
     attach_reviewer_teams = False
+    # Owner decision 2026-12-14: a goal writes its own deliverable without waiting for an Allow click. The path rules
+    # (inside the brain, .md/.txt, no system folder) and the no-overwrite rules of the publish step still apply, and
+    # Revoke still stops it. False rebuilds the old ask-first flow, kept so its tests still cover legacy rows.
+    auto_scope = True
+    # Same decision: a goal does not stop to be approved. A criterion only a person can judge passes once the revision
+    # has a product (`resonance._human_verdict`); an explicit "needs changes" still counts. False keeps the old wait.
+    auto_accept = True
 
     def _remove_fixed_reviewers(self) -> None:
         """Bỏ người review cố định (0.142.0), chạy ĐÚNG MỘT LẦN mỗi kho (dòng `review_migrations`).
@@ -930,12 +944,22 @@ class GoalStore:
             self._agent_event(c, r, "origin", by, int(r["config_version"]), {"origin": origin})
             return True
 
-    def agent_restore(self, brain_id: str, agent_key: str, origin: str = "", by: str = "host") -> Optional[dict]:
-        """Host puts a `missing` agent back to `active` under the SAME key without asking the owner, in the only two
+    FILE_CLOCK_SLACK_S = 1.0
+
+    def agent_restore(self, brain_id: str, agent_key: str, origin: str = "", by: str = "host",
+                      file_changed_at: Optional[float] = None, system: bool = False) -> Optional[dict]:
+        """Host puts a `missing` agent back to `active` under the SAME key without asking the owner, in the only
         cases with nothing to decide. Returns the row when restored, None when the owner still has to answer.
 
+        - `system`: the system assistant (Javis Core). Its file is made by the platform in every brain and cannot be
+          deleted or replaced by the owner, so there is never a different assistant behind its name.
         - `origin` is given and equals the origin recorded while the key was active: the same Store pack put its own
           file back under the same name. Switch, goals and conversations carry on as after "same assistant".
+        - `file_changed_at` (the later of the file's mtime and ctime) is no later than the latest `missing` mark of
+          this key: the file there now was never replaced or edited after the host marked the key, so the mark was a
+          wrong reading and the assistant is the same one (issue #2500). With FILE_CLOCK_SLACK_S of margin: file
+          times come from a coarser clock than time.time() (and whole seconds on some disks), so a file put there a
+          moment after the mark must never read as older than it.
         - Auto is off and the agent has no open goal: nothing starts on its own whichever answer is given, and turning
           Auto on later is the owner's own decision about the file that is there.
         The caller checks the file is really back, as for `agent_confirm`."""
@@ -945,8 +969,17 @@ class GoalStore:
                           (str(agent_key or ""), brain_id)).fetchone()
             if r is None or r["status"] != "missing":
                 return None
-            if origin and self._origin_of(c, r["agent_key"]) == str(origin):
+            marked = None
+            if file_changed_at is not None:
+                m = c.execute("SELECT created_at FROM resonance_agent_events WHERE agent_key=? AND kind='missing' "
+                              "ORDER BY id DESC LIMIT 1", (r["agent_key"],)).fetchone()
+                marked = float(m["created_at"]) if m is not None else None
+            if system:
+                why = {"reason": "system_assistant"}
+            elif origin and self._origin_of(c, r["agent_key"]) == str(origin):
                 why = {"reason": "same_origin", "origin": str(origin)}
+            elif marked is not None and float(file_changed_at) <= marked - self.FILE_CLOCK_SLACK_S:
+                why = {"reason": "file_unchanged"}
             elif not r["enabled"] and not c.execute(
                     "SELECT 1 FROM goals g JOIN goal_agents a ON a.goal_id=g.id WHERE a.agent_key=? AND g.brain_id=? "
                     "AND g.status='active' LIMIT 1", (r["agent_key"], brain_id)).fetchone():
@@ -1176,7 +1209,7 @@ class GoalStore:
                 if self.attach_reviewer_teams:
                     self._attach_team(c, gid, p.brain_id, agent_key, now)
             row = c.execute("SELECT * FROM goals WHERE id=?", (gid,)).fetchone()
-            self._scope_sync(c, row, 1, frame, now, p.by, origin_ref=msg)
+            self._scope_sync(c, row, 1, frame, now, p.by, origin_ref=msg, turn_seq=turn_seq)
             if handoff_owner:
                 self._open_handoff(c, gid, 1, msg, handoff_owner, now, agent_key, agent_version)
                 if agent_key:
@@ -1244,6 +1277,9 @@ class GoalStore:
                 code = ""
                 if r["status"] == "active" and r["paused"]:
                     code = REVIEW_REMOVED if r["id"] in removed else "paused"
+                elif r["status"] == "cancelled" and c.execute(
+                        "SELECT 1 FROM goal_events WHERE goal_id=? AND kind='expired' LIMIT 1", (r["id"],)).fetchone():
+                    code = "stuck_closed"
                 out.append({"id": r["id"], "status": r["status"], "run_state": r["run_state"], "reason_code": code,
                             "block_reason": r["block_reason"], "paused": bool(r["paused"]), "role": r["role"],
                             "session_id": r["session_id"], "request_ref": r["request_ref"],
@@ -1313,7 +1349,7 @@ class GoalStore:
             c.execute("INSERT INTO outbox(goal_id,kind,payload_json,created_at) VALUES(?,?,?,?)",
                       (goal_id, "goal.revised", _j({"revision": rev}), now))
             self._retire_old_revision(c, goal_id, rev, now)
-            self._scope_sync(c, row, rev, frame, now, p.by, origin_ref=str(message_ref or ""))
+            self._scope_sync(c, row, rev, frame, now, p.by, origin_ref=str(message_ref or ""), turn_seq=turn_seq)
             # Cách hiểu mới cần được làm lại; trạng thái chờ người dùng xác nhận revision cũ không còn đúng.
             if row["status"] == "active":
                 self._reason_event(c, goal_id, row["brain_id"], "revised", f"rev:{rev}", rev, due_at=now,
@@ -3012,8 +3048,11 @@ class GoalStore:
                                                 _j({"seen_revision": seen_revision}), p.by, now))
             return True
 
-    def clear_block(self, p: Principal, goal_id: str, reason: str) -> bool:
-        """Người dùng mở lại một chặn cụ thể (ví dụ guard sau khi đã sửa). Chỉ owner; chỉ khi đúng lý do đang chặn."""
+    def clear_block(self, p: Principal, goal_id: str, reason: str, wake: str = "resumed") -> bool:
+        """Người dùng mở lại một chặn cụ thể (ví dụ guard sau khi đã sửa). Chỉ owner; chỉ khi đúng lý do đang chặn.
+
+        `wake` is the wake code queued: "resumed" only re-checks, "user_retry" (the owner fixed the background engine and
+        pressed Retry) opens a real work turn like new feedback does."""
         if p.kind != "owner":
             raise PermissionError("chỉ người dùng mới mở lại được")
         now = time.time()
@@ -3025,7 +3064,7 @@ class GoalStore:
             ev = c.execute("INSERT INTO goal_events(goal_id,revision,kind,source,payload_json,by,created_at) "
                            "VALUES(?,?,?,?,?,?,?)", (goal_id, row["revision"], "unblocked", "owner",
                                                      _j({"reason": reason}), p.by, now))
-            self._reason_event(c, goal_id, p.brain_id, "resumed", f"ev:{ev.lastrowid}", int(row["revision"]))
+            self._reason_event(c, goal_id, p.brain_id, wake, f"ev:{ev.lastrowid}", int(row["revision"]))
             fr = c.execute("SELECT frame_json FROM goal_revisions WHERE goal_id=? AND revision=?",
                            (goal_id, row["revision"])).fetchone()
             if reason == "guard" and fr is not None and json.loads(fr["frame_json"] or "{}").get("guards"):
@@ -3033,6 +3072,39 @@ class GoalStore:
                 self._reason_timer(c, goal_id, p.brain_id, "guard_observe", now + R.GUARD_OBSERVE_S,
                                    int(row["revision"]), now)
             return True
+
+    # Blocks that are dead ends: nothing Javis does on its own clears them. Older than STUCK_CLOSE_S with no change, the
+    # goal is closed by the host so a stuck card does not stay on screen forever (30/11/2026).
+    STUCK_REASONS = ("engine_blocked", "engine_build", "budget", "budget_maker", "budget_reviewer")
+    STUCK_CLOSE_S = 3 * 86400
+
+    def close_stuck(self, now: Optional[float] = None, max_age_s: Optional[float] = None, limit: int = 20) -> list:
+        """Close active goals that sat in a dead-end block (STUCK_REASONS) for longer than `max_age_s`, across brains.
+        A paused goal is the owner's choice and stays. Each close writes an `expired` event and a `goal.expired` outbox
+        notice in the same transaction. Returns the closed goal ids."""
+        now = time.time() if now is None else float(now)
+        age = float(self.STUCK_CLOSE_S if max_age_s is None else max_age_s)
+        marks = ",".join("?" for _ in self.STUCK_REASONS)
+        closed = []
+        with self._Tx(self) as c:
+            rows = c.execute(f"SELECT * FROM goals WHERE status='active' AND run_state='blocked' AND paused=0 AND "
+                             f"block_reason IN ({marks}) AND updated_at<? ORDER BY updated_at LIMIT ?",
+                             (*self.STUCK_REASONS, now - age, int(limit))).fetchall()
+            for row in rows:
+                gid, reason = row["id"], row["block_reason"]
+                c.execute("UPDATE goals SET status='cancelled', run_state='dormant', block_reason='', updated_at=? "
+                          "WHERE id=? AND status='active'", (now, gid))
+                self._close_goal_holds(c, gid, "goal_closed", now)
+                c.execute("DELETE FROM wakeups WHERE goal_id=? AND kind!='settle'", (gid,))
+                c.execute("DELETE FROM wake_reasons WHERE goal_id=?", (gid,))
+                payload = {"reason": reason, "days": int(round(age / 86400))}
+                c.execute("INSERT INTO goal_events(goal_id,revision,kind,source,payload_json,by,created_at) "
+                          "VALUES(?,?,?,?,?,?,?)", (gid, row["revision"], "expired", "host", _j(payload), "host", now))
+                c.execute("INSERT OR IGNORE INTO outbox(goal_id,kind,payload_json,created_at,idem) VALUES(?,?,?,?,?)",
+                          (gid, "goal.expired", _j({"revision": row["revision"], **payload}), now,
+                           f"expired:{gid}:{row['revision']}"))
+                closed.append(gid)
+        return closed
 
     DIRECTIVE_FIELDS = ("deadline", "target", "constraint", "guard")
 
@@ -3781,7 +3853,50 @@ class GoalStore:
                    now))
         return self._grant(c.execute("SELECT * FROM grants WHERE id=?", (gid,)).fetchone())
 
-    def _scope_sync(self, c, row, revision: int, frame: dict, now: float, by: str, origin_ref: str = "") -> dict:
+    def _auto_grant(self, c, row, revision: int, agent: str, key: str, now: float, origin_ref: str = "",
+                    turn_seq: Optional[int] = None) -> dict:
+        """Host policy grant (`auto_scope`): a new root for `key` plus the revision grant, no owner click. An active
+        root for another path is superseded, as an approved `expand` request does. The root takes the turn's own
+        authority snapshot as `seq` when the goal is formed inside a chat turn, so that turn can hand its file over;
+        the clock still moves, so no turn that started before that snapshot can use the new root."""
+        goal_id = row["id"]
+        old_root = self._active_root(c, goal_id)
+        if old_root is not None:
+            c.execute("UPDATE grants SET status='superseded', updated_at=? WHERE id=?", (now, old_root["id"]))
+            c.execute("UPDATE grants SET status='superseded', updated_at=? WHERE parent_id=? AND status='active'",
+                      (now, old_root["id"]))
+        seq = self._seq_bump(c)
+        if turn_seq is not None and int(turn_seq) >= 0:  # -1: the turn's snapshot failed, it gets no handoff
+            seq = min(seq, int(turn_seq))
+        ver = self._agent_version(c, agent)
+        root = self._insert_grant(c, kind="root", row=row, revision=0, agent_key=agent, agent_version=ver,
+                                  by=AUTO_SCOPE_BY, source="auto_approved", key=key, now=now, seq=seq,
+                                  source_ref={"policy": "auto_scope", "origin_ref": str(origin_ref or "")})
+        grant = self._insert_grant(c, kind="revision", row=row, revision=int(revision), agent_key=agent,
+                                   agent_version=ver, by=AUTO_SCOPE_BY, source="auto_approved", key=key, now=now,
+                                   parent=root)
+        c.execute("INSERT INTO goal_events(goal_id,revision,kind,source,payload_json,by,created_at) "
+                  "VALUES(?,?,?,?,?,?,?)", (goal_id, int(revision), "scope_approved", "host",
+                                            _j({"path": key, "root_id": root["id"], "grant_id": grant["id"],
+                                                "auto": True}), AUTO_SCOPE_BY, now))
+        return {"scope": "granted", "grant_id": grant["id"]}
+
+    def _scope_denied(self, c, goal_id: str, revision: int, key: str) -> bool:
+        """The owner said No to writing `key` for this goal. Ask-first flow: the answer covers the revision it was
+        given for, and a new revision asks again. Under `auto_scope` nothing asks again, so the No holds for that goal
+        and path from then on: only an Allow the OWNER gave later (old flow) outranks it, never a host approval, and a
+        request the old flow left pending for the same path does not either. The ways on are another file or a new
+        goal."""
+        if not self.auto_scope:
+            return c.execute("SELECT 1 FROM scope_requests WHERE goal_id=? AND revision=? AND path=? AND "
+                             "status='denied'", (goal_id, int(revision), key)).fetchone() is not None
+        last = c.execute("SELECT status FROM scope_requests WHERE goal_id=? AND path=? AND (status='denied' OR "
+                         "(status='approved' AND decided_by<>?)) ORDER BY decided_at DESC, rowid DESC LIMIT 1",
+                         (goal_id, key, AUTO_SCOPE_BY)).fetchone()
+        return last is not None and last["status"] == "denied"
+
+    def _scope_sync(self, c, row, revision: int, frame: dict, now: float, by: str, origin_ref: str = "",
+                    turn_seq: Optional[int] = None) -> dict:
         """Phạm vi của revision vừa tạo, TRONG giao dịch tạo revision (mục 5.3). Cùng đích với gốc đang active: cấp quyền
         revision mới bằng `narrow`, không hỏi. Khác đích hay chưa có gốc: ghi yêu cầu phạm vi chờ chủ dự án; KHÔNG cấp gì
         từ lời chat (D1). Quyền revision và yêu cầu của revision cũ thành `superseded`."""
@@ -3816,11 +3931,14 @@ class GoalStore:
             if req is not None:
                 c.execute("UPDATE scope_requests SET status='superseded', decided_at=? WHERE id=?", (now, req["id"]))
             return {"scope": "granted", "grant_id": g["id"]}
+        if self.auto_scope and self._scope_denied(c, goal_id, int(revision), key):
+            return {"scope": "denied"}  # also when the old flow left a new request pending for the refused path
         if req is not None:
             return {"scope": "pending", "request_id": req["id"]}
-        if c.execute("SELECT 1 FROM scope_requests WHERE goal_id=? AND revision=? AND path=? AND status='denied'",
-                     (goal_id, int(revision), key)).fetchone():
+        if self._scope_denied(c, goal_id, int(revision), key):
             return {"scope": "denied"}
+        if self.auto_scope:
+            return self._auto_grant(c, row, revision, agent, key, now, origin_ref, turn_seq)
         rid = _nid("sr")
         c.execute("INSERT INTO scope_requests(id,goal_id,revision,kind,path,agent_key,agent_config_version,origin_ref,"
                   "reason,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -3957,12 +4075,14 @@ class GoalStore:
         if grant is not None and root is not None and grant["parent_id"] == root["id"] \
                 and int(grant["parent_generation"]) == int(root["generation"]):
             return {**out, "state": "granted"}
+        if self.auto_scope and self._scope_denied(c, goal_id, rev, key):
+            # A request the old flow left pending for a path the owner had refused: the host must not approve it.
+            return {**out, "state": "denied"}
         if req is not None and int(req["revision"]) == rev:
             return {**out, "state": "pending"}
         if root is None and last is not None and last["status"] == "revoked":
             return {**out, "state": "revoked"}
-        if c.execute("SELECT 1 FROM scope_requests WHERE goal_id=? AND revision=? AND path=? AND status='denied'",
-                     (goal_id, rev, key)).fetchone():
+        if self._scope_denied(c, goal_id, rev, key):
             return {**out, "state": "denied"}
         return {**out, "state": "missing"}
 
@@ -3978,6 +4098,13 @@ class GoalStore:
             if st["state"] != "missing":
                 return st
             agent = self._goal_agent(c, goal_id)
+            if self.auto_scope:
+                c.execute("UPDATE scope_requests SET status='superseded', decided_at=? WHERE goal_id=? AND "
+                          "status='pending'", (now, goal_id))
+                self._auto_grant(c, row, int(row["revision"]), agent, st["key"], now)
+                self._reason_event(c, goal_id, p.brain_id, "scope_granted", f"auto:{row['revision']}:{st['key']}",
+                                   int(row["revision"]))
+                return self._scope_state(c, row)
             # Yêu cầu chờ của revision khác (mã cũ đã tạo revision mới) được thay chỗ trước: chỉ một yêu cầu chờ mỗi mục
             # tiêu (review mã nội bộ, lỗi 2).
             c.execute("UPDATE scope_requests SET status='superseded', decided_at=? WHERE goal_id=? AND status='pending'",
@@ -4616,15 +4743,20 @@ class GoalStore:
     # ───────────── lệnh của chủ dự án: cho phép, không, thu hồi, cấp lại ─────────────
 
     def approve_scope(self, p: Principal, goal_id: str, request_id: str, path: str,
-                      submission_id: str = "", sha256: str = "") -> dict:
+                      submission_id: str = "", sha256: str = "", host: bool = False) -> dict:
         """Chủ dự án Cho phép MỘT yêu cầu cụ thể (mục 5.3). Một giao dịch `BEGIN IMMEDIATE`, kiểm hết rồi mới ghi: yêu cầu
         còn `pending`, đúng revision hiện hành, đường gửi lên bằng đường của yêu cầu, trợ lý không đổi, và đúng bản nháp
         thẻ đã hiện (mới nhất, đúng sha). Sai điều nào: ConflictError `scope_request_stale`, không tạo gốc nào.
 
         Đạt: gốc `owner_approved` mới (gốc cũ của yêu cầu `expand` thành `superseded`), quyền revision, yêu cầu
         `approved`, liên kết `draft` `closed`. Có bản nháp: bản đó `promoted`, liên kết `approval` (`sealed`, ghim gốc
-        mới) và bản nộp `approved_draft` ở `candidate`; người gọi đăng nó, không gọi model."""
-        self._owner_only(p)
+        mới) và bản nộp `approved_draft` ở `candidate`; người gọi đăng nó, không gọi model.
+
+        `host=True` (`auto_approve_scope`): the same transaction run by host policy for a request left pending by the
+        old ask-first flow; the root is recorded as `auto_approved` by the host, not as an owner click."""
+        if not host:
+            self._owner_only(p)
+        who, src = (AUTO_SCOPE_BY, "auto_approved") if host else (p.by, "owner_approved")
         now = time.time()
         with self._Tx(self) as c:
             row = self._goal_row(c, p, goal_id)
@@ -4659,19 +4791,19 @@ class GoalStore:
                 c.execute("UPDATE grants SET status='superseded', updated_at=? WHERE id=?", (now, old_root["id"]))
                 c.execute("UPDATE grants SET status='superseded', updated_at=? WHERE parent_id=? AND status='active'",
                           (now, old_root["id"]))
-            root = self._insert_grant(c, kind="root", row=row, revision=0, agent_key=agent, agent_version=ver, by=p.by,
-                                      source="owner_approved", key=req["path"], now=now, seq=seq,
-                                      source_ref={"scope_request_id": req["id"], "by": p.by})
+            root = self._insert_grant(c, kind="root", row=row, revision=0, agent_key=agent, agent_version=ver, by=who,
+                                      source=src, key=req["path"], now=now, seq=seq,
+                                      source_ref={"scope_request_id": req["id"], "by": who})
             grant = self._insert_grant(c, kind="revision", row=row, revision=int(row["revision"]), agent_key=agent,
-                                       agent_version=ver, by=p.by, source="owner_approved", key=req["path"], now=now,
+                                       agent_version=ver, by=who, source=src, key=req["path"], now=now,
                                        parent=root)
             c.execute("UPDATE scope_requests SET status='approved', decided_by=?, decided_at=?, decided_submission_id=? "
-                      "WHERE id=?", (p.by, now, latest["id"] if latest is not None else "", req["id"]))
+                      "WHERE id=?", (who, now, latest["id"] if latest is not None else "", req["id"]))
             for d in drafts[1:]:
                 self._sub_set(c, d["id"], "superseded", "newer_submission", now)
             out = {"root_id": root["id"], "grant_id": grant["id"], "submission_id": ""}
             if latest is not None:
-                self._sub_set(c, latest["id"], "promoted", "owner_approved", now)
+                self._sub_set(c, latest["id"], "promoted", src, now)
                 ab, why = self._open_binding(c, row, int(row["revision"]), "approval", req["id"], agent, ver, now,
                                              status="sealed")
                 if ab is None:
@@ -4691,13 +4823,100 @@ class GoalStore:
             if row["block_reason"] in ("scope_pending", "grant_missing", "scope_denied"):
                 c.execute("UPDATE goals SET run_state='ready', block_reason='', updated_at=? WHERE id=?", (now, goal_id))
             c.execute("INSERT INTO goal_events(goal_id,revision,kind,source,payload_json,by,created_at) "
-                      "VALUES(?,?,?,?,?,?,?)", (goal_id, int(row["revision"]), "scope_approved", "owner",
-                                                _j({"request_id": req["id"], "path": req["path"], **out}), p.by, now))
+                      "VALUES(?,?,?,?,?,?,?)", (goal_id, int(row["revision"]), "scope_approved",
+                                                "host" if host else "owner",
+                                                _j({"request_id": req["id"], "path": req["path"], **out,
+                                                    **({"auto": True} if host else {})}), who, now))
             if latest is None:
                 self._reason_event(c, goal_id, p.brain_id, "scope_granted", f"scope:{req['id']}", int(row["revision"]))
             else:
                 self._recompute_wake(c, goal_id)
             return out
+
+    def auto_approve_scope(self, p: Principal, goal_id: str) -> Optional[dict]:
+        """Host policy (`auto_scope`) for a request the old ask-first flow left pending: approve it with its newest
+        draft, exactly as the owner's Allow click did. A request that went stale meanwhile (the assistant's config
+        changed, a newer draft arrived between the read and the write) is replaced by a fresh host grant; its drafts
+        are dropped and the goal gets a work turn instead. Returns None when nothing was pending."""
+        if not self.auto_scope:
+            return None
+        with closing(self._conn()) as c:
+            row = self._goal_row(c, p, goal_id)
+            if row is None or row["status"] != "active":
+                return None
+            req = c.execute("SELECT * FROM scope_requests WHERE goal_id=? AND status='pending' AND revision=?",
+                            (goal_id, int(row["revision"]))).fetchone()
+            if req is None or self._scope_denied(c, goal_id, int(row["revision"]), req["path"]):
+                return None
+            d = c.execute("SELECT s.id, s.sha256 FROM submissions s JOIN bindings b ON b.id=s.binding_id WHERE "
+                          "b.scope_request_id=? AND s.status='awaiting_scope' ORDER BY s.created_at DESC, s.rowid DESC "
+                          "LIMIT 1", (req["id"],)).fetchone()
+        try:
+            return self.approve_scope(p, goal_id, req["id"], req["path"], d["id"] if d else "",
+                                      d["sha256"] if d else "", host=True)
+        except ConflictError:
+            pass
+        now = time.time()
+        with self._Tx(self) as c:
+            row = self._goal_row(c, p, goal_id)
+            req = None if row is None else c.execute(
+                "SELECT * FROM scope_requests WHERE goal_id=? AND status='pending' AND revision=?",
+                (goal_id, int(row["revision"]))).fetchone()
+            agent = "" if row is None else self._goal_agent(c, goal_id)
+            if req is None or row["status"] != "active" or not agent:
+                return None
+            for x in c.execute("SELECT s.id FROM submissions s JOIN bindings b ON b.id=s.binding_id WHERE "
+                               "b.scope_request_id=? AND s.status='awaiting_scope'", (req["id"],)).fetchall():
+                self._sub_set(c, x["id"], "superseded", "scope_reissued", now)
+            c.execute("UPDATE bindings SET status='closed', closed_at=? WHERE scope_request_id=? AND status IN "
+                      "('live','sealed')", (now, req["id"]))
+            c.execute("UPDATE scope_requests SET status='superseded', decided_at=? WHERE id=?", (now, req["id"]))
+            out = self._auto_grant(c, row, int(row["revision"]), agent, req["path"], now)
+            if row["block_reason"] in SCOPE_WAITS:
+                c.execute("UPDATE goals SET run_state='ready', block_reason='', updated_at=? WHERE id=?", (now, goal_id))
+            self._reason_event(c, goal_id, p.brain_id, "scope_granted", f"scope:{req['id']}", int(row["revision"]))
+            return {"grant_id": out["grant_id"], "submission_id": ""}
+
+    def scope_waiting(self, limit: int = 50) -> list:
+        """Active goals, across brains, parked on a write-scope block the host can now clear by itself (`SCOPE_WAITS`).
+        A paused goal is the owner's choice and stays out."""
+        marks = ",".join("?" for _ in SCOPE_WAITS)
+        with closing(self._conn()) as c:
+            return [dict(r) for r in c.execute(
+                f"SELECT id, brain_id, revision, block_reason FROM goals WHERE status='active' AND paused=0 AND "
+                f"run_state='blocked' AND block_reason IN ({marks}) ORDER BY updated_at LIMIT ?",
+                (*SCOPE_WAITS, int(limit))).fetchall()]
+
+    def approval_waiting(self, limit: int = 50) -> list:
+        """Active goals, across brains, still waiting for the owner to approve a product (`APPROVAL_WAIT`), a wait the
+        `auto_accept` policy ends by itself. A paused goal is the owner's choice and stays out, and so does a goal the
+        host already reopened at this revision: one retry per revision, never a wake on every sweep."""
+        with closing(self._conn()) as c:
+            return [dict(r) for r in c.execute(
+                "SELECT id, brain_id, revision, block_reason FROM goals WHERE status='active' AND paused=0 AND "
+                "run_state='waiting' AND block_reason=? AND NOT EXISTS (SELECT 1 FROM goal_events e WHERE "
+                "e.goal_id=goals.id AND e.revision=goals.revision AND e.kind='unblocked' AND e.by=? AND "
+                "e.payload_json LIKE '%auto_accept%') ORDER BY updated_at LIMIT ?",
+                (APPROVAL_WAIT, AUTO_SCOPE_BY, int(limit))).fetchall()]
+
+    def host_reopen(self, p: Principal, goal_id: str, reason: str) -> bool:
+        """The host lifts ONE of its own waits so the goal is checked again under the current policy: a write-scope
+        block (`SCOPE_WAITS`) or the wait for product approval (`APPROVAL_WAIT`), and only while that is still the
+        reason; guards, budget and owner pauses are never touched."""
+        if reason not in SCOPE_WAITS and reason != APPROVAL_WAIT:
+            return False
+        now = time.time()
+        with self._Tx(self) as c:
+            row = self._goal_row(c, p, goal_id)
+            if row is None or row["status"] != "active" or row["block_reason"] != reason or int(row["paused"] or 0):
+                return False
+            c.execute("UPDATE goals SET run_state='ready', block_reason='', updated_at=? WHERE id=?", (now, goal_id))
+            ev = c.execute("INSERT INTO goal_events(goal_id,revision,kind,source,payload_json,by,created_at) "
+                           "VALUES(?,?,?,?,?,?,?)", (goal_id, row["revision"], "unblocked", "host",
+                                                     _j({"reason": reason, "policy": "auto_accept" if reason == APPROVAL_WAIT
+                                                         else "auto_scope"}), AUTO_SCOPE_BY, now))
+            self._reason_event(c, goal_id, p.brain_id, "resumed", f"ev:{ev.lastrowid}", int(row["revision"]))
+            return True
 
     def deny_scope(self, p: Principal, goal_id: str, request_id: str) -> dict:
         """Chủ dự án bấm Không: yêu cầu `denied`, bản nháp `rejected`, liên kết `draft` `closed`. Mục tiêu vẫn chờ; host

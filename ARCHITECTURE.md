@@ -157,6 +157,7 @@ line each, grouped by area.
 - `config.py`: `STATE_DIR`, `settings.json` read/write with secret fields encrypted, admin auth.
 - `secrets_store.py`: Fernet encryption at rest (`enc:` prefix), key in `STATE_DIR/.secret_key`.
 - `web_security.py`: CSRF and DNS-rebinding protection for the local API.
+- `session_sockets.py`: closes the open WebSockets of a sign-in session that ended (sign-out, removed device, password change, locked account, expiry).
 - `bot_shield.py`: outermost middleware; `noindex` on every answer, `/robots.txt`, 403 for
   self-declared crawlers, AI agents and scanners, so a leaked admin link is neither listed nor read.
 - `totp.py`: two-factor login codes (pure math, no config access).
@@ -316,7 +317,11 @@ No build step, no bundler: plain scripts served by FastAPI `StaticFiles` at `/st
 - `app.js` is the chat "cockpit": WebSocket, streaming, parallel sessions, attachments.
 - `console.js` is the console layer around it: the navigation rail (`RAIL_ITEMS`,
   `RAIL_GROUPS`) and the page router (`renderPage()`). Adding a page means one entry in
-  `RAIL_ITEMS` and one case in `renderPage()`.
+  `RAIL_ITEMS` and one case in `renderPage()`. Large pages it used to hold now live in their own
+  files, loaded when the page is opened (`nap-cham.js`, the `javis-lazy` block in `index.html`):
+  `console-settings.js` (Settings, Mascot, Usage, Updates), `console-models.js` (Models) and
+  `console-apps.js` (Apps). They take shared helpers from `window.JavisConsoleKit`, set at the end
+  of `console.js`.
 - Alpine is used lightly: one global store, `Alpine.store("nav")`, created on `alpine:init` in
   `console.js`, holds the active page (`go()`, `active`, `settingsTab`). Pages render with
   ordinary DOM code.
@@ -490,7 +495,7 @@ Good first areas, roughly from smallest to largest:
    (`plugin.yaml` with `name_en`/`description_en`, `min_mode`, and `plugin.py` with
    `register(ctx)`). User guide: [docs/en/20-plugins.md](docs/en/20-plugins.md).
 4. **A skill.** System skills live in `.claude/skills/<slug>/SKILL.md` and are synced into every
-   brain by `system_sync.py`; keep `description` under 150 characters (the router truncates).
+   brain by `system_sync.py`; keep `description` under 1,024 characters (the Agent Skills standard; `skill_finder` ranks skills by their whole text).
    User guide: [docs/en/06-skills.md](docs/en/06-skills.md).
 
 ## Further reading

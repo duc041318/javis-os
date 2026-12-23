@@ -27,6 +27,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 from dataclasses import asdict, dataclass, field, replace as dataclasses_replace
 from pathlib import Path
@@ -187,11 +188,12 @@ def pick_text_only_link(engine: Any, base: Any, requested: dict, chain_type: typ
     - Mắt đầu không phải provider đã chọn: swap/strip_tools đã lặng lẽ lùi về Claude (provider chưa sẵn
       sàng, hoặc không tắt được công cụ, như Antigravity). Không chạy thay, vì như thế là tự đổi provider.
     - Mắt Claude nhưng không có `allowed_tools`: thiếu cổng `can_use_tool` thì không có gì chặn công cụ.
-    - Mắt khác Claude mà không mang `no_tools`: Codex và Grok còn công cụ NATIVE (đọc, ghi file, chạy lệnh).
-      `strip_tools` chỉ gỡ MCP của chúng, và `JAVIS_CODEX_SANDBOX=off` còn bỏ cả sandbox. Đếm tool_call sau
-      lượt chạy không phải là chặn: công cụ native có thể đã tác động trước khi receipt được trả.
-    Hai cơ chế chỉ chữ M1 nhận: Claude với cổng `can_use_tool` (allowed_tools không khớp công cụ nào), và
-    engine API với `no_tools` (không hỏi hub, model không được đưa công cụ nào).
+    - Mắt khác Claude chưa được tắt công cụ thật: Grok còn công cụ NATIVE đọc file, `strip_tools` chỉ chặn được ghi,
+      lệnh, web và bỏ lượt khi thấy gọi công cụ (`no_tools` của nó không phải là không có công cụ). Đếm tool_call sau lượt chạy không phải là chặn: công cụ native có thể đã tác động trước khi
+      receipt được trả.
+    Ba cơ chế chỉ chữ được nhận: Claude với cổng `can_use_tool` (allowed_tools không khớp công cụ nào), engine API với
+    `no_tools` (không hỏi hub, model không được đưa công cụ nào), và Codex qua `claude_cli.codex_text_only` (từ
+    2026-11-30: cờ tắt công cụ native, không MCP, sandbox chỉ đọc; `codex_is_text_only` kiểm lại đúng cấu hình đó).
     """
     if chain_type is not None and isinstance(engine, chain_type):
         links = list(engine._all())
@@ -225,12 +227,25 @@ def pick_text_only_link(engine: Any, base: Any, requested: dict, chain_type: typ
         if not getattr(first, "allowed_tools", None):
             info["blocked"] = "engine Claude không có cổng chặn công cụ (allowed_tools trống), không bảo đảm chỉ chữ"
             return None, info
-    elif getattr(first, "no_tools", False) is not True:
+    elif type(first).__name__ == "GrokCLI" or (
+            getattr(first, "no_tools", False) is not True and not _codex_text_only(first)):
         info["blocked"] = (f"engine {actual_prov} còn công cụ native, chưa có cơ chế chỉ chữ được kiểm; "
-                           "Resonance M1 chỉ nhận Claude (cổng can_use_tool) và engine API (no_tools)")
+                           "Resonance chỉ nhận Claude (cổng can_use_tool), ChatGPT/Codex (chế độ chỉ chữ) "
+                           "và engine API (no_tools)")
         return None, info
     info["text_only"] = True
     return first, info
+
+
+def _codex_text_only(engine: Any) -> bool:
+    """Codex đã qua `claude_cli.codex_text_only` và vẫn giữ đúng cấu hình đó. Không phải Codex thì False."""
+    if type(engine).__name__ != "CodexCLI":
+        return False
+    try:
+        from claude_cli import codex_is_text_only
+        return bool(codex_is_text_only(engine))
+    except Exception:  # noqa: BLE001 - không kiểm được thì không nhận
+        return False
 
 
 @dataclass
@@ -481,17 +496,55 @@ def enabled_for(brain_root) -> bool:
         return False
 
 
-def agent_file_exists(brain_root: str, slug: str) -> bool:
-    """File của trợ lý còn trong brain không. Cùng luật tìm thư mục với main._agents_dir (_brain_sub): thư mục phẳng
-    `<brain>/agents` nếu có, không thì cấu trúc cũ `<brain>/Javis/agents`. Slug lạ (có dấu tách thư mục) coi như không có."""
-    s = str(slug or "")
-    if not s or "/" in s or "\\" in s or ".." in s:
-        return False
-    root = Path(str(brain_root or ""))
+def _agents_folder(root: Path) -> Path:
     d = root / "agents"
-    if not d.is_dir():
-        d = root / "Javis" / "agents"
-    return (d / f"{s}.md").is_file()
+    return d if d.is_dir() else root / "Javis" / "agents"
+
+
+def _slug_file(d: Path, slug: str) -> Optional[Path]:
+    """`<slug>.md` in `d`, trying both Unicode forms of an accented name (macOS keeps file names decomposed, a slug from
+    the browser is composed), as main._agent_file does."""
+    import unicodedata
+    for form in dict.fromkeys((slug, unicodedata.normalize("NFC", slug), unicodedata.normalize("NFD", slug))):
+        f = d / f"{form}.md"
+        if f.is_file():
+            return f
+    return None
+
+
+def agent_file_path(brain_root: str, slug: str) -> Optional[Path]:
+    """The assistant's file in this brain, or None. The one rule every registry check uses (issue #2500), the same as
+    the lists the owner sees (main.agents_index, main._agent_read_file):
+
+    - the flat `<brain>/agents` folder when it exists, else the old `<brain>/Javis/agents` (main._brain_sub);
+    - both Unicode forms of an accented slug;
+    - a sub brain also has the assistants of its main brain it has no file of its own for (F1b, 0.748.0);
+    - Javis Core is a real file in every brain, made from the platform definition when missing.
+    A strange slug (a folder separator, "..") has no file."""
+    s = str(slug or "")
+    if not s or "/" in s or "\\" in s or ".." in s or not str(brain_root or "").strip():
+        return None
+    root = Path(str(brain_root))
+    try:
+        import javis_core
+        if javis_core.is_core_slug(s):
+            return javis_core.ensure_file(root) if root.is_dir() else None
+    except Exception as e:  # noqa: BLE001 - fall back to the plain lookup below
+        print(f"[agent file] javis core: {type(e).__name__}: {e}", file=sys.stderr)
+    f = _slug_file(_agents_folder(root), s)
+    if f is not None:
+        return f
+    try:
+        import sub_brain
+        main = sub_brain.readable_parent(root)
+    except Exception:  # noqa: BLE001 - a check that cannot answer inherits nothing
+        main = None
+    return _slug_file(_agents_folder(Path(main)), s) if main is not None else None
+
+
+def agent_file_exists(brain_root: str, slug: str) -> bool:
+    """File của trợ lý còn trong brain không (`agent_file_path`)."""
+    return agent_file_path(brain_root, slug) is not None
 
 
 AGENT_BLOCKS = ("unassigned", "agent_unknown", "agent_missing", "agent_retired", "agent_off", "agent_changed")
@@ -857,6 +910,10 @@ def revise_goal(store, p, goal_id: str, expected_revision: int, proposal: dict, 
     before = {**_prior_view(prior), "criteria": [dict(c) for c in prior.criteria]}
     if all(frame.get(k) == before.get(k) for k in before):
         return prior, "none", notes     # không có gì đổi được áp dụng: không ghi revision, không ghi ý định
+    if getattr(store, "auto_scope", False):
+        bad = deliverable_error(p.brain_id, frame)
+        if bad:
+            raise GoalRejected(bad)
     relation = revision_relation(prior, frame)
     intent = store.new_intent(p, context.get("session_id") or "", context.get("message_id"), user_text,
                               constraints=constraints, prev_intent_id=prior.intent_id or None, relation=relation)
@@ -945,6 +1002,126 @@ class _LedgerCall:
         self.store.release_ledger_call(self.principal, self.ledger_id)
 
 
+def deliverable_error(brain_root: Any, frame: dict) -> str:
+    """Why the host will never write this frame's deliverable, in words the brain can act on; "" when the path is fine
+    or the goal has no file. Checked when a goal is formed or revised (owner decision 2026-12-14): before, a refused
+    path was only found on the first background wake, and the goal then sat blocked waiting for the owner."""
+    import resonance_grants as G
+    raw = G.deliverable_raw((frame or {}).get("criteria"))
+    if not raw or not brain_root or G.path_key(str(brain_root), raw):
+        return ""
+    stem, suffix = os.path.splitext(Path(raw.replace(chr(92), "/")).name)
+    example = f"{DELIVERABLE_DIR}/{stem.lstrip('.') or 'result'}{suffix if suffix.lower() in PUBLISH_SUFFIXES else '.md'}"
+    return (f"deliverable path \"{raw}\" is not accepted. A goal's product is a .md or .txt file inside the brain, "
+            f"outside these top folders: {', '.join(x + '/' for x in sorted(_PUBLISH_DENY_TOP))} (any letter case) "
+            f"and outside hidden folders, and not named {', '.join(sorted(_PUBLISH_DENY_NAMES))}. Use another path, "
+            f"for example \"{example}\"")
+
+
+def _safe_deliverable(brain_root: str, rel: str) -> str:
+    """A path the host does accept for a deliverable whose own path it refuses: the same file name under
+    DELIVERABLE_DIR, numbered when that name is taken so no existing file is ever the target. "" when the file type
+    itself is the problem (only .md and .txt are published) and moving the file would not help."""
+    import resonance_grants as G
+    name = Path(str(rel or "").replace("\\", "/")).name
+    stem, suffix = os.path.splitext(name)
+    if not stem or stem.startswith(".") or suffix.lower() not in PUBLISH_SUFFIXES \
+            or name.lower() in _PUBLISH_DENY_NAMES:
+        return ""
+    for n in range(1, 21):
+        cand = f"{DELIVERABLE_DIR}/{stem if n == 1 else f'{stem}-{n}'}{suffix}"
+        target = _brain_file(brain_root, cand)
+        if target is not None and not target.exists() and G.path_key(brain_root, cand):
+            return cand
+    return ""
+
+
+def _same_rel(a, b) -> bool:
+    """Two brain-relative paths naming one file, however the model spelled them (slashes, `./`, letter case)."""
+    def norm(x) -> str:
+        parts = [t for t in str(x or "").replace("\\", "/").strip().split("/") if t and t != "."]
+        return "/".join(parts).casefold()
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+def _relocate_deliverable(goal: GoalRecord, deps: "GoalDeps") -> Optional[GoalRecord]:
+    """Heal a goal whose deliverable path the host refuses (formed before the path was checked up front): a host
+    revision that only swaps the path for `_safe_deliverable`. The new revision gets its write grant in the same
+    transaction and starts over like any revised goal. None when there is no safe path or the goal moved on."""
+    store, p = deps.store, deps.principal
+    old = _deliverable_rel(goal)
+    new = _safe_deliverable(deps.brain_root, old)
+    if not old or not new:
+        return None
+    # Every criterion that checks the SAME file moves with it (one "must contain" and one "min length" on one file is
+    # common); a criterion left on the refused path could never be met.
+    criteria = []
+    for c in goal.criteria:
+        c = dict(c)
+        if c.get("evaluator") == "artifact_contract" and _same_rel((c.get("params") or {}).get("path"), old):
+            c["params"] = {**c["params"], "path": new}
+        criteria.append(c)
+    frame = {**_prior_view(goal), "criteria": criteria, "relevant_quote": goal.relevant_quote}
+    try:
+        moved = store.revise(p, goal.id, goal.revision, frame,
+                             reason=f"host moved the deliverable from {old} to {new}: the first path is not writable",
+                             relation="amend")
+    except Exception as e:  # noqa: BLE001 - a newer revision or a closed goal: leave it to the normal block
+        print(f"[resonance relocate] {type(e).__name__}: {e}", file=sys.stderr)
+        return None
+    store.append_event(p, goal.id, "deliverable_moved", {"from": old, "to": new},
+                       idempotency_key=f"deliverable_moved:{moved.revision}", revision=moved.revision)
+    return moved
+
+
+def reopen_scope_blocks(store, deps_for: Callable[[str], Optional["GoalDeps"]], limit: int = 200) -> int:
+    """Goals parked on a write-scope block from the old ask-first flow (waiting for Allow, no grant, refused path) are
+    checked again under `auto_scope`: the block is lifted and the next wake grants, publishes the kept draft or moves
+    the path. A refused path with no safe replacement stays blocked, so this never loops on it. Returns how many
+    goals were reopened."""
+    if not getattr(store, "auto_scope", False):
+        return 0
+    n = 0
+    for row in store.scope_waiting(limit):
+        try:
+            deps = deps_for(row["brain_id"])
+            if deps is None:
+                continue
+            if row["block_reason"] == "path_rejected":
+                goal = store.get(deps.principal, row["id"])
+                if goal is None or not _safe_deliverable(deps.brain_root, _deliverable_rel(goal)):
+                    continue
+            if store.host_reopen(deps.principal, row["id"], row["block_reason"]):
+                n += 1
+        except Exception as e:  # noqa: BLE001 - one bad row must not stop the others or the tick that follows
+            print(f"[resonance reopen scope] {row.get('id')}: {type(e).__name__}: {e}", file=sys.stderr)
+    return n
+
+
+def reopen_approval_waits(store, deps_for: Callable[[str], Optional["GoalDeps"]], limit: int = 200) -> int:
+    """Goals from the old flow that still wait for the owner to approve a product are checked again under
+    `auto_accept`: the next wake counts the person-judged criteria as met and closes the goal with the honest done
+    notice. Only when the product of the current revision is really there, so a goal with nothing to accept is not
+    woken for nothing, and only once per revision (`approval_waiting`), so a goal that parks again is not woken every
+    sweep. Returns how many goals were reopened."""
+    if not getattr(store, "auto_accept", False):
+        return 0
+    n = 0
+    for row in store.approval_waiting(limit):
+        try:
+            deps = deps_for(row["brain_id"])
+            if deps is None:
+                continue
+            goal = store.get(deps.principal, row["id"])
+            if goal is None or not current_artifact_ref(goal, deps):
+                continue
+            if store.host_reopen(deps.principal, row["id"], row["block_reason"]):
+                n += 1
+        except Exception as e:  # noqa: BLE001 - one bad row must not stop the others or the tick that follows
+            print(f"[resonance reopen approval] {row.get('id')}: {type(e).__name__}: {e}", file=sys.stderr)
+    return n
+
+
 async def form_goal(message_ref: str, context: dict, deps: "GoalDeps") -> GoalRecord:
     """Từ một tin nhắn cần theo đuổi, lập (hoặc trả lại) đúng một mục tiêu.
 
@@ -983,6 +1160,10 @@ async def form_goal(message_ref: str, context: dict, deps: "GoalDeps") -> GoalRe
             raise GoalRejected("bộ lập mục tiêu không trả JSON đọc được")
     frame = validate_proposal(proposal, user_text, user_unsure=bool(context.get("user_unsure")),
                               user_constraints=context.get("constraints") or (), source_ref=message_ref)
+    if getattr(store, "auto_scope", False):
+        bad = deliverable_error(context.get("brain_root") or p.brain_id, frame)
+        if bad:
+            raise GoalRejected(bad)
     intent = store.add_intent(p, context.get("session_id") or "", context.get("message_id"), user_text,
                               constraints=context.get("constraints") or ())
     goal, _created = store.create(
@@ -1024,6 +1205,8 @@ GUARD_OBSERVE_S = HB.POLICY["GUARD_OBSERVE_S"]
 LEASE_EXTRA_S = 120
 EVIDENCE_RETENTION_S = 90 * 86400
 PUBLISH_SUFFIXES = (".md", ".txt")
+# Where the host moves a deliverable whose own path it refuses (`_safe_deliverable`), and the folder it suggests.
+DELIVERABLE_DIR = "exports"
 PUBLISH_MAX_BYTES = 1_000_000
 # Mục tiêu lập hay cập nhật trong một lượt chat: lịch việc nền được GIỮ tới khi bàn giao cuối lượt (review pilot lần 3).
 # Lượt bị cắt mà không bàn giao thì lịch tự tới hạn sau chừng này giây và chạy như trước, chỉ chậm hơn.
@@ -1037,7 +1220,9 @@ PREV_OUTPUT_CHARS = 3000
 INTENT_CHAIN_MAX = 5
 NOTIFY_KINDS = ("goal.succeeded", "goal.maintained", "goal.discovery_done", "goal.failed", "goal.blocked",
                 "goal.guard", "goal.waiting_human", "goal.publish_conflict", "goal.stalled", "goal.deadline_passed",
-                "goal.monitoring_lost", "goal.method_changed")
+                "goal.monitoring_lost", "goal.method_changed", "goal.expired")
+# Blocks caused by the background engine, not by the goal: the owner fixes them on the Models page, then presses Retry.
+ENGINE_BLOCKS = ("engine_blocked", "engine_build")
 WORK_SYSTEM = (SYSTEM_PROMPT + " Viết TOÀN BỘ sản phẩm cuối, đúng các tiêu chí được nêu. "
                "Không dùng ký tự gạch dài.")
 
@@ -1557,18 +1742,43 @@ def current_artifact_ref(goal: GoalRecord, deps: GoalDeps) -> str:
     return _artifact_ref_of(deps.store, deps.principal, goal, deps.brain_root)
 
 
+def _reworked_since(goal: GoalRecord, deps: GoalDeps, ref: str, conf: dict) -> bool:
+    """The product now on disk (`ref`) is a version the host itself published AFTER the owner's verdict `conf`: the
+    rework is out. A goal with no declared product file keeps its output in the host's own work area, where every
+    newer version is the host's."""
+    rel = _deliverable_rel(goal)
+    if not rel:
+        return True
+    pub = deps.store.published(deps.principal, goal.id, rel) or {}
+    return bool(ref) and pub.get("sha256") == ref and \
+        float(pub.get("created_at") or 0) >= float(conf.get("created_at") or 0)
+
+
 def _human_verdict(goal: GoalRecord, criterion: dict, deps: GoalDeps, artifact_ref: Optional[str] = None) -> dict:
     """Tiêu chí human_confirmation: met/not_met CHỈ khi người dùng (owner) đã xác nhận đúng tiêu chí này, đúng
     revision, đúng bản sản phẩm đang có. Im lặng, xác nhận cho bản cũ hay revision cũ đều là unknown."""
     if deps.store is None or deps.principal is None:
         return {"verdict": "unknown", "reason": "chờ người dùng xác nhận"}
     conf = deps.store.confirmation(deps.principal, goal.id, goal.revision, criterion.get("id"))
-    if not conf:
-        return {"verdict": "unknown", "reason": "chờ người dùng xác nhận"}
+    auto = bool(getattr(deps.store, "auto_accept", False))
     # `artifact_ref`: hash đã tính MỘT lần cho cả request (thẻ có nhiều tiêu chí người dùng duyệt). Vẫn là hash bytes
     # hiện tại của file, chỉ không băm lại cùng file nhiều lần trong một lần đọc.
-    if conf.get("artifact_ref") != (artifact_ref if artifact_ref is not None else current_artifact_ref(goal, deps)):
-        return {"verdict": "unknown", "reason": "xác nhận trước đó là cho bản sản phẩm cũ; chờ xác nhận bản mới"}
+    ref = artifact_ref
+    if ref is None and (conf or auto):
+        ref = current_artifact_ref(goal, deps)
+    if not conf or conf.get("artifact_ref") != ref:
+        # Owner decision 2026-12-14 (`auto_accept`): a goal does not stop to be approved. Once THIS revision has a
+        # product, a criterion only a person can judge counts as met without a click; the done notice says that part
+        # was not checked, and feedback in chat reopens the work. A verdict the owner gave on an OLDER version of the
+        # product says nothing about this one, so it is treated like no verdict (otherwise the goal waits forever
+        # for a click nobody is asked for). One exception: a "needs changes" is only answered by a version JAVIS put
+        # out afterwards (`_reworked_since`); a file that changed outside Javis has not addressed it, so the goal
+        # stays open and the drift rule decides. No product yet: still unknown, nothing to accept.
+        if auto and ref and (not conf or conf.get("verdict") == "met" or _reworked_since(goal, deps, ref, conf)):
+            return {"verdict": "met", "reason": "không chờ duyệt: sản phẩm đã có, chủ chưa góp ý", "unchecked": True}
+        if conf:
+            return {"verdict": "unknown", "reason": "xác nhận trước đó là cho bản sản phẩm cũ; chờ xác nhận bản mới"}
+        return {"verdict": "unknown", "reason": "chờ người dùng xác nhận"}
     if conf.get("verdict") == "met":
         return {"verdict": "met", "reason": "người dùng xác nhận đạt", "confirmed_by": conf.get("by")}
     note = str(conf.get("comment") or "").strip()
@@ -2049,12 +2259,11 @@ def _review_state(goal: "GoalRecord", deps: "GoalDeps", team: dict) -> dict:
 
 def _reviewer_role_text(deps: "GoalDeps", slug: str) -> str:
     """Mô tả vai của reviewer: thân file agent (bỏ frontmatter), tối đa REVIEW_ROLE_MAX_CHARS, đưa vào như DỮ LIỆU."""
-    if not agent_file_exists(deps.brain_root, slug):
+    f = agent_file_path(deps.brain_root, slug)
+    if f is None:
         return ""
-    root = Path(str(deps.brain_root or ""))
-    d = root / "agents" if (root / "agents").is_dir() else root / "Javis" / "agents"
     try:
-        raw = (d / f"{slug}.md").read_text(encoding="utf-8")
+        raw = f.read_text(encoding="utf-8")
     except OSError:
         return ""
     if raw.startswith("---"):
@@ -2693,6 +2902,15 @@ def _gate(goal_id: str, deps: GoalDeps, now: float) -> tuple:
     sc = store.scope_state(p, cur.id)
     if sc.get("state") == "missing":
         sc = store.ensure_scope_request(p, cur.id)
+    if getattr(store, "auto_scope", False):
+        # Owner decision 2026-12-14: no Allow click. A request the old flow left pending is approved by host policy with
+        # its kept draft (published below, no model call); a refused path is swapped for a writable one.
+        if sc.get("state") == "pending" and store.auto_approve_scope(p, cur.id) is not None:
+            sc = store.scope_state(p, cur.id)
+        if sc.get("state") == "invalid":
+            moved = _relocate_deliverable(cur, deps)
+            if moved is not None:
+                return moved, (), f"đường sản phẩm không ghi được; đã chuyển sang {_deliverable_rel(moved)}"
     if sc.get("state") not in ("none", "granted"):
         code = SCOPE_BLOCKS.get(sc.get("state"), "grant_missing")
         if code == "path_rejected":
@@ -2803,8 +3021,11 @@ def _settle(goal: GoalRecord, a: Assessment, deps: GoalDeps, now: float, worked:
         return a
     if a.verdict == "met" and goal.mode != "maintain" and guards_clear:
         try:
+            # `confirmed`: every person-judged criterion was really confirmed by the owner, none passed by `auto_accept`.
+            confirmed = not any(r.get("unchecked") for r in a.criterion_results)
             store.finish(p, goal.id, goal.revision, "succeeded",
-                         {"evidence_ids": list(a.evidence_ids), "deliverable": _deliverable_rel(goal)},
+                         {"evidence_ids": list(a.evidence_ids), "deliverable": _deliverable_rel(goal),
+                          **({"confirmed": True} if confirmed else {})},
                          **({"review_id": review_id} if team is not None else {}))
         except Exception as e:  # noqa: BLE001 - kho chặn kết thúc (A5: review không còn hợp lệ trong giao dịch chốt)
             if team is None:
@@ -3688,12 +3909,29 @@ def notice_text(goal: GoalRecord, kind: str, payload: dict, presentation: Option
     link_en = f" Output: [{rel}]({rel})." if rel else ""
     brief = (presentation or {}).get("detail") == "brief" and kind in L.PRESENTATION["notice_detail"]["kinds"]
     if brief and kind == "goal.succeeded":
+        if not (payload or {}).get("confirmed") and any(c.get("evaluator") == "human_confirmation"
+                                                        for c in goal.criteria):
+            # The short notice stays honest too: part of this goal is for a person to judge and nobody did.
+            return _t(f"Đã làm xong: {u}.{link_vi} Phần cần người xem thì Javis chưa kiểm được.",
+                      f"Done: {u}.{link_en} Javis could not check the part that needs a person.")
         return _t(f"Đã đạt: {u}.{link_vi}", f"Done: {u}.{link_en}")
     if brief and kind == "goal.maintained":
         return _t(f"Đã cập nhật: {u}.{link_vi}", f"Updated: {u}.{link_en}")
     if kind == "goal.method_changed":
         return _method_changed_text(goal, payload or {}, u)
     if kind == "goal.succeeded":
+        human = [c for c in goal.criteria if c.get("evaluator") == "human_confirmation"]
+        n = len(goal.criteria) - len(human)
+        if human and not (payload or {}).get("confirmed"):
+            # Nobody approved the part only a person can judge (`auto_accept`): say so instead of claiming a check.
+            done_vi = f"Javis đã kiểm bằng chứng theo {n} tiêu chí. " if n else ""
+            done_en = f"Javis checked the evidence against {n} criteria. " if n else ""
+            return _t(f"Đã làm xong: {u}. {done_vi}Phần cần người xem thì Javis không tự kiểm được: "
+                      f"{'; '.join(str(c.get('description') or '') for c in human)}.{link_vi} Chưa đúng ý thì nhắn "
+                      "trong chat, Javis sửa.",
+                      f"Done: {u}. {done_en}Javis cannot check the part that needs a person: "
+                      f"{'; '.join(str(c.get('description') or '') for c in human)}.{link_en} If it is not right, "
+                      "say so in chat and Javis fixes it.")
         n = len(goal.criteria)
         return _t(f"Mục tiêu đã đạt: {u}. Javis đã kiểm bằng chứng theo {n} tiêu chí.{link_vi}",
                   f"Goal achieved: {u}. Javis checked the evidence against {n} criteria.{link_en}")
@@ -3790,9 +4028,14 @@ def notice_text(goal: GoalRecord, kind: str, payload: dict, presentation: Option
                       "chưa biết điều kiện đó còn đúng")
             why_en = (f"a protective condition cannot be checked yet ({detail}); Javis will not publish or report done "
                       "while it is unknown")
-        elif code in ("engine_blocked", "engine_build"):
-            why_vi = f"engine việc nền đang chọn không chạy được ở chế độ chỉ chữ, Javis không tự đổi provider ({detail})"
-            why_en = f"the selected background engine cannot run text-only, and Javis does not switch providers ({detail})"
+        elif code in ENGINE_BLOCKS:
+            # Say the fix, not the mechanism (30/11/2026); the raw detail stays in the goal events.
+            why_vi = ("bộ não chạy việc nền đang chọn chưa làm được việc Auto. Vào trang Mô hình, đổi bộ não việc nền "
+                      "sang Claude Code, ChatGPT (Codex) hoặc một bộ não API, rồi bấm Thử lại trên thẻ việc. Chưa gỡ "
+                      "thì Javis tự đóng việc này sau 3 ngày")
+            why_en = ("the selected background engine cannot run Auto work. On the Models page, switch the background "
+                      "engine to Claude Code, ChatGPT (Codex) or an API engine, then press Retry on the job card. If "
+                      "nothing changes, Javis closes this job by itself after 3 days")
         elif (payload or {}).get("final"):
             why_vi = f"engine báo lỗi {code}: {detail}. Javis ngừng tự thử lại; góp ý hay sửa cách hiểu thì Javis thử lại"
             why_en = (f"the engine reported {code}: {detail}. Javis stopped retrying by itself; give feedback or "
@@ -3801,6 +4044,12 @@ def notice_text(goal: GoalRecord, kind: str, payload: dict, presentation: Option
             why_vi = f"engine báo lỗi {code}: {detail}. Javis sẽ thử lại sau, không lặp liên tục"
             why_en = f"the engine reported {code}: {detail}. Javis will retry later, not in a loop"
         return _t(f"Mục tiêu tạm dừng: {u}. Lý do: {why_vi}.", f"Goal paused: {u}. Reason: {why_en}.")
+    if kind == "goal.expired":
+        days = int((payload or {}).get("days") or 3)
+        return _t(f"Javis đã tự đóng việc: {u}. Việc kẹt {days} ngày ở chỗ Javis không tự gỡ được. Muốn làm lại thì "
+                  "nhắn lại yêu cầu trong chat.",
+                  f"Javis closed this job by itself: {u}. It was stuck for {days} days on something Javis cannot clear "
+                  "on its own. To try again, send the request in chat again.")
     return _t(f"Cập nhật mục tiêu: {u}.", f"Goal update: {u}.")
 
 
@@ -3948,7 +4197,8 @@ def apply_feedback(store, owner, goal_id: str, kind: str, payload: dict, brain_r
     return store.record_feedback(owner, goal_id, exp, kind, data, idem)
 
 
-def apply_command(store, owner, goal_id: str, command: str, payload: dict, brain_root: str) -> dict:
+def apply_command(store, owner, goal_id: str, command: str, payload: dict, brain_root: str,
+                  engine_probe: Optional[Callable[[], str]] = None) -> dict:
     """Lệnh của người dùng: pause / resume / cancel / drop_directive. Pause, resume, cancel là can thiệp luôn có hiệu
     lực (spec 2.3) nên KHÔNG đòi khớp revision; revision người dùng đang nhìn vẫn được ghi lại. drop_directive (bỏ
     hạn, chỉ tiêu, ràng buộc hay guard) là SỬA chỉ dẫn nên đòi đúng revision đang hiện. Resume mở lại guard đã nhảy chỉ khi guard
@@ -4022,6 +4272,24 @@ def apply_command(store, owner, goal_id: str, command: str, payload: dict, brain
                 "reason": "cách hiểu đang bị đánh dấu chưa đúng; nói rõ hơn trong khung chat để Javis sửa cách hiểu"}
     elif reason in ("budget",):
         return {"ok": False, "status": "blocked", "reason": "đã hết hạn mức lượt gọi của mục tiêu"}
+    elif reason in ENGINE_BLOCKS:
+        # Retry after the owner changed the background engine: check it can run text-only NOW, then open a real work
+        # turn ("user_retry"). Plain "resumed" would only re-check and the job would stay stuck.
+        why = ""
+        if engine_probe is not None:
+            try:
+                why = str(engine_probe() or "")
+            except Exception as e:  # noqa: BLE001
+                why = f"{type(e).__name__}: {e}"
+        if why:
+            msg = _t("Bộ não việc nền vẫn chưa chạy được việc Auto. Ở trang Mô hình, đổi bộ não việc nền sang Claude "
+                     "Code, ChatGPT (Codex) hoặc một bộ não API rồi thử lại.",
+                     "The background engine still cannot run Auto work. On the Models page, switch the background "
+                     "engine to Claude Code, ChatGPT (Codex) or an API engine, then retry.")
+            return {"ok": False, "status": "blocked", "code": "engine_blocked", "reason": msg, "error": msg,
+                    "detail": why[:200]}
+        store.clear_block(owner, goal_id, reason, wake="user_retry")
+        return {"ok": True, "status": "retried"}
     return {"ok": True, "status": "resumed"}
 
 

@@ -40,7 +40,15 @@ vault/
 # .oauth_mcp.json, plugins/, connector-home/, các file .db... nên bất kỳ ai `docker build`
 # cục bộ đều nướng khoá bí mật của chính mình vào image. Build trên GHCR chạy từ checkout
 # sạch nên không dính, đó là lý do lỗi này sống lâu mà không ai thấy.
+server/.admin_setup.sqlite3*
+server/user_profile.md
+server/user_profile.md.tmp
+server/.user_profile.md.*.tmp
 server/settings.json
+server/settings.json.bak*
+server/settings.json.bad-*
+server/.settings.json.*.tmp
+server/..auth_stamp.json.*.tmp
 server/.sessions.json
 server/.secret_key
 server/.hub_token
@@ -50,7 +58,13 @@ server/auth_audit.jsonl*
 server/.sessions_meta.json
 server/.auth_stamp.json
 server/security_log*.jsonl
+server/brain_outside.jsonl
 server/.login_networks.json
+server/.accounts.json
+server/..accounts.json.*.tmp
+# Invite links of those accounts: token hashes and expiry (invites.py), with its staged copy.
+server/.invites.json
+server/..invites.json.*.tmp
 server/.oauth_mcp.json
 server/.mcp_config.json
 server/.mcp_hub_*.json
@@ -70,6 +84,10 @@ server/connector-home/
 server/connector-files/
 server/connector-cred/
 server/purge-trash/
+# Sign-in folders of extra plan accounts (Codex auth.json, Grok and Claude logins, a Google token file), and the
+# record of accounts their provider locked. Same entries as .gitignore.
+server/accounts/
+server/plan_bans.json*
 # Công cụ Javis tự cài ngầm lúc chạy (bản ghim của CLI Zalo javis-zalo, chạy thẳng bằng Node). Sinh ra lúc chạy, có node_modules nặng.
 server/tools/
 # Lựa chọn GỠ năng lực mặc định (connector lõi...). Dữ liệu người dùng, mỗi máy một kiểu.
@@ -97,6 +115,7 @@ server/conversations.db
 server/conversations.db-wal
 server/conversations.db-shm
 server/tg_brain.json
+server/telegram_reply_buttons.json*
 server/update_state.json
 server/logs/
 server/brain-trash/

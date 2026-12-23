@@ -1,6 +1,6 @@
 # Javis OS - Quick start
 
-***English** · [Tiếng Việt](QUICKSTART.md) · [简体中文](docs/i18n/zh/QUICKSTART.md) · [Español](docs/i18n/es/QUICKSTART.md) · [日本語](docs/i18n/ja/QUICKSTART.md) · [हिन्दी](docs/i18n/hi/QUICKSTART.md) · [Português](docs/i18n/pt-BR/QUICKSTART.md) · [한국어](docs/i18n/ko/QUICKSTART.md) · [Русский](docs/i18n/ru/QUICKSTART.md) · [Deutsch](docs/i18n/de/QUICKSTART.md) · [Français](docs/i18n/fr/QUICKSTART.md) · [Bahasa Indonesia](docs/i18n/id/QUICKSTART.md)*
+***English** · [Tiếng Việt](QUICKSTART.md) · [简体中文](docs/i18n/zh/QUICKSTART.md) · [Español](docs/i18n/es/QUICKSTART.md) · [日本語](docs/i18n/ja/QUICKSTART.md) · [हिन्दी](docs/i18n/hi/QUICKSTART.md) · [Português](docs/i18n/pt-BR/QUICKSTART.md) · [한국어](docs/i18n/ko/QUICKSTART.md) · [Русский](docs/i18n/ru/QUICKSTART.md) · [Deutsch](docs/i18n/de/QUICKSTART.md) · [Français](docs/i18n/fr/QUICKSTART.md) · [Bahasa Indonesia](docs/i18n/id/QUICKSTART.md) · [Türkçe](docs/i18n/tr/QUICKSTART.md)*
 
 Get Javis OS running in a few minutes. Full guides: [docs/en/](docs/en/README.md).
 
@@ -8,31 +8,19 @@ Get Javis OS running in a few minutes. Full guides: [docs/en/](docs/en/README.md
 
 Install Javis like any other app: download one file, open it, and you get a JAVIS OS icon to click every day. The installer checks what the computer is missing (Git, Python, Node, the AI brains) and installs only that.
 
-- **Windows 10/11:** download [JavisOS-Setup.exe](https://github.com/blogminhquy/javis-os/releases/download/desktop/JavisOS-Setup.exe), double-click it and press Next to the end. The install progress shows inside the Setup window itself, step by step (a few minutes), with no separate black window. When it is done there is a JAVIS OS icon on the Desktop and in the Start menu.
-- **macOS 11 or newer:** open **Terminal** (Launchpad, type Terminal), paste this line and press Enter. Installed this way, macOS shows no warning:
-  ```
-  curl -fsSL https://raw.githubusercontent.com/blogminhquy/javis-os/main/packaging/macos/get-javis.sh | bash
-  ```
-  It downloads Javis, copies **JAVIS OS** into **Applications** and installs it right there in the Terminal window (it may ask you to set a Javis admin account and for your Mac password once). After that, open JAVIS OS from Launchpad.
-
-  Prefer a file? Download [JavisOS-macOS.dmg](https://github.com/blogminhquy/javis-os/releases/download/desktop/JavisOS-macOS.dmg), open it, drag **JAVIS OS** into **Applications**, then open it from Launchpad. It is not signed with an Apple Developer ID yet, so macOS blocks the first open: how to allow it is under "blocked" below.
+- **Windows 10/11:** download [JavisOS-Setup.exe](https://git.javisos.com/dl/desktop/JavisOS-Setup.exe), double-click it and press Next to the end. The install progress shows inside the Setup window itself, step by step (a few minutes), with no separate black window. When it is done there is a JAVIS OS icon on the Desktop and in the Start menu.
+- **macOS 11 or newer:** download [JavisOS-macOS.zip](https://git.javisos.com/dl/desktop/JavisOS-macOS.zip), open it, drag **JAVIS OS** into **Applications**, then open it from Launchpad. The app is not signed with an Apple Developer ID yet, so macOS blocks the first open: how to allow it is under "blocked" below. On the first open, JAVIS OS shows a window that installs what is missing (a few minutes; it may ask you to set a Javis admin account and for your Mac password once).
 
 Clicking the icon opens Javis in its own window (no address bar), Javis starts with the computer, and the in-app **Update** button works as usual. Your data lives in the `JavisOS` folder in your user folder; uninstalling the app keeps that folder.
 
-**Windows: install without the warning screen (recommended).** The Windows installer is not code-signed yet, so a browser download gets blocked the first time. Paste one line instead and you get the same installer with the Javis logo, unblocked: press Start, type `PowerShell`, open it, paste this line and press Enter:
-```
-irm https://raw.githubusercontent.com/blogminhquy/javis-os/main/packaging/windows/get-javis.ps1 | iex
-```
+**Seeing a warning screen the first time is normal.** The Windows installer is code-signed (publisher: SignPath Foundation), but a newly published file has little download history yet, so the browser or Windows can still stop it the first time. The steps below let it through in a few clicks.
 
 What the installers change on your computer, who signs them and what Javis sends where: [Code signing policy](docs/code-signing-policy.md) · [Privacy policy](PRIVACY.md).
 
-If you already downloaded the file with the browser and it was blocked:
+If the download or the first open is blocked:
 - Edge or Chrome says "JavisOS-Setup.exe isn't commonly downloaded" and does not save the file: in the Downloads box, hover over that line, click the three dots, choose **Keep**, then **Show more** and **Keep anyway**.
-- Windows shows "Windows protected your PC": click **More info**, then **Run anyway**.
-- Your antivirus deletes the file, or Windows blocks it with no **Run anyway** button (Smart App Control is on): install without the .exe. Install [Git](https://git-scm.com/download/win), open PowerShell, paste this line and press Enter. When it ends, Javis opens at http://localhost:7777 and starts with the computer:
-  ```
-  git clone https://github.com/blogminhquy/javis-os.git "$env:USERPROFILE\JavisOS"; cd "$env:USERPROFILE\JavisOS"; powershell -ExecutionPolicy Bypass -File install.ps1
-  ```
+- Windows shows "Windows protected your PC": click **More info**, check that the publisher reads **SignPath Foundation**, then click **Run anyway**.
+- Your antivirus deletes the file: restore it from the antivirus quarantine (or allow it there), then open it again.
 - macOS says it cannot open the app: go to **System Settings → Privacy & Security**, scroll down, click **Open Anyway**, then open JAVIS OS again.
 
 ## Option 1 - Hostinger VPS (Docker Manager, one click)
@@ -75,7 +63,7 @@ Open http://localhost:7777. For HTTPS through Caddy, add `-f docker-compose.http
 ## Once it is running
 
 - **Pick an engine/model**: the **Models** page (Claude Code, ChatGPT/Codex, Antigravity CLI, OpenRouter, OpenAI, Google Gemini, Anthropic API, Groq, DeepSeek, Ollama).
-- **Wire up connections** (POS, ads, calendar, Zalo...) so reports run on real numbers: the **Connections** page - see [docs/09](docs/en/09-connections-and-business-data.md).
+- **Wire up connections** (POS, ads, calendar, Zalo...) so reports run on real numbers: the **Apps** page - see [docs/09](docs/en/09-connections-and-business-data.md).
 - **Back the brain up to GitHub** so you do not lose data: the **Self-learning** page - see [docs/18](docs/en/18-github-backup.md).
 - **Watch token spend**: the **Usage** page - see [docs/23](docs/en/23-usage-and-cost.md).
 

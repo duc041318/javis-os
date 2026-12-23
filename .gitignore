@@ -15,6 +15,9 @@ server/*.pid
 !dashboard/voices/*.mp3
 test_output*.mp3
 server/*.log
+server/watchdog-fails
+server/stopped-on-purpose
+server/watchdog-off
 server/loop_config.json
 server/learn_config.json
 server/usage.json
@@ -24,7 +27,15 @@ server/session_brain.db*
 server/metrics_cache.json
 server/stt_models.json
 server/stt_gate/
+server/.admin_setup.sqlite3*
+server/user_profile.md
+server/user_profile.md.tmp
+server/.user_profile.md.*.tmp
 server/settings.json
+server/settings.json.bak*
+server/settings.json.bad-*
+server/.settings.json.*.tmp
+server/..auth_stamp.json.*.tmp
 server/plugins.json
 server/plugins/
 server/plugin-data/
@@ -46,7 +57,14 @@ server/auth_audit.jsonl*
 server/.sessions_meta.json
 server/.auth_stamp.json
 server/security_log*.jsonl
+server/brain_outside.jsonl
 server/.login_networks.json
+# Accounts besides the owner's: ids and password hashes (accounts.py). Its staged copy while it is being written too.
+server/.accounts.json
+server/..accounts.json.*.tmp
+# Invite links of those accounts: token hashes and expiry (invites.py), with its staged copy.
+server/.invites.json
+server/..invites.json.*.tmp
 server/.oauth_mcp.json
 server/mcp_audit.jsonl*
 # Thư mục CHỨA CREDENTIAL do kết nối sinh ra lúc chạy. connector-cred là kho token mà một số
@@ -56,6 +74,11 @@ server/connector-home/
 server/connector-files/
 server/connector-cred/
 server/purge-trash/
+# Sign-in folders of extra plan accounts (plan_accounts.py): Codex auth.json, Grok and Claude logins, and the Google
+# token file of an extra Antigravity account. install.sh points JAVIS_STATE_DIR at server/, so they sit in the checkout.
+server/accounts/
+# Plan accounts their provider locked (plan_ban.py): runtime state of this machine.
+server/plan_bans.json*
 # Công cụ Javis tự cài ngầm lúc chạy (bản ghim của CLI Zalo javis-zalo, chạy thẳng bằng Node). Sinh ra lúc chạy, có node_modules nặng.
 server/tools/
 # cloudflared that Remote access downloads on first use (remote_tunnel.py, 0.242.0): a 40 MB binary per machine.
@@ -73,6 +96,7 @@ server/plan-names-cache.json
 # ghi ra để gỡ lỗi. Sinh ra lúc chạy nên không thuộc về repo lẫn image.
 server/conversation_state.db*
 server/memory_index.db*
+server/agent_recall.db*
 # Bản nhớ đường dẫn binary CLI (claude_cli.tim_binary). State chạy theo từng MÁY:
 # STATE_DIR mặc định là chính thư mục server/, nên không che thì mỗi lần chạy app là
 # cây git bẩn thêm một file, và `git add -A` commit đường dẫn máy người khác.
@@ -123,6 +147,7 @@ server/turn_ledger.sqlite3*
 server/resonance.sqlite3*
 server/team.sqlite3*
 server/tg_brain.json
+server/telegram_reply_buttons.json*
 server/update_state.json
 server/logs/
 server/brain-trash/
@@ -201,7 +226,6 @@ server/stop-last.log
 # Playwright MCP ghi snapshot/console vào cwd khi kiểm tra dashboard
 .playwright-mcp/
 server/.mcp_agy_*.json
-server/settings.json.bak*
 # File ngữ cảnh Antigravity CLI sinh ra mỗi lượt chạy (rác của máy đang chạy, không phải mã)
 server/.javis-agy/
 # Bộ phán xử hội thoại nhóm (0.65.0): kho quyết định + ca đã học chứa CHỮ CHAT CỦA KHÁCH, không bao giờ lên git.
@@ -218,8 +242,13 @@ server/loop_restarts.json
 # 0.402.0 / 0.403.0: Javis Core's notice rules and the engine-down notice state (STATE_DIR defaults to server/).
 server/notify_policy.json
 server/engine_down_notified.json
+# Push notice learning, daily budget and digest queue (push_policy.py): runtime state, tracked by mistake until #2090.
+server/push_policy.json
 server/client_errors.json
 server/client_errors.tmp
+# Daily install count (install_ping.py): this install's random id and last sent day, never part of the repo.
+server/install_ping.json
+server/install_ping.json.tmp
 
 # Desktop installers built by packaging/ (CI publishes them on the "desktop" release)
 /dist/

@@ -11,9 +11,13 @@ mọi brain. 0.62.4 thêm trường `brain` cho bản ghi tài khoản. Bốn lu
 loại hỏng lặng lẽ nếu sai:
 
   1. Thêm ở brain nào thì thuộc brain đó.
-  2. Tài khoản CHƯA gán brain hiện ở MỌI brain. Nếu không thì một token có thật ngoài đời tồn
-     tại mà không màn hình nào hiện ra, không ai xoá hay gắn lại được.
-  3. Bot nhận tài khoản thì tài khoản nhận brain của bot, NHƯNG không ghi đè chủ đã có.
+  2. Tài khoản CHƯA gán brain hiện ở brain MẶC ĐỊNH (và khi bật "Mọi brain"), không ở brain khác (#2452: trước đó nó
+     hiện ở mọi brain, nên brain này thấy kênh của brain kia). Vẫn không token nào tàng hình: luôn có một màn hình
+     hiện nó để xoá hay gắn lại.
+  3. Bot nhận tài khoản thì tài khoản nhận brain của bot. Từ 27/11/2026 form bot cho chọn kênh của MỌI brain (chủ repo:
+     "phần sửa bot thêm kênh mới trong chatbot vẫn đang không nhìn thấy tất cả các kênh đã kết nối"), nên tick một kênh
+     của brain khác vào bot là người dùng tự chuyển kênh đó sang brain của bot: hộp thư và tab Tài khoản bot đi theo
+     bot đang trả lời. Sửa bot mà KHÔNG thêm kênh mới thì không đụng tới brain của kênh đã có.
   4. Không truyền brain (mã nội bộ, poller) thì vẫn trả HẾT như cũ.
 """
 from _paths import ROOT, SERVER  # noqa: E402,F401
@@ -57,16 +61,17 @@ check("brain lưu đúng vào bản ghi", ca.get_account(a_shop).get("brain") ==
 check("không truyền brain thì để RỖNG, không đoán đại một brain nào",
       ca.get_account(a_lolung).get("brain") == "", ca.get_account(a_lolung))
 
-# ---- 2. Lọc: của brain này + của chưa ai ----------------------------------------
+# ---- 2. Lọc: của brain này; của chưa ai thì ở brain mặc định -----------------------
 check("ở brain Shop thấy tài khoản của Shop, KHÔNG thấy của Kỷ luật",
-      ten(ca.list_accounts(brain="/n/Shop")) == ["Lơ lửng", "Shop"],
+      ten(ca.list_accounts(brain="/n/Shop")) == ["Shop"],
       ten(ca.list_accounts(brain="/n/Shop")))
 check("ở brain Kỷ luật thấy của Kỷ luật, KHÔNG thấy của Shop",
-      ten(ca.list_accounts(brain="/n/Kyluat")) == ["Kỷ luật", "Lơ lửng"],
+      ten(ca.list_accounts(brain="/n/Kyluat")) == ["Kỷ luật"],
       ten(ca.list_accounts(brain="/n/Kyluat")))
-check("tài khoản chưa gán brain hiện ở MỌI brain (không có token nào tàng hình)",
-      "Lơ lửng" in ten(ca.list_accounts(brain="/n/Shop"))
-      and "Lơ lửng" in ten(ca.list_accounts(brain="/n/Brain-La")))
+check("tài khoản chưa gán brain hiện ở brain MẶC ĐỊNH (không có token nào tàng hình), không ở brain khác",
+      ten(ca.list_accounts(brain="brain")) == ["Lơ lửng"]
+      and "Lơ lửng" not in ten(ca.list_accounts(brain="/n/Shop"))
+      and "Lơ lửng" not in ten(ca.list_accounts(brain="/n/Brain-La")), ten(ca.list_accounts(brain="brain")))
 check("không truyền brain thì trả HẾT (mã nội bộ, poller dựa vào đó)",
       ten(ca.list_accounts()) == ["Kỷ luật", "Lơ lửng", "Shop"], ten(ca.list_accounts()))
 check("lọc brain vẫn cộng dồn với lọc kênh",
@@ -82,20 +87,36 @@ check("nhận chủ xong thì brain khác KHÔNG còn thấy nó nữa",
       "Lơ lửng" not in ten(ca.list_accounts(brain="/n/Shop")),
       ten(ca.list_accounts(brain="/n/Shop")))
 
-# Bot ở brain khác ôm một tài khoản ĐÃ CÓ CHỦ thì không được cướp chủ: đổi chủ là việc người
-# dùng làm tay ở form sửa, không phải thứ xảy ra sau lưng.
+# Người dùng tick kênh của brain khác vào bot (form giờ hiện mọi kênh): kênh chuyển sang brain của bot, nếu không thì
+# hộp thư của brain bot giấu mất các cuộc chat bot đó đang trả lời (keys_of_other_brains lọc theo brain của kênh).
 bid2, loi2 = chatbot_store.create_bot({"name": "Bot Shop", "agent_slug": "ag",
                                        "brain": "/n/Brain-Khac", "account_ids": a_shop})
 check("tạo bot thứ hai", bool(bid2) and not loi2, loi2)
-check("bot brain khác KHÔNG cướp chủ của tài khoản đã gán",
-      ca.get_account(a_shop).get("brain") == "/n/Shop", ca.get_account(a_shop))
+check("tick kênh của brain khác vào bot thì kênh sang brain của bot",
+      ca.get_account(a_shop).get("brain") == "/n/Brain-Khac", ca.get_account(a_shop))
+ca.update_account(a_shop, {"brain": "/n/Shop"})
+ok2, loi2 = chatbot_store.update_bot(bid2, {"name": "Bot Shop 2"})
+check("sửa bot mà không thêm kênh mới thì KHÔNG đụng tới brain của kênh đã có",
+      ok2 and ca.get_account(a_shop).get("brain") == "/n/Shop", (loi2, ca.get_account(a_shop)))
+ok2, loi2 = chatbot_store.update_bot(bid2, {"account_ids": [a_shop]})
+check("lưu lại đúng danh sách kênh cũ cũng KHÔNG đụng tới brain của kênh",
+      ok2 and ca.get_account(a_shop).get("brain") == "/n/Shop", (loi2, ca.get_account(a_shop)))
+a_moi, _ = ca.create_account({"channel": "telegram", "token": "999:moi", "label": "Kênh mới", "brain": "/n/Shop"})
+ok2, loi2 = chatbot_store.update_bot(bid2, {"account_ids": [a_shop, a_moi]})
+check("sửa bot thêm một kênh của brain khác thì chỉ kênh MỚI sang brain của bot",
+      ok2 and ca.get_account(a_moi).get("brain") == "/n/Brain-Khac" and ca.get_account(a_shop).get("brain") == "/n/Shop",
+      (loi2, ca.get_account(a_moi), ca.get_account(a_shop)))
+chatbot_store.update_bot(bid2, {"account_ids": [a_shop]})
+ca.delete_account(a_moi)
+chatbot_store.delete_bot(bid2)
 
 # ---- 4. Chuyển brain bằng tay + gỡ chủ ------------------------------------------
 ok, loi = ca.update_account(a_shop, {"brain": "/n/Kyluat"})
 check("chuyển tài khoản sang brain khác", ok and ca.get_account(a_shop).get("brain") == "/n/Kyluat", loi)
 ok, _ = ca.update_account(a_shop, {"brain": ""})
-check("gỡ chủ thì quay lại hiện ở mọi brain",
-      ok and "Shop" in ten(ca.list_accounts(brain="/n/Mot-Brain-Bat-Ky")))
+check("gỡ chủ thì về brain mặc định, không hiện ở brain khác",
+      ok and "Shop" in ten(ca.list_accounts(brain="brain"))
+      and "Shop" not in ten(ca.list_accounts(brain="/n/Mot-Brain-Bat-Ky")))
 ok, _ = ca.update_account(a_shop, {"label": "Shop 2"})
 check("sửa nhãn mà KHÔNG gửi brain thì không đụng tới brain",
       ok and ca.get_account(a_shop).get("brain") == "")
@@ -119,11 +140,11 @@ check("chạy lại di trú lần hai thì không còn gì để điền",
 RT = (SERVER / "routes" / "channels.py").read_text(encoding="utf-8")
 check("CANARY: route /channels/accounts nhận brain và cờ tat_ca",
       "async def channels_accounts(channel: str = \"\", brain: str = \"\", tat_ca: str = \"\")" in RT)
-check("CANARY: Zalo cá nhân (kind=account) KHÔNG bị lọc mất theo brain",
-      '"brain": "",   # kết nối ở trang Kết nối, không thuộc brain nào' in RT)
+check("CANARY: Zalo cá nhân (kind=account) theo brain của bot trực nó (#2452), test_inbox_brain_isolation canh chi tiết",
+      '"brain": owners.get(key) or b.get("brain") or "",' in RT)
 MAIN = (SERVER / "main.py").read_text(encoding="utf-8")
-check("CANARY: form tạo bot chỉ cho chọn tài khoản của brain đang mở",
-      "channel_accounts.list_accounts(brain=loc)" in MAIN)
+check("CANARY: form bot cho chọn kênh của MỌI brain, không lọc theo brain đang mở",
+      "channel_accounts.list_accounts(brain=loc)" not in MAIN)
 check("CANARY: di trú chạy lúc khởi động", "channel_accounts.dien_brain_con_thieu(" in MAIN)
 
 print()

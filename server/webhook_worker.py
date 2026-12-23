@@ -18,6 +18,7 @@ No path here calls a model except the hook's own AI action (and incident triage,
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import json
 import random
 import sqlite3
@@ -183,7 +184,7 @@ class WebhookWorker:
     def plan_deliveries(self, eid: str, cfg: dict, doc, received_at: float, gen: int = 1) -> list:
         """The delivery rows of an event under a configuration: `when` decided now (a false condition cancels that
         action for this event, with the reason), dependencies recorded, the deadline set."""
-        actions = webhook_actions.effective(cfg.get("actions"))
+        actions = webhook_actions.effective(cfg.get("actions"), cfg)
         rcfg = cfg.get("retry") or {}
         deadline = received_at + float(rcfg.get("deadline_h") or RETRY_DEADLINE_S / 3600) * 3600
         out = []
@@ -339,7 +340,7 @@ class WebhookWorker:
         one slot always stays for code-only hooks (spec §11: a slow hook never starves the others)."""
         return [h["id"] for h in self.store().hooks_all()
                 if any(a.get("kind") == "ai" or (a.get("kind") == "plugin" and a.get("allow_ai") is True)
-                       for a in webhook_actions.effective(h.get("actions")))]
+                       for a in webhook_actions.effective(h.get("actions"), h))]
 
     async def _run_claimed(self, row: dict) -> None:
         st = self.store()
@@ -414,13 +415,13 @@ class WebhookWorker:
         # took away is gone for waiting events, and a level the owner raised to fix a blocked delivery applies).
         from webhook_triggers import VALID_LEVELS, DEFAULT_LEVEL
         hook = dict(cur)
-        for k in ("target", "workflow", "text"):
+        for k in ("target", "workflow", "text", "tool", "tool_args"):
             if snap.get(k) is not None:
                 hook[k] = snap[k]
         level = cur.get("level") if cur.get("level") in VALID_LEVELS else DEFAULT_LEVEL
         brain = cur.get("brain") or "brain"
-        actions = webhook_actions.effective(snap.get("actions"))
-        current = {a["id"]: a for a in webhook_actions.effective(cur.get("actions"))}
+        actions = webhook_actions.effective(snap.get("actions"), hook)
+        current = {a["id"]: a for a in webhook_actions.effective(cur.get("actions"), cur)}
         current_has_ai = any(a["kind"] == "ai" for a in current.values())
         merged = []
         for a in actions:
@@ -577,10 +578,12 @@ class WebhookWorker:
                     out = await webhook_actions.run_http(a, ctx, self.deps.http_transport, self.deps.resolve)
                 elif a["kind"] == "apps_script":
                     out = await webhook_actions.run_apps_script(a, ctx, self.deps.http_transport, self.deps.resolve)
-                elif a["kind"] == "tool":
-                    out = await webhook_actions.run_tool(a, ctx, self.deps.call_tool, level, args)
                 else:
-                    out = await webhook_actions.run_plugin(a, ctx, found, level, reserved=bool(held))
+                    with self._background(hook, brain, level):
+                        if a["kind"] == "tool":
+                            out = await webhook_actions.run_tool(a, ctx, self.deps.call_tool, level, args)
+                        else:
+                            out = await webhook_actions.run_plugin(a, ctx, found, level, reserved=bool(held))
             except Exception as e:
                 out = webhook_actions.Outcome("unknown", f"{type(e).__name__}: {e}"[:300], maybe_acted=True)
             webhook_store._crash("after_dispatch")
@@ -602,7 +605,9 @@ class WebhookWorker:
                     # may have acted, the owner reconciles (unknown).
                     status = "failed" if out.maybe_acted is False else "unknown"
                     out.detail = f"{out.detail} (gave up after {tries} attempts)"
-            await self._branch_finish(st, eid, fence, aid, status, out.detail, out.receipt, "", nxt,
+            # A tool's answer is the run's result in the log, like an AI run's reply (#2103).
+            said = str(out.receipt.get("result") or "") if a["kind"] == "tool" and status == "completed" else ""
+            await self._branch_finish(st, eid, fence, aid, status, out.detail, out.receipt, said, nxt,
                                       http_status=out.http_status, maybe_acted=out.maybe_acted)
             try:
                 changed = ""
@@ -688,6 +693,23 @@ class WebhookWorker:
         v = h.get("ai_triage")
         return bool(v) if v is not None else bool(h.get("legacy"))
 
+    @contextmanager
+    def _background(self, hook, brain, level):
+        """Keep both keyed tools and engines without a turn key out of concurrent dashboard turns."""
+        import memory_control
+        import turn_context
+        root = self.deps.brain_root(brain) if self.deps.brain_root else brain
+        turn = turn_context.make("background")
+        turn.update(brain=brain, job_chat=str(hook.get("chat_id") or "").strip())
+        import install_ping
+        install_ping.poke("activity")   # a turn begins: real activity for the daily install count
+        token = turn_context.bind(turn)
+        try:
+            with memory_control.background_writer(root, level):
+                yield
+        finally:
+            turn_context.reset(token)
+
     async def _run_ai(self, hook: dict, brain: str, level: str, body: bytes, ct: str, base: dict,
                       fields: dict, b: dict) -> tuple:
         """The hook's task or workflow: the only delivery that calls a model. The event and delivery ids go into the
@@ -697,10 +719,12 @@ class WebhookWorker:
                               ids={"event": base["event_id"], "delivery": b.get("delivery_id", "")})
         result, error, needs_input = "", "", False
         try:
-            if hook.get("target") == "workflow":
-                result, error, needs_input = await self.deps.run_workflow(brain, hook.get("workflow", ""), prompt, level)
-            else:
-                result, error = await self.deps.run_task(brain, prompt, level)
+            with self._background(hook, brain, level):
+                if hook.get("target") == "workflow":
+                    result, error, needs_input = await self.deps.run_workflow(
+                        brain, hook.get("workflow", ""), prompt, level)
+                else:
+                    result, error = await self.deps.run_task(brain, prompt, level)
         except Exception as e:
             error = f"{type(e).__name__}: {e}"
         if error and not result:
@@ -731,8 +755,9 @@ class WebhookWorker:
 
     @staticmethod
     def _event_text(rows: list, actions: list, ai_out: dict) -> tuple:
-        """(result, error) of the whole event for the log and the notice. One AI delivery alone reads as before."""
-        if len(rows) == 1 and rows[0]["kind"] == "ai":
+        """(result, error) of the whole event for the log and the notice. One AI delivery alone reads as before, and so
+        does one tool that answered (#2103)."""
+        if len(rows) == 1 and (rows[0]["kind"] == "ai" or rows[0].get("result")):
             r = rows[0]
             return str(r.get("result") or ""), (str(r.get("detail") or "") if r["status"] in ("failed", "unknown",
                                                                                               "blocked") else "")

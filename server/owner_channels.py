@@ -8,7 +8,7 @@ Why one class instead of a third and fourth copy of the Zalo code in main.py: th
 the prefix on chat ids, the restart/status/allow/test endpoints and the "send a result back"
 path are the same rules for every channel. Only the transport and the settings shape differ.
 
-Access is FAIL-CLOSED, like Zalo and unlike Telegram: an empty allow-list lets nobody in. A
+Access is FAIL-CLOSED, like the owner's Zalo and Telegram bots: an empty allow-list lets nobody in. A
 stranger who writes gets a 4-digit pairing code and lands in a queue the owner approves with
 one click on the Admin channels page. Slack allows by USER id (U...), WhatsApp by phone number,
 Discord by user id, Lark by open_id (ou_...).
@@ -152,10 +152,12 @@ class OwnerChannel:
         if not (c.get("enabled") and self.configured(c)):
             return False
         Lop = self._transport()
-        # No allow-list for the transport: `precheck` handles strangers and hands them a code.
+        # No allow-list for the transport: `precheck` handles strangers and hands them a code. It is the bot's gate, so a
+        # stranger's command, /stop or attachment is turned away as well, not only an ordinary message.
         self.bot = Lop(self._credentials(c), "", self.answer, self.deps.get("command"),
                        download_dir=self.inbox_dir, precheck_fn=self.precheck,
                        stt_fn=self.deps.get("stt"))
+        self.bot.gate_fn = self.precheck
         self.bot.start()
         return True
 

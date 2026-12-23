@@ -53,7 +53,7 @@ import httpx
 
 import localefmt
 import stt
-from bot_gateway import HangLuot, dong_vet, parse_chat_ids, ten_tool
+from bot_gateway import HangLuot, parse_chat_ids, ten_tool, with_trace
 
 # Graph API versions are retired about two years after release. Pin a recent one and let an
 # environment variable move it without a release when Meta retires it.
@@ -187,6 +187,24 @@ def context_notes(msg: dict) -> str:
         notes.append(localefmt.chu("[Khách nhắn tới từ quảng cáo", "[The customer came from an ad")
                      + (f": {what}" if what else "") + (f" ({src})" if src else "") + "]")
     return "\n".join(notes)
+
+
+def ad_card(msg: dict) -> dict:
+    """The click-to-WhatsApp ad a message came from, as the inbox card and the bot's prompt read it (2026-11-29, same
+    shape as `messenger_bot.ad_card_of`): {title, text, url, image, at}, or {} when the message is not from an ad.
+    WhatsApp sends the ad's own words with the message, so nothing is read from Graph."""
+    ref = (msg or {}).get("referral") or {}
+    if not isinstance(ref, dict) or not ref:
+        return {}
+    url = str(ref.get("source_url") or "")
+    image = str(ref.get("image_url") or ref.get("thumbnail_url") or "")
+    card = {"title": " ".join(str(ref.get("headline") or "").split())[:200],
+            "text": " ".join(str(ref.get("body") or "").split())[:500],
+            "url": url if url.startswith("https://") else "", "image": image if image.startswith("https://") else ""}
+    card = {k: v for k, v in card.items() if v}
+    if card:
+        card["at"] = time.time()
+    return card
 
 
 def verify_signature(raw_body: bytes, header: str, secrets_list) -> bool:
@@ -504,12 +522,19 @@ class WhatsAppBot(HangLuot):
             await self._send(client, chat, localefmt.chu(
                 "Bạn không có quyền dùng bot Javis này.", "You are not allowed to use this Javis bot."))
             return
+        if await self._refused(client, chat, meta):
+            return
         text = await self._message_text(client, msg, chat)
         if not text:
             return
         notes = context_notes(msg)
         if notes:
             text = notes + "\n" + text
+        ad = ad_card(msg)
+        if ad:
+            # Kept on the conversation: the inbox draws it at the top of the chat, the bot reads it on every turn.
+            meta["ad"] = ad
+            meta["conversation_metadata"] = {"ad": ad}
         # Read now, typing only once a turn really starts (`_handle_turn`): a bot the owner has
         # paused or taken over must not show "typing..." and then say nothing.
         await self._read_and_type(client, msg.get("id"), typing=False)
@@ -553,8 +578,7 @@ class WhatsAppBot(HangLuot):
             if silent and not str(reply or "").strip() and not files:
                 return
             if not self.giau_trang_thai:
-                trail = dong_vet(tools, time.monotonic() - t0)
-                reply = ((str(reply or "").rstrip() + "\n\n") if str(reply or "").strip() else "") + trail
+                reply = with_trace(reply, tools, time.monotonic() - t0)
             if str(reply or "").strip() or not files:
                 await self._send(client, chat, reply)
             for f in files:

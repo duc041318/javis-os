@@ -361,12 +361,15 @@ _Y_NGHIA_MA = {126: "file không chạy được (thiếu quyền thực thi?)",
 # ---------------------------------------------------------------------------------------
 # Trạng thái phiên
 # ---------------------------------------------------------------------------------------
-def _sid_an_toan(sid: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", str(sid or "khong-phien"))[:80] or "khong-phien"
+def _session_folder(sid: str) -> str:
+    """The name of one session's folder inside THU_MUC. A dot is not kept, so the name can never be "." or "..": it always
+    names a child of THU_MUC, and `don_phien` removes that child only. A turn with no session uses "no.session", which
+    for the same reason no session id can name."""
+    return re.sub(r"[^A-Za-z0-9_-]", "_", str(sid or ""))[:80] or "no.session"
 
 
 def thu_muc_phien(sid: str) -> Path:
-    d = THU_MUC / _sid_an_toan(sid)
+    d = THU_MUC / _session_folder(sid)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -451,6 +454,15 @@ def _co_tao_tien_trinh() -> int:
     if POSIX:
         return 0
     return winproc.no_window() | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+def _yield_cpu(p: subprocess.Popen) -> None:
+    """A command an engine runs stays below the web server's CPU priority (cpu_yield.py, 2026-12-21)."""
+    try:
+        import cpu_yield
+        cpu_yield.lower(p.pid)
+    except Exception:  # noqa: BLE001 - never worth a failed command
+        pass
 
 
 def _dung_nhom(p: subprocess.Popen) -> None:
@@ -575,6 +587,7 @@ def chay(command: str, sid: str, goc: List[str], timeout: Optional[float] = None
             p = subprocess.Popen(argv, cwd=cwd, env=env_sach(), stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                  start_new_session=POSIX, creationflags=_co_tao_tien_trinh())
+            _yield_cpu(p)
             dem = [0]
             th = threading.Thread(target=lambda: dem.__setitem__(0, _doc_ong(p.stdout, f_day_du,
                                                                               FILE_DAY_DU_TOI_DA, duoi)),
@@ -735,6 +748,7 @@ def chay_nen(command: str, sid: str, goc: List[str], workdir: str = "", brain_ro
         p = subprocess.Popen(argv, cwd=cwd, env=env_sach(), stdin=subprocess.DEVNULL, stdout=f,
                              stderr=subprocess.STDOUT, start_new_session=POSIX,
                              creationflags=_co_tao_tien_trinh())
+        _yield_cpu(p)
         f.close()
     except OSError as e:
         return f"ERROR: không bật được tiến trình nền: {type(e).__name__}: {e}"
@@ -869,7 +883,7 @@ def don_phien(sid: str) -> None:
         with _NEN_KHOA:
             _NEN.pop(v.id, None)
     try:
-        shutil.rmtree(THU_MUC / _sid_an_toan(sid), ignore_errors=True)
+        shutil.rmtree(THU_MUC / _session_folder(sid), ignore_errors=True)
     except Exception:
         pass
 

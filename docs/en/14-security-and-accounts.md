@@ -11,7 +11,7 @@ Javis runs an AI brain with **full power over your machine or VPS**: it can read
 Javis handles this in 7 layers:
 
 1. **Login is forced automatically when running public.** When the server listens externally (not just this machine), Javis blocks every function until you sign in. On a personal machine (localhost) nothing is forced and you use it as before.
-2. **Set the admin early, then turn on two-factor.** The first-run screen only asks for a username and password, so on a public server **whoever opens the link before an admin exists can create it**. Preset the admin through environment variables (or create the account right after deploying), then turn on 2FA (TOTP) on the **Account** page.
+2. **Verify ownership and enable two-factor authentication.** Remote admin setup requires a one-time code from the server. If you set `JAVIS_ADMIN_PASSWORD`, sign in with the existing account.
 3. **Brute-force protection.** Too many wrong attempts temporarily locks that IP address; every wrong attempt is slowed down.
 4. **Blocking foreign web pages from commanding Javis (CSRF) and blocking unknown domains pointed at your machine (DNS rebinding).** See the dedicated section below.
 5. **Encryption of secret keys stored in `settings.json`.** API keys, Telegram tokens, GitHub tokens and the rest are not sitting on disk in plain text.
@@ -20,7 +20,7 @@ Javis handles this in 7 layers:
 
 ## Where to open it in Javis
 
-Every account action lives under **Account** in the **System** group of the left nav rail. The **Settings** page has a condensed block covering the three most common actions (change password, sign out, turn login off) plus a two-factor status line; enabling two-factor and the sign-in history are on the **Security** tab of the **Account** page. API tokens for the CLI and scripts are on the **Integrations** page (**Work** group), tab **API token**.
+Every account action lives under **Account** in the **System** group of the left nav rail. The **Settings** page has a condensed block covering the three most common actions (change password, sign out, turn login off) plus a two-factor status line; enabling two-factor and the sign-in history are on the **Security** tab of the **Account** page. API tokens for the CLI and scripts are on the **Webhook & API** page (**Work** group), tab **API token**.
 
 The **Account** page has 2 tabs.
 
@@ -49,7 +49,7 @@ Javis decides whether to force a login based on how the server is running:
 You can force it either way with the `JAVIS_REQUIRE_LOGIN` environment variable:
 
 - `JAVIS_REQUIRE_LOGIN=1` : always force login, localhost included. Set this when you expose Javis through a tunnel (Cloudflare Tunnel, ngrok...) from a personal machine.
-- `JAVIS_REQUIRE_LOGIN=0` : turn forced login off.
+- `JAVIS_REQUIRE_LOGIN=0` only allows passwordless use directly on a machine with no password set. Network and proxy requests still require sign-in.
 
 The safety principle is fail-closed: if the server listens on an address that is **not** purely localhost, Javis treats it as public and turns login on. Environment variable details in [.env configuration](16-env-configuration.md).
 
@@ -57,7 +57,7 @@ The safety principle is fail-closed: if the server listens on an address that is
 
 ### A. Creating the first admin account on a VPS or public server
 
-The first time you open the dashboard on a public server with no admin yet, Javis shows the **create account** screen, which only asks for a username and password. Whoever opens the link first can create the admin, so do not let that window stay open. There are 2 ways:
+From this version a first install needs no activation code: whoever opens the Javis link before an account exists can create the owner account, so open the link and create yours right after installing (or preset `JAVIS_ADMIN_PASSWORD`). If a stranger got there first, set `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA=1` in your deploy configuration (Hostinger: the Environment box) and Redeploy; Javis resets the account to your password and signs every session out. A plain restart is not enough. That person had full control of Javis, so on a fresh machine with no data yet the safest way is to delete its data (the volumes) and install again; on a machine that already holds data, go through the accounts, connections, plugins and scheduled work.
 
 **Way 1 - Set the admin through environment variables (recommended):**
 
@@ -67,11 +67,11 @@ The first time you open the dashboard on a public server with no admin yet, Javi
 2. Start Javis. At boot it creates the admin from these two variables and **closes** the create-account screen entirely. Opening the app takes you straight to the sign-in screen.
 3. Sign in with the user and password you just set.
 
-**Way 2 - Create the account right after deploying:**
+**Way 2. Use an activation code (only with `JAVIS_REQUIRE_SETUP_CODE=1`)**
 
-1. Open the dashboard as soon as the deploy finishes.
-2. On the create-account screen, enter a username and a password (**at least 8 characters**).
-3. Click the create-account button. Javis creates the admin and signs you straight in.
+1. The code waits in the logs on the line `JAVIS ACTIVATION CODE`, valid for 24 hours. Or run `python server/admin_setup.py` in the Javis directory on the server. For Docker Compose, run `docker compose exec javis python server/admin_setup.py`. Use the same environment and state directory as Javis.
+2. Open the HTTPS dashboard and enter the nine digits, username and password (at least eight characters). Confirm your password and select **Continue**.
+3. A code works once and expires after 15 minutes or five failed attempts. Run the command again to replace it. Keep the code private.
 
 Whichever way you pick, **turn on two-factor authentication (2FA)** on the **Account** page after your first sign-in.
 
@@ -113,6 +113,8 @@ Manual way on a server:
 1. Stop the container (or stop Javis).
 2. Delete (or empty) the `"auth"` block in `settings.json` in the state folder (Docker: `/data/state/settings.json`).
 3. Set `JAVIS_ADMIN_PASSWORD` (and `JAVIS_ADMIN_USER` if you want) then restart. Javis recreates the admin from the environment variables at boot.
+
+A missing password on a machine with a previous owner blocks remote setup. Running `python tools/reset_auth.py` on the host reopens setup for 24 hours. During those 24 hours another device can also create the account (with a code if `JAVIS_REQUIRE_SETUP_CODE` is on).
 
 ### D. Signing out
 
@@ -168,7 +170,7 @@ It stops the plain request, it is not a wall: code running as the same OS user c
 Signs: an unknown username, the right password reported wrong, your 2FA codes no longer accepted, a "settings file changed outside Javis" alert, or an unknown device in the Security tab. In this order:
 
 1. **Take the account back.** On Hostinger: add `JAVIS_ADMIN_USER` and `JAVIS_ADMIN_PASSWORD` (a NEW password) in the Environment box and redeploy. Javis resets the account, keeps 2FA and signs out every old session.
-2. **2FA is not yours?** Add `JAVIS_RESET_2FA=1` in the same step. Javis removes 2FA once at startup. It applies once per value; to use it again later, set another value, such as the date (`JAVIS_RESET_2FA=2026-11-09`).
+2. **2FA is not yours?** Add `JAVIS_RESET_2FA=1` in the same step. Javis removes 2FA once at startup. It applies once per value; to use it again later, set another value, such as the date (`JAVIS_RESET_2FA=2026-11-09`). An older compose file has no such field: add the line `JAVIS_RESET_2FA: "1"` right under `JAVIS_ADMIN_PASSWORD` in the `environment` block and redeploy.
 3. **Sign in, open Account > Security.** Read the sign-in history (IP, device, time) and press **Sign out all other devices**.
 4. **Turn 2FA on again** with your phone and keep the 8 recovery codes somewhere safe.
 5. **Remove `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA` from the Environment box** and redeploy. The account is not affected. The password sits there in plain text, so do not leave it.
@@ -224,7 +226,7 @@ This layer only catches bots that NAME themselves. A bot posing as Chrome still 
 
 ## API tokens, the door for CLI and scripts
 
-The login cookie only suits a browser. When you want [the Javis CLI](24-cli.md) or a script to call Javis, you need a different credential: an **API token**, created at **Integrations > API token (for the CLI)** (Work group, the same page as webhooks: both are doors for another program to call Javis).
+The login cookie only suits a browser. When you want [the Javis CLI](24-cli.md) or a script to call Javis, you need a different credential: an **API token**, created at **Webhook & API > API token (for the CLI)** (Connections group, the same page as webhooks: both are doors for another program to call Javis).
 
 The most important point: **no token exists by default**. Until you click create yourself, no token exists and there is no door in except the browser. Opening another door to the Internet has to be a deliberate act.
 
@@ -276,7 +278,7 @@ Operational consequences worth remembering:
 | Login session | Granted through the `javis_session` cookie, marked `httponly` (JavaScript cannot read it) and `samesite=lax`. |
 | Session expiry | Each session lives at most **30 days** then expires and requires signing in again. |
 | Sessions across restarts | Sessions are written to a file, so **restarting the server does not sign you out**. |
-| Brute-force protection | Failure counts are kept per IP. Enough consecutive failures (8) locks that IP for about 5 minutes; every failure is slowed by half a second. When locked, Javis reports too many failed attempts and asks you to retry in a few minutes. |
+| Brute-force protection | Failure counts are kept per IP. Enough consecutive failures (8) locks that IP for about 5 minutes; every failure is slowed by half a second. When locked, Javis reports too many failed attempts and asks you to retry in a few minutes. If many places guess at the same time, Javis tells you and only takes sign-ins from a network you have used before, until about 15 minutes after the guessing stops; devices already signed in are not affected. |
 | Secure cookie on HTTPS | When you use a **custom domain** with HTTPS on (Caddy On-Demand TLS), the cookie is marked `secure` (only sent over HTTPS). |
 | CORS | Only open to `localhost` / `127.0.0.1` / `::1` (convenient during development). Other web pages cannot read the API from a browser. |
 | The CSRF gate | Blocks cross-origin write requests, and blocks unknown Hosts while login is off (see the dedicated section above). |
@@ -307,7 +309,7 @@ About the `secure` cookie: by default Javis does **not** force it, so it runs ov
 - **Always set the admin before going public.** The surest way is setting `JAVIS_ADMIN_USER` + `JAVIS_ADMIN_PASSWORD` at deploy time, so the server is never without an admin.
 - **Use a long enough password.** At least 8 characters; a long, hard to guess phrase is better.
 - **Run over HTTPS for remote access.** Use a custom domain (a Hostinger `*.hstgr.cloud` name, say) or Cloudflare Tunnel rather than exposing raw port 7777 to the Internet. How to point a domain and enable HTTPS: [Branding and custom domains](15-branding-and-domains.md).
-- **Localhost plus a tunnel you run yourself means setting `JAVIS_REQUIRE_LOGIN=1`.** When the machine only listens on localhost but you run a tunnel (cloudflared, ngrok...) outside Javis, Javis cannot tell it is public, so force login manually. The **Remote access** section in Settings does not need this: Javis knows its tunnel is on, forces login and only runs it once a password is set.
+- **For a self-managed tunnel**, preserve the original Host or proxy forwarding headers so Javis can recognize remote access. Set a password before exposing the tunnel, especially if a proxy rewrites Host to localhost and strips all forwarding headers.
 - **Turn on two-factor (2FA) right after the first sign-in.** If the password leaks, a stranger still lacks the TOTP code on your phone.
 - **Back up `.secret_key` alongside `settings.json`.** Missing either one means re-entering every API key.
 
@@ -336,7 +338,7 @@ On Docker or Hostinger (since 0.77.1): change `JAVIS_ADMIN_PASSWORD` (and `JAVIS
 
 A VPS installed directly with `install.sh` (systemd): SSH in, set the `JAVIS_ADMIN_PASSWORD` line of the `.env` file in the Javis install folder to the new password (add it if missing), then run `sudo systemctl restart javis`. Javis resets the account to the new value, as on Hostinger.
 
-On Windows and Mac the Javis install folder ships **`reset-auth.bat`** (Windows) and **`reset-auth.command`** (Mac). Double-click it and the old password is gone; open Javis again and set a new one on the Account page. Still signed in? Go to **Account** and click **Forgot your current password?** so Javis opens the right folder. If the script is not usable: edit or delete the `auth` section of `settings.json` in the state folder (Docker: `/data/state`) then restart; or set the admin again with `JAVIS_ADMIN_PASSWORD` after deleting the old `auth` section.
+On Windows and Mac the Javis install folder ships **`reset-auth.bat`** (Windows) and **`reset-auth.command`** (Mac). Double-click it and the old password is gone; open Javis again and set a new one on the Account page. Still signed in? Go to **Account** and click **Forgot your current password?** so Javis opens the right folder. If the script is not usable: edit or delete the `auth` section of `settings.json` in the state folder (Docker: `/data/state`) then restart; or set the admin again with `JAVIS_ADMIN_PASSWORD` after deleting the old `auth` section. Delete it by hand without `JAVIS_ADMIN_PASSWORD` and only a browser on the machine running Javis can create the new account (see section C).
 
 **After changing machines or restoring a backup, every API key is empty.**
 You copied `settings.json` without `.secret_key`. There is no recovery: re-enter the keys on the Models page, the Admin channels page and Settings. Next time bring both files.

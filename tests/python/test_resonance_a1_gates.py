@@ -32,6 +32,9 @@ import mcp_hub  # noqa: E402
 import plugins_host  # noqa: E402
 import resonance as R  # noqa: E402
 import resonance_store as RS  # noqa: E402
+# This file covers the flow from before 2026-12-14, kept behind store switches for goals formed then: the owner
+# allows the write scope on the card. The default flow (no click) is covered by test_resonance_auto_policy.py.
+RS.GoalStore.auto_scope = False
 import turn_context  # noqa: E402
 import _resonance_agent as RA  # noqa: E402
 RA.preapprove()  # A4: chủ dự án cho phép phạm vi ngay sau khi lập (D1); xem _resonance_agent.preapprove
@@ -441,7 +444,7 @@ async def do_turn_11(conv_sid, message, *a, user_mid=0, **kw):
 
 
 _ns = dict(asyncio=asyncio, sys=sys, time=time, uuid=uuid, nghe_sua=nghe_sua, localefmt=localefmt,
-           turn_context=turn_context, store=ss, send_raw=_noop, _persist_turn=_noop,
+           turn_context=turn_context, identity=__import__("identity"), _principal=__import__("identity").owner("system"), store=ss, send_raw=_noop, _persist_turn=_noop,
            _CHAT_RUNTIME=types.SimpleNamespace(finish_job=lambda *a: None),
            context_runtime=types.SimpleNamespace(bind_trace=lambda *a: None, reset_trace=lambda *a: None,
                                                  event_fields=lambda *a: {}),

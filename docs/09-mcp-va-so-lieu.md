@@ -2,20 +2,20 @@
 
 ***Tiếng Việt** · [English](en/09-connections-and-business-data.md)*
 
-Trang **Kết nối** là nơi bạn "đấu" Javis vào các công cụ bạn đang dùng: Pancake POS, Zalo, Webcake Landing, Botcake, quảng cáo Meta/Google/TikTok, lịch, CRM... Sau khi đấu, Javis đọc được số liệu THẬT và (nếu bạn cho quyền) thao tác thật trên các công cụ đó. Trang này hướng dẫn: kết nối một dịch vụ từ Kho, nối nhiều tài khoản, phân quyền, xem nhật ký, và cách đọc số liệu.
+Trang **Ứng dụng** là nơi bạn "đấu" Javis vào các công cụ bạn đang dùng: Pancake POS, Zalo, Webcake Landing, Botcake, quảng cáo Meta/Google/TikTok, lịch, CRM... Sau khi đấu, Javis đọc được số liệu THẬT và (nếu bạn cho quyền) thao tác thật trên các công cụ đó. Trang này hướng dẫn: kết nối một dịch vụ từ Kho, nối nhiều tài khoản, phân quyền, xem nhật ký, và cách đọc số liệu.
 
 > **Từ bản 0.55.36: phần lớn dịch vụ nằm trong Javis Store, không đi kèm app nữa.**
 >
 > App chỉ còn cài sẵn **Composio**, **bộ Google** (Lịch, Gmail, Drive/Docs, Sheets, Tasks, Keep,
-> Ads, Search Console, NotebookLM), **Zalo**, **Botcake**, **Substack**, và ô **Tự thêm (nâng cao)**.
+> Ads, Search Console, Maps, NotebookLM), **Zalo**, **Botcake**, **Substack**, và ô **Tự thêm (nâng cao)**.
 >
 > Mọi dịch vụ khác trong tài liệu này - Pancake POS, Shopify, Meta Ads, Facebook Trang, TikTok
 > Ads, Slack, Lark, n8n, Hostinger, Webcake... - vẫn dùng y hệt, chỉ thêm MỘT bước đầu: mở tab
-> **Javis Store** trên trang Kết nối, tìm dịch vụ, bấm **Cài đặt**. Sau đó nó hiện ở tab
+> **Javis Store** trên trang Ứng dụng, tìm dịch vụ, bấm **Cài đặt**. Sau đó nó hiện ở tab
 > **Kết nối sẵn có** và mọi hướng dẫn bên dưới đúng nguyên văn.
 >
 > Đổi lại: bản cập nhật của một dịch vụ tới thẳng qua kho, không phải chờ bản Javis mới. Nếu bạn
-> đã đấu tài khoản từ trước, trang Kết nối hiện sẵn nút cài lại đúng dịch vụ đó, và cài xong là
+> đã đấu tài khoản từ trước, trang Ứng dụng hiện sẵn nút cài lại đúng dịch vụ đó, và cài xong là
 > kết nối cũ chạy tiếp bằng đăng nhập cũ.
 
 ## Tính năng này là gì
@@ -24,13 +24,13 @@ Bên dưới, mỗi kết nối là một "đường ống" MCP (Model Context P
 
 - **Kho kết nối cài sẵn**: chọn dịch vụ, dán API key (hoặc quét QR với Zalo) là xong. Javis tự kiểm tra key và tự đặt tên tài khoản (ví dụ lấy đúng tên cửa hàng từ Pancake POS). Không còn phải gõ URL hay header.
 - **Một dịch vụ, nhiều tài khoản**: 3 cửa hàng Pancake = 3 tài khoản trong cùng một thẻ Pancake POS. 2 số Zalo = 2 tài khoản Zalo chạy song song. Mỗi tài khoản bật/tắt, phân quyền, đặt mặc định riêng.
-- **Mọi bộ não dùng chung**: Claude Code, ChatGPT (Codex), OpenRouter, OpenAI API, Anthropic API và Google Gemini (API) đều dùng chung kho Kết nối này qua "hub" của Javis - đấu một lần, đổi model thoải mái. Riêng Gemini có một điểm lệch: phần chạy bên dưới đã gọi được công cụ qua hub, nhưng trang Kết nối vẫn hiện dòng cảnh báo vàng "⚠ Main Model đang là Google Gemini (API) - chưa hỗ trợ gọi công cụ. Đổi ở trang Models." vì danh sách trên giao diện chưa được cập nhật. Cứ dùng bình thường.
+- **Mọi bộ não dùng chung**: Claude Code, ChatGPT (Codex), OpenRouter, OpenAI API, Anthropic API và Google Gemini (API) đều dùng chung kho Kết nối này qua "hub" của Javis - đấu một lần, đổi model thoải mái. Riêng Gemini có một điểm lệch: phần chạy bên dưới đã gọi được công cụ qua hub, nhưng trang Ứng dụng vẫn hiện dòng cảnh báo vàng "⚠ Main Model đang là Google Gemini (API) - chưa hỗ trợ gọi công cụ. Đổi ở trang Models." vì danh sách trên giao diện chưa được cập nhật. Cứ dùng bình thường.
 - **Phân quyền cứng**: mỗi tài khoản có mức quyền. Javis CHẶN thật sự (không phải chỉ nhắc bằng lời) các thao tác vượt quyền, ví dụ tạo đơn khi đang ở mức Chỉ đọc.
 
 ## Mở ở đâu trong Javis
 
 1. Vào dashboard (cổng mặc định `7777`).
-2. Thanh bên trái, mở nhóm **Kết nối**, rồi bấm mục **Kết nối** (biểu tượng phích cắm, phụ đề "Nguồn dữ liệu & công cụ").
+2. Thanh bên trái, mở nhóm **Kết nối**, rồi bấm mục **Ứng dụng** (biểu tượng bốn ô vuông, phụ đề "Nguồn dữ liệu & công cụ").
 3. Trang có 3 khu:
    - **◆ Đã kết nối** - các tài khoản bạn đang đấu, kèm ô tick "Chỉ dùng kết nối của Javis (bỏ kết nối sẵn của máy)".
    - **◆ Kết nối sẵn có** - những dịch vụ đã có trên máy, sẵn sàng đấu tài khoản, có ô "Tìm dịch vụ…" và dãy nút lọc: **Tất cả**, Kho ứng dụng, Bán hàng, Nhắn tin, Marketing, Văn phòng, Quảng cáo, Mạng xã hội, Sáng tạo. Sáu dịch vụ Google gom chung vào MỘT thẻ **Google** ghi "6 dịch vụ" - bấm **Chọn dịch vụ** trên thẻ đó mới ra danh sách con.
@@ -106,13 +106,16 @@ Hai điều nên biết:
 - **Webcake Landing**: lấy JWT tại webcake.io > Cài đặt > Mã truy cập > Tạo API keys, dán vào. Javis sẽ thiết kế/sửa landing page bằng lời nói. Cần Node.js 18+.
 - **Botcake**: mở Botcake > Cấu hình > Tích hợp > Public API > Tạo API Key; dán Page ID + key. Javis đọc được khách hàng, tag, flow và (nếu cho Toàn quyền) gửi flow tới khách.
 
-### 4. Kết nối bộ Google (Sheets, Search Console, Lịch, Gmail, Workspace, Tasks, Keep)
+### 4. Kết nối bộ Google (Sheets, Search Console, Maps, Lịch, Gmail, Workspace, Tasks, Keep)
 
-Trừ Search Console, các dịch vụ Google nằm chung trong một thẻ **Google** ở Kho kết nối (ghi "6 dịch vụ"). Bấm **Chọn dịch vụ** để mở danh sách rồi chọn cái cần đấu. Đã tạo OAuth client cho một dịch vụ rồi thì các dịch vụ sau bấm **Dùng lại key** là xong, không phải vào Google Cloud lần nữa.
+Trừ Search Console và Google Maps (mỗi cái một thẻ riêng), các dịch vụ Google nằm chung trong một thẻ **Google** ở Kho kết nối (ghi "6 dịch vụ"). Bấm **Chọn dịch vụ** để mở danh sách rồi chọn cái cần đấu. Đã tạo OAuth client cho một dịch vụ rồi thì các dịch vụ sau bấm **Dùng lại key** là xong, không phải vào Google Cloud lần nữa.
 
 - **Google Sheets**: đổ báo cáo doanh thu/tồn kho/công nợ ra bảng tính. Tạo service account trong Google Cloud (hướng dẫn có trong cửa sổ kết nối), share thư mục Drive cho email service account, dán nội dung file key JSON + ID thư mục là xong - không cần đăng nhập gì thêm.
 - **Google Search Console**: số liệu SEO website (khách tìm từ khoá gì, lượt bấm). Cũng dán service account JSON, thêm email đó làm người dùng trong Search Console.
-- **Google Calendar** và **Gmail** (2 kết nối riêng, MCP chính chủ của Google, chạy remote nên dùng được cả trên VPS): Calendar xem lịch, tìm chỗ trống, tạo/sửa/xoá sự kiện, nhắc hẹn; Gmail đọc/tìm thư, soạn NHÁP, gắn nhãn. Điểm an toàn: server Gmail chính chủ KHÔNG có tool gửi thẳng, nên Javis luôn dừng ở bản nháp để bạn tự bấm gửi. Cần tạo OAuth client một lần (console.cloud.google.com > Thông tin xác thực > OAuth client ID loại "Ứng dụng web", thêm URI chuyển hướng đúng như cửa sổ kết nối chỉ, và thêm email mình vào Test users). Dán Client ID + Secret, bấm Kết nối là trình duyệt mở cho bạn đăng nhập Google. Dùng CHUNG một OAuth client cho cả Calendar lẫn Gmail (chỉ cần bật thêm API tương ứng). Cả hai mặc định Chỉ đọc; nâng lên Ghi nháp để tạo sự kiện/soạn nháp, Toàn quyền mới xoá được sự kiện. **Phải khai đủ phạm vi quyền** ở trang Quyền dữ liệu (Data Access) của Google Auth Platform - server MCP của Google không nhận mỗi phạm vi gộp `calendar`, riêng việc tìm giờ trống đòi đúng `calendar.events.freebusy`; thiếu nó thì đăng nhập vẫn xanh nhưng hễ kiểm tra rảnh bận là báo thiếu quyền, xoá đi cài lại không chữa được (cửa sổ kết nối liệt kê sẵn đủ danh sách để dán).
+- **Google Maps** (thẻ riêng, MCP chính chủ của Google tên Maps Grounding Lite, chạy remote nên dùng được cả trên VPS): tìm quán, cửa hàng, đối thủ quanh một khu vực kèm link Maps, tính đường và thời gian đi lại, xem thời tiết và chất lượng không khí. Chỉ cần MỘT API key, không có màn hình đăng nhập: trong Google Cloud chọn một project **đã bật thanh toán (Billing)**, bật **Maps Grounding Lite API**, tạo API key ở Credentials (nên khoá key chỉ cho API đó), dán vào rồi bấm Kết nối. Lúc bấm Kết nối, **Test kết nối** hay **Lưu và kiểm tra** sau khi đổi key, Javis tra thử một địa chỉ thật, nên key sai hay chưa bật API là báo đỏ ngay, và đèn trạng thái giữ màu đỏ tới khi key được sửa. Mọi công cụ đều chỉ đọc nên mặc định **Chỉ đọc** là đủ. Google tính hạn mức và phí theo project, và còn để dịch vụ ở mức thử nghiệm (Experimental), nên tên công cụ có thể đổi.
+- **Google Workspace**, thẻ nên dùng từ 27/11/2026, bấm Kết nối là vào thẳng (không còn bảng chọn dịch vụ Google): Gmail, Lịch, Drive, Docs, Sheets, Slides, Tasks, Chat và Danh bạ qua server MCP chính thức của Google (cùng nền với Google Workspace CLI `gwscli`), MỘT lần đăng nhập. Đăng nhập ngay trong dashboard nên chạy được cả trên VPS. Tạo OAuth client khoảng 3 phút bằng trang **Personal mode** của Google Cloud (nút trong cửa sổ kết nối): trang tự bật API, tự tick ô "Use this client for an AI-powered agent", không phải làm màn hình đồng ý hay xác minh app. Chọn loại "Web application", thêm URI chuyển hướng đúng như cửa sổ kết nối chỉ, dán Client ID + Secret rồi bấm Kết nối, nhớ tick hết các ô quyền. Mặc định **Ghi nháp** (soạn nháp, tạo sửa lịch, file, tài liệu); **Toàn quyền** mới gửi thư, gửi tin Chat, bỏ thùng rác, xoá sự kiện. Việc nhạy cảm như gửi ra ngoài, chia sẻ, bỏ thùng rác thì Google tự dừng lại hỏi: Javis đưa câu hỏi kèm bản xem trước cho bạn trong chat, bạn đồng ý thì việc mới chạy. Chưa có Google Forms và Apps Script (server chính chủ chưa làm).
+- Các thẻ ở ba mục dưới đây (Calendar và Gmail riêng, Google Workspace bản cộng đồng, Google Tasks) là **thẻ cũ**: từ 27/11/2026 không còn hiện để thêm mới, kết nối đã có vẫn chạy y nguyên.
+- **Google Calendar** và **Gmail** (2 kết nối riêng, MCP chính chủ của Google, chạy remote nên dùng được cả trên VPS): Calendar xem lịch, tìm chỗ trống, tạo/sửa/xoá sự kiện, nhắc hẹn; Gmail đọc/tìm thư, soạn NHÁP, gắn nhãn. Server Gmail chính chủ nay có cả tool gửi, trả lời, chuyển tiếp: các tool đó chỉ chạy ở mức Toàn quyền. Cần tạo OAuth client một lần (console.cloud.google.com > Thông tin xác thực > OAuth client ID loại "Ứng dụng web", thêm URI chuyển hướng đúng như cửa sổ kết nối chỉ, và thêm email mình vào Test users). Dán Client ID + Secret, bấm Kết nối là trình duyệt mở cho bạn đăng nhập Google. Dùng CHUNG một OAuth client cho cả Calendar lẫn Gmail (chỉ cần bật thêm API tương ứng). Cả hai mặc định Chỉ đọc; nâng lên Ghi nháp để tạo sự kiện/soạn nháp, Toàn quyền mới xoá được sự kiện. **Phải khai đủ phạm vi quyền** ở trang Quyền dữ liệu (Data Access) của Google Auth Platform - server MCP của Google không nhận mỗi phạm vi gộp `calendar`, riêng việc tìm giờ trống đòi đúng `calendar.events.freebusy`; thiếu nó thì đăng nhập vẫn xanh nhưng hễ kiểm tra rảnh bận là báo thiếu quyền, xoá đi cài lại không chữa được (cửa sổ kết nối liệt kê sẵn đủ danh sách để dán).
 - **Google Workspace** (Gmail + Lịch + Drive + Docs + Sheets trong 1 kết nối, chạy local): cần tạo OAuth client trong Google Cloud một lần (~10 phút, hướng dẫn từng bước trong cửa sổ kết nối), loại "Ứng dụng dành cho máy tính" nên KHÔNG phải khai URI chuyển hướng như hai thẻ trên. **Chỉ dùng được trên máy có màn hình**: lần đầu Javis gọi tool, trình duyệt của chính máy chạy Javis mở ra để bấm đồng ý - cài trên VPS thì dùng hai kết nối Calendar và Gmail ở trên. Bật API cho từng dịch vụ định dùng (Gmail, Calendar, Drive, Docs là bốn cái cơ bản; thêm Sheets, Slides, Forms, People, Tasks nếu cần) - quên cái nào thì đúng nhóm công cụ đó báo lỗi, phần còn lại vẫn chạy. Nên điền luôn ô email Google, bỏ trống thì mỗi lần gọi tool server lại hỏi ngược xem dùng tài khoản nào. Mặc định ở mức Ghi nháp: Javis soạn nháp mail, tạo lịch, tạo tài liệu được nhưng KHÔNG tự gửi mail hay xoá gì - bật Toàn quyền phải xác nhận rủi ro. Chọn cái này nếu muốn CẢ Drive/Docs/Sheets trong một mối; nếu chỉ cần Lịch + Gmail thì 2 kết nối riêng ở trên gọn hơn (ít công cụ, chạy remote, dùng được trên VPS).
 - **Google Tasks** (việc cần làm, chạy local qua `uvx`): xem danh sách, thêm việc, đặt hạn, đánh dấu xong. Chỉ xin quyền Tasks, không đọc được Gmail hay Drive. Dùng chung OAuth client với Google Workspace, chỉ cần bật thêm Google Tasks API cho project và tạo client loại "Ứng dụng dành cho máy tính". Mặc định **Ghi nháp** - ở mức này Javis đã tạo, sửa, đánh dấu xong và xoá được từng việc lẻ; Toàn quyền mới thêm quyền tạo/đổi tên/XOÁ cả danh sách (xoá danh sách là mất hết việc bên trong, không hoàn tác). Chạy chung server với Google Workspace nên cũng **chỉ dùng được trên máy có màn hình**: lần đầu Javis gọi tool, trình duyệt trên máy chạy Javis mở ra để bạn bấm đồng ý.
 - **Google Workspace và Google Tasks khi chạy Javis bằng Docker trên máy tính** (Docker Desktop Windows/macOS): Google chuyển trình duyệt về `localhost:8000` trên máy bạn sau khi bấm đồng ý, nên container phải mở cổng 8000. Làm một lần trong thư mục Javis: tải `docker-compose.google.yml` rồi chạy `docker compose -f docker-compose.yml -f docker-compose.google.yml up -d`. Cổng chỉ mở cho chính máy đó, không ra mạng. Javis tự lo phần bên trong container. Bấm Kết nối lần đầu sẽ thấy lời nhắc này; đã làm rồi thì bấm Kết nối lần nữa.
@@ -158,7 +161,7 @@ Hai bản làm giống nhau ở mọi bước, chỉ khác đúng chỗ mở ph�
 4. Giữ app ở chế độ **Development** (công tắc góc trên cùng để ở "In development"). Đảm bảo bạn là **Admin** của app và của tài khoản quảng cáo muốn đọc - khi đó quyền `ads_read` tự cấp được, không cần App Review.
 5. **Bỏ qua "Xác minh doanh nghiệp" và "Xét duyệt ứng dụng"** dù bảng "Việc cần làm" của app có gợi ý. Hai bước đó chỉ cần khi app của bạn phục vụ doanh nghiệp KHÁC truy cập dữ liệu của họ; bạn tự dùng cho tài khoản của chính mình thì không cần, làm chỉ mất thêm nhiều ngày chờ duyệt.
 6. Vào **App settings > Basic**, copy **App ID** và **App Secret**.
-7. Về Javis, trang **Kết nối** > thẻ **Meta Ads (Facebook & Instagram)** > dán App ID + App Secret > **Kết nối**. Trình duyệt mở trang Facebook để bạn đồng ý; xong quay lại Javis bấm làm mới.
+7. Về Javis, trang **Ứng dụng** > thẻ **Meta Ads (Facebook & Instagram)** > dán App ID + App Secret > **Kết nối**. Trình duyệt mở trang Facebook để bạn đồng ý; xong quay lại Javis bấm làm mới.
 
 Sau khi kết nối, hỏi Javis bằng lời: "tài khoản quảng cáo Facebook của tôi tuần này tiêu bao nhiêu, hiệu quả thế nào?". Javis có sẵn các công cụ đọc: danh sách tài khoản ads, hiệu suất (chi tiêu/hiển thị/click/CTR/CPC/reach/chuyển đổi) theo kỳ, và danh sách chiến dịch. Tất cả CHỈ ĐỌC - Javis không tạo/sửa chiến dịch, không tiêu tiền của bạn.
 
@@ -168,7 +171,7 @@ Về thời hạn: token Facebook sống khoảng 60 ngày, Javis tự gia hạn
 
 Hai kết nối này nằm ở nhóm **Mạng xã hội** trong Kho, khác hẳn nhau về mục đích:
 
-- **Facebook Trang (đăng bài, bình luận)**: quản lý Trang/Fanpage của CHÍNH bạn khi bạn nhờ. **Từ 0.438.0 kho đã gỡ thẻ này**: nối Fanpage ở thẻ Facebook Messenger trang Kết nối là dùng được cả tin nhắn, bình luận lẫn đăng bài ([31 - Messenger](31-messenger.md)). Máy đã cài thẻ này vẫn dùng như cũ; phần dưới chỉ còn cho trường hợp đó. Chỉ đọc thì xem danh sách Trang, bài và bình luận; nâng Toàn quyền thì đăng bài chữ, ảnh, album nhiều ảnh, video, sửa bài đã đăng, trả lời và xoá bình luận. Cách đấu giống hệt Meta Ads (Graph API) ở trên và **dùng lại được đúng Facebook App đó** - vẫn phải bật thêm quyền Trang. Khi Facebook hỏi quyền, nhớ TICK chọn các Trang. Mặc định **Chỉ đọc**; xoá bài là không hoàn tác được (Trang không có thùng rác) nên chỉ nâng Toàn quyền khi thật sự cần Javis đăng bài.
+- **Facebook Trang (đăng bài, bình luận)**: quản lý Trang/Fanpage của CHÍNH bạn khi bạn nhờ. **Từ 0.438.0 kho đã gỡ thẻ này**: nối Fanpage ở thẻ Facebook Messenger trang Ứng dụng là dùng được cả tin nhắn, bình luận lẫn đăng bài ([31 - Messenger](31-messenger.md)). Máy đã cài thẻ này vẫn dùng như cũ; phần dưới chỉ còn cho trường hợp đó. Chỉ đọc thì xem danh sách Trang, bài và bình luận; nâng Toàn quyền thì đăng bài chữ, ảnh, album nhiều ảnh, video, sửa bài đã đăng, trả lời và xoá bình luận. Cách đấu giống hệt Meta Ads (Graph API) ở trên và **dùng lại được đúng Facebook App đó** - vẫn phải bật thêm quyền Trang. Khi Facebook hỏi quyền, nhớ TICK chọn các Trang. Mặc định **Chỉ đọc**; xoá bài là không hoàn tác được (Trang không có thùng rác) nên chỉ nâng Toàn quyền khi thật sự cần Javis đăng bài.
 - **Theo dõi Facebook (Apify)**: theo dõi Trang và Nhóm **công khai** của người khác để tìm bài viral, trả về số share/react/bình luận để lọc bài hot. Điểm quan trọng: nó quét qua dịch vụ Apify chứ KHÔNG dùng tài khoản Facebook cá nhân của bạn, nên không lo bị khoá và chạy tốt trên VPS 24/7. Cách đấu: đăng ký apify.com, vào Console > Settings > API & Integrations copy "Personal API token", dán vào. Chi phí tính theo lượt quét, khoảng 2.6 USD cho 1000 bài. Kết nối này **chỉ đọc**, không có đường ghi. Nhóm KÍN chưa hỗ trợ (sẽ cần thêm cookie).
 
 ### 5c. Các kết nối còn lại trong kho
@@ -253,8 +256,8 @@ Không đổi so với trước: hỏi trực tiếp trong chat ("hôm nay bán 
 - **Không thấy "Đăng nhập bằng Facebook cho doanh nghiệp" dù đã tìm đúng chỗ**: bản "cho doanh nghiệp" chỉ hiện với app tạo đúng **loại Doanh nghiệp (Business)**, và loại app đã tạo thì không đổi được. Nhưng cách đấu của Javis dùng **Đăng nhập bằng Facebook bản THƯỜNG**, nên bạn không cần bản cho doanh nghiệp.
 - **Mã QR hết hạn**: bấm thử lại để lấy QR mới (QR Zalo sống ~3 phút).
 - **Tool bị chặn kèm dòng "đang ở mức quyền hạn chế"**: đúng thiết kế - nâng quyền tài khoản trong menu chip nếu bạn thật sự muốn Javis làm việc đó.
-- **Nguồn chập chờn kiểu "lên được 1 đơn, đơn thứ 2 là rớt kết nối"** (hay gặp với Pancake POS): đã sửa ở **0.52.8**. Mỗi nguồn chỉ có một phiên, và mỗi lượt chat Javis lại hỏi lại danh sách tool trên chính phiên đó. Việc hỏi lại xếp hàng sau cái đơn đang chạy, chờ quá 20 giây thì bản cũ **giết cả phiên** - tức là giết luôn cái đơn đang lên dở, rồi lượt sau nguồn biến mất khỏi hộp công cụ nên Javis báo "chưa đấu POS". Nay nguồn đang chạy tool được để yên, và vẫn giữ nguyên danh sách tool của lần hỏi trước. Trang Kết nối cũng thôi báo đỏ oan lúc nguồn đang bận.
-- **Sau khi cập nhật từ bản cũ**: các server MCP cũ tự chuyển thành tài khoản trong trang Kết nối (bản gốc backup ở `mcp_servers.v1.bak.json`), không phải khai lại.
+- **Nguồn chập chờn kiểu "lên được 1 đơn, đơn thứ 2 là rớt kết nối"** (hay gặp với Pancake POS): đã sửa ở **0.52.8**. Mỗi nguồn chỉ có một phiên, và mỗi lượt chat Javis lại hỏi lại danh sách tool trên chính phiên đó. Việc hỏi lại xếp hàng sau cái đơn đang chạy, chờ quá 20 giây thì bản cũ **giết cả phiên** - tức là giết luôn cái đơn đang lên dở, rồi lượt sau nguồn biến mất khỏi hộp công cụ nên Javis báo "chưa đấu POS". Nay nguồn đang chạy tool được để yên, và vẫn giữ nguyên danh sách tool của lần hỏi trước. Trang Ứng dụng cũng thôi báo đỏ oan lúc nguồn đang bận.
+- **Sau khi cập nhật từ bản cũ**: các server MCP cũ tự chuyển thành tài khoản trong trang Ứng dụng (bản gốc backup ở `mcp_servers.v1.bak.json`), không phải khai lại.
 - **Muốn quay về cơ chế cũ** (mỗi server một entry, không qua hub): đặt `"mcp": {"hub": false}` trong `server/settings.json` rồi khởi động lại.
 
 ## Liên quan
@@ -263,3 +266,14 @@ Không đổi so với trước: hỏi trực tiếp trong chat ("hôm nay bán 
 - [Zalo Agent MCP](12-zalo.md) - đăng nhập QR, mười một tool và cách phân quyền.
 - [Trò chuyện & giọng nói](02-tro-chuyen-va-giong-noi.md) - hỏi số liệu bằng lời.
 - [Mức dùng: token & chi phí](23-muc-dung-token.md) - xem việc gọi công cụ đang đốt bao nhiêu.
+
+### Máy chủ MCP chỉ nhận đường dẫn quay về ngắn
+
+Nếu Javis chạy ngay trên máy mở trình duyệt và nhà cung cấp yêu cầu `/callback`, có thể đặt
+`JAVIS_MCP_SHORT_CALLBACK_HOSTS=mcp.spacemail.com` trong môi trường khởi động Javis.
+Dùng dấu phẩy để ngăn cách các tên máy chủ MCP chính xác. Khởi động lại Javis, mở trang
+trên `127.0.0.1` bằng đúng cổng của Javis rồi kết nối lại. Với cổng mặc định, Javis đăng ký
+`http://127.0.0.1:7777/callback` và dùng cùng địa chỉ khi xin quyền và đổi mã.
+
+Tùy chọn chỉ áp dụng cho kết nối OAuth tự khám phá. Đường dẫn ngắn chỉ nhận phiên đang chờ
+từ trình duyệt cục bộ. Để trống biến này để dùng đường dẫn mặc định `/connect/oauth/callback`.

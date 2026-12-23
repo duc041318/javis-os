@@ -9,7 +9,7 @@ A fix to the zip rules then lands in both installers at once.
 
 Two steps, like packs
 ---------------------
-`inspect()` extracts into `STATE_DIR/plugins-staging/<sha>/<slug>/` (OUTSIDE the plugins folder,
+`inspect()` extracts into `STATE_DIR/plugins-staging/<sha16>/<slug>/` (OUTSIDE the plugins folder,
 so nothing half-inspected is ever loaded) and returns exactly what the confirmation screen
 shows, with the zip's `sha256`. `install()` only proceeds when the caller hands back that same
 sha256, so what the person read is what gets installed.
@@ -47,8 +47,6 @@ from config import STATE_DIR
 
 STAGING = STATE_DIR / "plugins-staging"
 MANIFEST_NAMES = ("plugin.yaml", "plugin.yml")
-# Compiled or native code. Refused because the confirmation shows readable sources only.
-BINARY_CODE = (".pyc", ".pyo", ".so", ".pyd", ".dll", ".dylib")
 FILES_SHOWN = 200
 
 
@@ -148,12 +146,7 @@ def declared_tools(manifest: dict, sources: dict) -> list:
 
 def _check_tree(d: Path) -> dict:
     """Plugin-shape rules on an extracted tree. {} when fine."""
-    for f in d.rglob("*"):
-        if f.is_file() and (f.suffix.lower() in BINARY_CODE or "__pycache__" in f.parts):
-            rel = str(f.relative_to(d)).replace("\\", "/")
-            return _err("validate", f"không nhận mã đã biên dịch: {rel}",
-                        f"compiled code is not accepted: {rel}")
-    return {}
+    return pack_install.compiled_refusal(d)
 
 
 def _entry(d: Path):
@@ -167,11 +160,12 @@ def inspect(data: bytes, filename: str = "", vault_root: str = "") -> dict:
     if big:
         return big
     sha = hashlib.sha256(data).hexdigest()
-    wrap = STAGING / sha
+    # Short wrapper name, so a deep zip still fits under the Windows 260-character path limit.
+    wrap = pack_install.staging_dir(STAGING, sha)
     raw = wrap / "_extract"
     if wrap.is_dir():
         shutil.rmtree(wrap, ignore_errors=True)
-    res = pack_install.extract_checked(data, raw, STAGING / f"{sha}.zip")
+    res = pack_install.extract_checked(data, raw, STAGING / f"{wrap.name}.zip")
     if not res.get("ok"):
         return res
 
@@ -256,8 +250,8 @@ def inspect(data: bytes, filename: str = "", vault_root: str = "") -> dict:
 def install(staging_id: str, consent_sha256: str, *, replace: bool = False) -> dict:
     """Move the inspected plugin into the GLOBAL user plugin folder, switched OFF."""
     sha = str(staging_id or "").strip()
-    wrap = STAGING / sha
-    if not sha or not wrap.is_dir() or STAGING.resolve() not in wrap.resolve().parents:
+    wrap = pack_install.staging_dir(STAGING, sha)
+    if not pack_install.is_sha256(sha) or not wrap.is_dir() or STAGING.resolve() not in wrap.resolve().parents:
         return _err("commit", "bản soi đã hết hạn, hãy chọn lại tệp",
                     "the preview has expired, please choose the file again")
     if not consent_sha256 or consent_sha256 != sha:

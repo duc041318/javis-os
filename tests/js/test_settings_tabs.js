@@ -5,11 +5,14 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
-const src = fs.readFileSync(path.join(__dirname, "../../dashboard/console.js"), "utf8");
+// 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+// "settings"); what this test pins about them is read from both files together.
+const src = fs.readFileSync(path.join(__dirname, "../../dashboard/console.js"), "utf8") + "\n" +
+  fs.readFileSync(path.join(__dirname, "../../dashboard/console-settings.js"), "utf8");
 const railCtx = { ICON: {}, GICON: {}, t: k => k };
 vm.createContext(railCtx);
 vm.runInContext(src.slice(src.indexOf("  const RAIL_ITEMS ="), src.indexOf("  // Nhãn nhóm chứa")) + "\nglobalThis.groups = railGroups();", railCtx);
-assert.deepEqual(Array.from(railCtx.groups.find(g => g.foot).items, i => i.id), ["models", "settings", "share", "account"]);  // Models moved under System (owner, 2026-10-28)
+assert.deepEqual(Array.from(railCtx.groups.find(g => g.foot).items, i => i.id), ["models", "resources", "settings", "account"]);  // Models moved under System (owner, 2026-10-28); share left for Brain (2026-12-13)
 assert.ok(!railCtx.groups.flatMap(g => g.items).some(i => ["pet", "usage", "logs", "chatbots"].includes(i.id)),
   "legacy targets must not reappear through the ungrouped-items fallback");
 function fn(name) {
@@ -25,6 +28,8 @@ const ctx = {
   window: {}, document: { body: { classList: { toggle() {} } } },
   _pageLeave: null, renderPage: id => rendered.push([id, nav.settingsTab]),
   refreshModelUi() {}, parkQuickSet() {}, recomputeGraph() {}, _tabHoiThoaiCho: "",
+  // The owner: every page is open (member dashboard, 2026-12-17; members in tests/js/test_member_dashboard.js).
+  pageOpen: () => true, OWNER_ONLY_PAGE: "owner-only",
 };
 vm.createContext(ctx);
 vm.runInContext(fn("navigateTo"), ctx);
@@ -61,9 +66,12 @@ oldBody = { cloneNode: () => ({ parentNode: parent, removeAttribute() {} }), par
 controls.parentNode = oldBody;
 const renderCtx = {
   body: () => oldBody, _renderGen: 0, STUDIO_PAGES: [],
-  NHOM_TRANG: {}, window: {},   // 0.417.0: renderPage first looks up the page's lazy code group (nap-cham.js)
+  // 0.417.0: renderPage first looks up the page's lazy code group (nap-cham.js). 2026-12-13: the Settings page is drawn
+  // by console-settings.js, which renderPage reaches through window.JavisConsoleSettings.
+  NHOM_TRANG: {}, window: { JavisConsoleSettings: { renderSettingsPage() {} } },
   document: { getElementById: id => id === "quickSet" ? controls : id === "quickSetHolder" ? holder : null },
   renderSettingsPage() {}, renderSettings() {},
+  pageOpen: () => true, OWNER_ONLY_PAGE: "owner-only",
 };
 vm.createContext(renderCtx);
 vm.runInContext(fn("parkQuickSet") + "\n" + fn("renderPage"), renderCtx);

@@ -87,9 +87,16 @@
       });
       if (!ds.length) return;
       var nOn = ds.filter(function (a) { return s.indexOf(a.account_key) >= 0; }).length;
-      h += '<label class="ib-pk-grp"><input type="checkbox" class="ib-pk-ch" data-ch="' + esc(ch) + '"' +
-        (nOn === ds.length ? " checked" : "") + (nOn && nOn < ds.length ? ' data-half="1"' : "") + '>' + L(ch) +
-        '<span>' + esc(labelOf ? labelOf(ch) : ch) + '</span></label>';
+      // 2026-11-30 (owner: "mục các kênh cũng cần rõ ràng ra, vì bị không nhìn thấy đâu là tiêu đề kênh"): a channel is
+      // a section title, not one more row shaped like its accounts. A tinted band, the name in small capitals with how
+      // many nicks or Pages it holds, and the "tick the whole channel" box at the right end instead of the left, where
+      // every account row has its own.
+      var name = labelOf ? labelOf(ch) : ch;
+      h += '<label class="ib-pk-grp" title="' + esc(tt("ib.pk_grp_all", { channel: name })) + '">' +
+        '<span class="ib-pk-glogo">' + L(ch) + '</span><span class="ib-pk-gname">' + esc(name) + '</span>' +
+        '<span class="ib-pk-gn">' + ds.length + '</span>' +
+        '<input type="checkbox" class="ib-pk-ch" aria-label="' + esc(tt("ib.pk_grp_all", { channel: name })) + '" data-ch="' + esc(ch) + '"' +
+        (nOn === ds.length ? " checked" : "") + (nOn && nOn < ds.length ? ' data-half="1"' : "") + '></label>';
       ds.forEach(function (a) {
         var on = s.indexOf(a.account_key) >= 0, n = Number(y[a.account_key]) || 0;
         h += '<label class="ib-pk-it' + (on ? " on" : "") + '"><input type="checkbox" class="ib-pk-acc" data-k="' + esc(a.account_key) + '"' +
@@ -105,9 +112,10 @@
 
   // ---- the "Filter" menu: categories on the left, the options of the open one on the right (like Pancake's) ----------
   // `st`: the sanitised filter state; `tags`: the owner's tags; `facets`, `bots`: from the list endpoint.
-  function filterCats(st) {
-    var s = st || {};
-    return [
+  // #1633: the Network category shows only when some chat has a network (`facets.networks`) or one is picked.
+  function filterCats(st, facets) {
+    var s = st || {}, nets = (facets && facets.networks) || {};
+    var cats = [
       { id: "time", icon: "calendar", key: "ib.f_time", n: s.when ? 1 : 0 },
       { id: "tagsAny", icon: "tag", key: "ib.f_tags_any", n: (s.tagsAny || []).length },
       { id: "tagsNone", icon: "tag", key: "ib.f_tags_none", n: (s.tagsNone || []).length },
@@ -115,8 +123,34 @@
       { id: "bot", icon: "headset", key: "ib.f_bot", n: s.bot ? 1 : 0 },
       { id: "status", icon: "mail", key: "ib.f_status", n: s.status ? 1 : 0 },
       { id: "last", icon: "message-circle", key: "ib.f_last", n: s.lastBy ? 1 : 0 },
-      { id: "contact", icon: "phone", key: "ib.f_info", n: (s.contact ? 1 : 0) + (s.pinned ? 1 : 0) },
+      // "Phone or email" left this menu on 2026-11-24: "Has phone" on the quick row covers it.
+      { id: "pinned", icon: "pin", key: "ib.f_pin", n: s.pinned ? 1 : 0 },
     ];
+    if (s.network || Object.keys(nets).length) cats.push({ id: "network", icon: "globe", key: "ib.f_network", n: s.network ? 1 : 0 });
+    return cats;
+  }
+
+  // #1633: logos of networks a chat can reach only through a channel bridging several (a Store pack). Kept here, not
+  // in icons.js, so they load with the inbox rather than at start-up; a network icons.js already draws keeps its own.
+  var TT = 'd="M10.2 10.4v1.6a3 3 0 1 0 2.4 3V5.6h1.6c.2 1.6 1.4 2.9 3 3.1v1.7a5 5 0 0 1-3-1v5.6a4.6 4.6 0 1 1-4-4.6z"';
+  if (window.Icons && window.Icons.learnChannels) window.Icons.learnChannels([
+    { id: "tiktok", nhan: "TikTok", mau: "#000000", logo_svg: '<rect width="24" height="24" rx="7" fill="#000"/>' +
+      '<path fill="#25F4EE" ' + TT + ' transform="translate(-.6 -.4)"/><path fill="#FE2C55" ' + TT +
+      ' transform="translate(.6 .4)"/><path fill="#fff" ' + TT + '/>' },
+    { id: "linkedin", nhan: "LinkedIn", mau: "#0A66C2", logo_svg: '<rect width="24" height="24" rx="5" fill="#0A66C2"/>' +
+      '<rect x="5.6" y="9.6" width="2.8" height="8.4" fill="#fff"/><circle cx="7" cy="6.8" r="1.6" fill="#fff"/>' +
+      '<path fill="#fff" d="M10.6 9.6h2.7v1.2c.4-.8 1.4-1.4 2.8-1.4 2.6 0 3.3 1.6 3.3 3.9V18h-2.8v-4.2c0-1.1-.3-1.9-1.4' +
+      '-1.9s-1.8.8-1.8 1.9V18h-2.8z"/>' },
+    { id: "x", nhan: "X", mau: "#000000", logo_svg: '<rect width="24" height="24" rx="7" fill="#000"/>' +
+      '<path fill="#fff" d="M6 6h3.6l2.9 4 3.4-4h1.8l-4.4 5.1L18.2 18h-3.6l-3.1-4.3L7.8 18H6l4.6-5.3z"/>' },
+    { id: "youtube", nhan: "YouTube", mau: "#FF0000", logo_svg: '<rect x="1.5" y="5" width="21" height="14" rx="4.5" ' +
+      'fill="#FF0000"/><path fill="#fff" d="M10 8.8v6.4l5.6-3.2z"/>' }
+  ]);
+
+  // A network's display name: the logo set's name (Icons.kenhNhan), else the id capitalised.
+  function networkName(n) {
+    var I = window.Icons;
+    return (I && I.kenhNhan && I.kenhNhan(n)) || (n ? String(n).charAt(0).toUpperCase() + String(n).slice(1) : "");
   }
 
   function radio(name, value, cur, text) {
@@ -127,7 +161,7 @@
 
   function filterMenuHtml(st, cat, tags, facets, bots, icon, tagChip) {
     var I = icon || noIcon, s = st || {}, f = facets || {}, c = cat || "time";
-    var cats = filterCats(s).map(function (k) {
+    var cats = filterCats(s, f).map(function (k) {
       return '<button type="button" class="ib-fm-cat' + (k.id === c ? " on" : "") + '" data-cat="' + k.id + '">' + I(k.icon) +
         '<span>' + esc(tt(k.key)) + '</span>' + (k.n ? '<span class="ib-fm-n">' + k.n + '</span>' : "") + '</button>';
     }).join("");
@@ -163,13 +197,18 @@
         radio("ib-time", "", cur, tt("dr.all")) + ((DR && DR.PRESETS) || []).map(function (p) {
           return radio("ib-time", p, cur, DR.label({ preset: p }));
         }).join("");
+    } else if (c === "network") {
+      var nets = f.networks || {};
+      o = radio("ib-net", "", s.network, tt("ib.f_network_all"));
+      Object.keys(nets).sort(function (a, b) { return networkName(a).localeCompare(networkName(b)); }).forEach(function (n) {
+        o += radio("ib-net", n, s.network, networkName(n) + " (" + (Number(nets[n]) || 0) + ")");
+      });
+      if (s.network && !(s.network in nets)) o += radio("ib-net", s.network, s.network, networkName(s.network) + " (0)");
     } else if (c === "last") {
       o = radio("ib-last", "", s.lastBy, tt("ib.f_last_any")) + radio("ib-last", "customer", s.lastBy, tt("ib.f_last_customer")) +
         radio("ib-last", "ai", s.lastBy, tt("ib.f_last_ai")) + radio("ib-last", "human", s.lastBy, tt("ib.f_last_you"));
     } else {
-      o = '<label class="ib-fm-o"><input type="checkbox" class="ib-fm-contact"' + (s.contact ? " checked" : "") + '> <span>' +
-        esc(tt("ht.f_st_contact", { n: Number(f.has_contact) || 0 })) + '</span></label>' +
-        '<label class="ib-fm-o"><input type="checkbox" class="ib-fm-pinned"' + (s.pinned ? " checked" : "") + '> <span>' +
+      o = '<label class="ib-fm-o"><input type="checkbox" class="ib-fm-pinned"' + (s.pinned ? " checked" : "") + '> <span>' +
         esc(tt("ib.f_pinned")) + '</span></label>';
     }
     return '<div class="ib-fm-cats"><div class="ib-fm-h">' + esc(tt("ib.f_title")) + '</div>' + cats + '</div>' +
@@ -193,9 +232,31 @@
     if (s.status) out.push({ k: "status", v: "", text: tt("ib.fc_st_" + s.status) });
     var LAST = { customer: "ib.fc_last_customer", ai: "ib.fc_last_ai", human: "ib.fc_last_human" };
     if (LAST[s.lastBy]) out.push({ k: "lastBy", v: "", text: tt(LAST[s.lastBy]) });
-    if (s.contact) out.push({ k: "contact", v: "", text: tt("ib.fc_contact") });
     if (s.pinned) out.push({ k: "pinned", v: "", text: tt("ib.fc_pinned") });
+    if (s.network) out.push({ k: "network", v: "", text: tt("ib.fc_network", { n: networkName(s.network) }) });
     return out;
+  }
+
+  // ---- the quick row: All / Messages / Comments, and Has phone (owner, 2026-11-24) -----------------------------------
+  // Under the "who" dropdown, like Pancake's quick filters: a Facebook Page mixes Messenger chats and comment threads in
+  // one list. `st`: the sanitised filter state; `counts`: the server's quick_counts {message, comment, phone} (what each
+  // choice would list with every other filter), null before the first answer, when no number is shown yet.
+  // "Has phone" is the phone icon and its number in a narrow list column (owner, 2026-11-04: "icon lửa và số 12 là
+  // được"); its words show once the column has room (inbox-compact.css) and are always its spoken name and tooltip.
+  var KIND_OPTS = [["", "ib.k_all"], ["message", "ib.k_msg"], ["comment", "ib.k_cmt"]];
+  function quickRowHtml(st, counts, icon) {
+    var I = icon || noIcon, s = st || {}, n = counts || null;
+    var kind = KIND_OPTS.some(function (k) { return k[0] === s.kind; }) ? s.kind : "";
+    var num = function (v) { return n ? '<span class="ib-kn">' + (Number(v) || 0) + '</span>' : ""; };
+    var seg = KIND_OPTS.map(function (k) {
+      var on = kind === k[0];
+      return '<button type="button" class="ib-kopt' + (on ? " on" : "") + '" data-kind="' + k[0] + '" aria-pressed="' + on + '">' +
+        '<span class="ib-kt">' + esc(tt(k[1])) + '</span>' + (k[0] ? num(n && n[k[0]]) : "") + '</button>';
+    }).join("");
+    var phone = tt("ib.k_phone");
+    return '<span class="ib-kseg" role="group" aria-label="' + esc(tt("ib.k_aria")) + '">' + seg + '</span>' +
+      '<button type="button" class="ib-kphone' + (s.phone ? " on" : "") + '" aria-pressed="' + !!s.phone + '" title="' + esc(phone) + '">' +
+        I("phone") + '<span class="ib-kt">' + esc(phone) + '</span>' + num(n && n.phone) + '</button>';
   }
 
   // ---- "Who replies" bar of a chat ----------------------------------------------------------------------------------
@@ -210,7 +271,7 @@
     if (!x.ai_allowed) return '<button type="button" class="s-btn ib-allow" data-on="1">' + I("sparkles") + ' ' + esc(tt("ib.allow_here")) + '</button>';
     var mode = x.mode === "human" ? "human" : x.mode === "draft" ? "draft" : "ai";
     return '<span class="ib-mode-l">' + esc(tt("ib.ai_lbl")) + '</span><span class="ib-mode" role="group" aria-label="' + esc(tt("ib.ai_lbl")) + '">' +
-      [["ai", "sparkles"], ["draft", "pen-line"], ["human", "hand"]].map(function (m) {
+      modesFor(mode).map(function (m) {
         var on = m[0] === mode;
         return '<button type="button" class="ib-m m-' + m[0] + (on ? " on" : "") + '" data-m="' + m[0] + '" aria-pressed="' + on + '">' + I(m[1]) +
           '<span class="ib-l-long">' + esc(tt("ib.m_" + m[0])) + '</span><span class="ib-l-short">' + esc(tt("ib.m_" + m[0] + "_s")) + '</span></button>';
@@ -221,6 +282,11 @@
   // The sheet lists the three modes with a line each on what they do, then "Customer info" (the Info panel has no button
   // of its own on a phone: the chip is the one place for the chat's settings).
   var MODES = [["ai", "sparkles"], ["draft", "pen-line"], ["human", "hand"]];
+  // Owner 2026-12-02: "Javis soạn" left the mode bar and the phone sheet; the composer's own button already has Javis
+  // write a draft, and the bar needed the room. A chat already in that mode still shows it, so it can be seen and left.
+  function modesFor(mode) {
+    return MODES.filter(function (m) { return m[0] !== "draft" || mode === "draft"; });
+  }
   function modeChipHtml(c, icon) {
     var I = icon || noIcon, x = c || {};
     var mode = x.mode === "human" ? "human" : x.mode === "draft" ? "draft" : "ai";
@@ -235,7 +301,7 @@
     return '<div class="ib-msheet-bg" data-close="1"></div>' +
       '<div class="ib-msheet-box" role="dialog" aria-modal="true" aria-labelledby="ibMsheetH"><span class="ib-msheet-grip" aria-hidden="true"></span>' +
       '<h3 id="ibMsheetH">' + esc(tt("ib.msheet_h")) + '</h3>' +
-      MODES.map(function (m) {
+      modesFor(mode).map(function (m) {
         var on = m[0] === mode;
         return '<button type="button" class="ib-mso m-' + m[0] + (on ? " on" : "") + '" role="menuitemradio" aria-checked="' + on + '" data-m="' +
           m[0] + '"><span class="ib-mso-ic">' + I(m[1]) + '</span><span class="ib-wm-t"><b>' + esc(tt("ib.m_" + m[0] + "_s")) + '</b><small>' +
@@ -247,8 +313,11 @@
   // ---- the draft box (a draft the bot wrote in "drafts" mode, or the answer to the owner's "A.I. reply") -------------
   function draftHtml(d, busy, icon) {
     var I = icon || noIcon, x = d || {};
-    var head = x.instruction ? tt("ib.dr_cmd", { lenh: x.instruction }) : tt("ib.dr_ready");
-    return '<div class="ib-draft"><div class="ib-draft-h">' + I("sparkles") + ' <span>' + esc(head) + '</span></div>' +
+    // The owner's order is not repeated over the draft (owner 2026-11-27: on a phone it pushed the draft off screen).
+    // The title only says Javis followed it; the order stays in a hover tooltip.
+    var head = x.instruction ? tt("ib.dr_cmd") : tt("ib.dr_ready");
+    var tip = x.instruction ? ' title="' + esc(x.instruction) + '"' : "";
+    return '<div class="ib-draft"><div class="ib-draft-h">' + I("sparkles") + ' <span' + tip + '>' + esc(head) + '</span></div>' +
       '<textarea class="ib-draft-t" rows="3">' + esc(x.text || "") + '</textarea>' +
       // "Bot học câu này" (owner 2026-11-19): ticked by default; shown when the draft carries the owner's order, and
       // revealed by conversations.js once the owner rewrites the draft. Unticked for something about one customer only.
@@ -276,6 +345,7 @@
   window.JavisInboxV5 = {
     WHO: WHO, whoLabel: whoLabel, whoSentence: whoSentence, whoButtonHtml: whoButtonHtml, whoMenuHtml: whoMenuHtml,
     pickerSummary: pickerSummary, pickerHtml: pickerHtml, filterCats: filterCats, filterMenuHtml: filterMenuHtml, activeChips: activeChips,
+    quickRowHtml: quickRowHtml,
     modeBarHtml: modeBarHtml, modeChipHtml: modeChipHtml, modeSheetHtml: modeSheetHtml, draftHtml: draftHtml, workingHtml: workingHtml,
   };
 })();

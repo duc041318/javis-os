@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -324,3 +325,87 @@ def prepare(command: str, args, env: dict | None = None, quiet_seconds: float = 
     print(f"[npx cache] {folder.name}: broken install moved aside ({'; '.join(problems[:3])}),"
           " npx will install it again", file=sys.stderr)
     return {**out, "state": "repaired"}
+
+
+# ---- stale package metadata (issue #2273) ----
+# `--prefer-offline` makes npm trust the package list ("packument") it cached on an earlier run, however old. When the
+# connector's package starts asking for a dependency version published after that run (javis-zalo 1.16.0 wants
+# zca-js@^2.4.0, the cached list of an older connector home stops at 2.3.x), npm answers ETARGET "No matching version
+# found" on every start, and Check only respawns the same command. One start with `--prefer-online` refreshes the
+# cached list; later starts go back to `--prefer-offline`.
+# Whole words only: a stack trace naming `deleteTarget` must not look like ETARGET, since zalo_cli reruns the command.
+_STALE_METADATA = re.compile(r"\b(?:etarget|notarget)\b|no matching version found", re.IGNORECASE)
+_ONLINE_NEXT: set[str] = set()
+_online_lock = threading.Lock()
+
+
+def stale_metadata(text) -> bool:
+    """npm failed because its cached package list has no version that satisfies a range."""
+    return bool(_STALE_METADATA.search(str(text or "")))
+
+
+def online_args(args) -> list:
+    """The same command line with `--prefer-offline` turned into `--prefer-online`; unchanged without that flag (npm
+    then checks how fresh its cache is on its own)."""
+    return ["--prefer-online" if str(a) == "--prefer-offline" else a for a in (args or [])]
+
+
+def want_online(key: str) -> None:
+    """The next start of `key` (a connection, a connector home) fetches fresh package metadata."""
+    if key:
+        with _online_lock:
+            _ONLINE_NEXT.add(key)
+
+
+def online_pending(key: str) -> bool:
+    with _online_lock:
+        return bool(key) and key in _ONLINE_NEXT
+
+
+def online_done(key: str) -> None:
+    """A start went through: back to `--prefer-offline`."""
+    with _online_lock:
+        _ONLINE_NEXT.discard(key)
+
+
+# ── Back-off for a connector that keeps failing to start (2026-12-21) ────────────────────────────────────────
+# A stdio connector whose handshake fails is started again by whoever needs it next: the Zalo read loop every 20
+# seconds, every chat turn's discovery. Each of those starts runs `npx`, and a start with no usable installed copy
+# (or one switched to `--prefer-online`) downloads the package again. On 2026-12-21 one machine downloaded the pinned
+# javis-zalo archive 2,424 times in 14 hours this way, and all machines together 7,952 times. After a failed start
+# the next one now waits: a minute, five minutes, half an hour, then six hours, until a start goes through.
+# Kept on the module, by connection: the pool replaces a session whose handshake failed. A server restart, saving the
+# connection or signing in again clears it (`start_reset`).
+START_WAITS = (60, 300, 1800, 6 * 3600)
+_START_FAILS: dict[str, dict] = {}
+_start_lock = threading.Lock()
+
+
+def start_failed(key: str, now: float | None = None) -> float:
+    """Note one failed start of `key`; returns how many seconds the next start has to wait."""
+    if not key:
+        return 0.0
+    now = time.time() if now is None else now
+    with _start_lock:
+        ent = _START_FAILS.setdefault(key, {"n": 0, "until": 0.0})
+        ent["n"] += 1
+        wait = START_WAITS[min(ent["n"], len(START_WAITS)) - 1]
+        ent["until"] = now + wait
+        return float(wait)
+
+
+def start_wait(key: str, now: float | None = None) -> float:
+    """Seconds until `key` may be started again; 0 when it may start now."""
+    now = time.time() if now is None else now
+    with _start_lock:
+        ent = _START_FAILS.get(key)
+        return max(0.0, float(ent["until"]) - now) if ent else 0.0
+
+
+def start_reset(key: str = "") -> None:
+    """A start went through, or a person changed the connection: start again at once. No key clears every one."""
+    with _start_lock:
+        if key:
+            _START_FAILS.pop(key, None)
+        else:
+            _START_FAILS.clear()

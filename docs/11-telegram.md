@@ -11,7 +11,8 @@ Bật bot Telegram để hỏi Javis ngay từ điện thoại, không cần m�
 - Có sẵn các lệnh gõ nhanh (bắt đầu bằng dấu `/`) để xem trạng thái, đổi model, dừng câu đang chạy, bắt đầu hội thoại mới, lưu note vào brain.
 - Qua Telegram Javis vẫn có đủ MCP và skill: hỏi số liệu bán hàng, quảng cáo, đọc và ghi file trong vault đều được. Điều này đúng với MỌI engine (Claude Code, ChatGPT/Codex, OpenRouter, Claude API, OpenAI API) vì công cụ của Javis đi qua MCP Hub chứ không gắn riêng vào engine nào.
 - Gửi file được cả hai chiều: bạn gửi ảnh/tài liệu cho bot để Javis đọc, và file Javis tạo ra trong lượt sẽ tự gửi ngược về cho bạn.
-- **Ra lệnh bằng ghi âm**: bấm giữ micro nói một câu, Javis nghe thành chữ rồi làm như bạn gõ tay. Cần dán API key Groq ở trang Models một lần.
+- **Ra lệnh bằng ghi âm**: bấm giữ micro nói một câu, Javis nghe thành chữ rồi làm như bạn gõ tay. Cần một bộ nghe: gói ChatGPT đã nối, một API key (Groq, OpenAI, Gemini) hoặc bộ nghe offline.
+- **Nhận tin thoại từ Javis**: bảo Javis "đọc cho anh nghe" hay bật **Đọc thành tiếng** cho nhắc hẹn, bot gửi về một tin nhắn thoại như người ghi âm.
 - Trả lời chạy nền: đang trả lời câu này bạn vẫn gửi được `/stop` để cắt ngang.
 
 Xem thêm engine và model ở [Models & engine](10-models-va-engine.md), công cụ MCP ở [Kết nối & số liệu kinh doanh](09-mcp-va-so-lieu.md).
@@ -48,7 +49,7 @@ Muốn cho người khác (vợ/chồng, nhân viên...) dùng chung bot: nhờ 
 
 1. Vào **Kênh Admin** (nhóm **Kết nối**) trên dashboard, chọn tab **Telegram**.
 2. Ở bước **1. Kết nối bot**, dán chuỗi token vào ô **Bot token**. (Token đã lưu thì cạnh nhãn hiện "✓ đã lưu"; để trống ô này nếu không muốn đổi.)
-3. Ở bước **2. Ai được dùng**, dán Chat ID vào ô **Chat ID được phép**. Nhiều người dùng chung thì dán nhiều ID cách nhau dấu phẩy, ví dụ `123456789, 987654321`.
+3. Ở bước **2. Ai được dùng**, dán Chat ID vào ô **Chat ID được phép**. Nhiều người dùng chung thì dán nhiều ID cách nhau dấu phẩy, ví dụ `123456789, 987654321`. Không muốn tra Chat ID thì để trống ô này, bật bot, nhắn cho bot một câu: bot đưa lại mã ghép nối, còn trên tab Telegram hiện một dòng có tên bạn và mã đó, bấm **Cho phép** là xong.
 4. Bấm **Lưu và bật kênh** ở cuối tab.
 
 Javis lưu cấu hình và tự khởi động bot ngay (không cần nút restart riêng). Nhãn cạnh tên kênh chuyển sang "Đang khởi động" rồi "Đang chạy" sau vài giây. Về sau muốn tạm tắt bot thì gạt **công tắc** ở đầu tab: công tắc có tác dụng ngay, không cần bấm Lưu, và token vẫn được giữ.
@@ -59,7 +60,7 @@ Nhãn màu cạnh tên kênh và khung ngay dưới nó là trạng thái thật
 
 | Dòng trạng thái | Nghĩa |
 |---|---|
-| 🟢 Bot đang nhận tin | Bot chạy tốt, nhắn cho bot là Javis trả lời. Dòng này kèm số chat ID được phép, hoặc cảnh báo "MỌI NGƯỜI nhắn được (chưa giới hạn ID)" |
+| 🟢 Bot đang nhận tin | Bot chạy tốt, nhắn cho bot là Javis trả lời. Dòng này kèm số chat ID được phép, hoặc "chưa cho phép ai" khi ô còn trống |
 | ⚪ Chưa cài đặt | Chưa có token. Làm bước 1 rồi bấm Lưu và bật kênh |
 | ⚪ Đang tắt | Đã có token nhưng công tắc đang tắt. Gạt công tắc để bật |
 | ⏳ Đang khởi động bot | Bot vừa được bật, chờ vài giây |
@@ -126,24 +127,32 @@ Giới hạn cần nhớ:
 
 Bấm giữ nút micro trong Telegram, nói, rồi thả tay. Javis nghe câu đó thành chữ và làm y như bạn gõ tay - tiện nhất lúc đang lái xe hoặc tay bận.
 
-**Cần một thứ: API key của Groq.** Groq là chỗ Javis mượn để chuyển giọng nói thành chữ (model Whisper). Chưa đấu thì gửi tin thoại Javis sẽ trả lời là cần dán key, kèm chỉ dẫn - chứ không im lặng.
+**Cần một bộ nghe** (thứ chuyển giọng nói thành chữ). Có một trong các cách dưới là đủ:
 
-Cách đấu, làm một lần:
+- **Gói ChatGPT** đã nối ở trang **Models**: đăng nhập là xong, không cần key.
+- **API key** của Groq (lấy ở [console.groq.com](https://console.groq.com), có gói miễn phí), OpenAI hoặc Google Gemini, dán ở trang **Models**.
+- **Bộ nghe offline**: vào trang **Công cụ** bấm cài, nghe ngay trên máy, không cần key.
 
-1. Vào [console.groq.com](https://console.groq.com), đăng nhập, tạo một API key.
-2. Mở dashboard Javis, vào trang **Models**, tìm nhà cung cấp **Groq (API)**, dán key vào rồi lưu.
-3. Xong. Gửi tin thoại tiếp theo là nghe được ngay, **không cần tắt bật lại bot**.
+Chưa có bộ nào thì gửi tin thoại Javis sẽ trả lời là cần một bộ nghe, kèm chỉ dẫn, chứ không im lặng. Có rồi thì tin thoại tiếp theo nghe được ngay, **không cần tắt bật lại bot**.
 
 Vài điều nên biết:
 
-- **Key này dùng chung với phần chat.** Đã đấu Groq làm bộ não thì tin thoại chạy luôn, không phải làm gì thêm. Ngược lại, đấu key chỉ để nghe giọng cũng được - không bắt buộc phải đổi model chính sang Groq.
+- **Có nhiều bộ nghe thì Javis thử lần lượt.** Bộ của nhà cung cấp đang làm bộ não chính nghe trước; bộ nào hết hạn mức hay lỗi thì bộ kế tiếp nghe thay. Key dùng chung với phần chat, không bắt buộc đổi model chính.
 - **Javis nghe tiếng Việt** (có gợi ý ngôn ngữ cho Whisper nên câu ngắn không bị đoán nhầm sang tiếng khác rồi dịch luôn).
 - **Việc có tác động ra ngoài thì Javis hỏi lại trước.** Gửi tin, đăng bài, đặt lịch, tiêu tiền, sửa file: Javis mở đầu bằng một dòng "Em nghe: ..." rồi chờ bạn xác nhận. Máy vẫn nghe nhầm được, mà mấy việc đó lỡ làm rồi thì không rút lại. Hỏi số liệu, tra cứu, tóm tắt thì làm thẳng, không hỏi lại.
 - **File ghi âm không được lưu vào brain.** Javis nghe xong lấy chữ, không để lại file `.ogg` trong `inbox/`.
 - Gửi tin thoại kèm caption `/notes` vẫn chạy đúng lệnh, với nội dung là câu bạn vừa nói.
-- Nghe không ra chữ (im lặng, quá ồn) hay Groq trả lỗi thì bot nói rõ lý do và nhờ bạn gõ chữ. Không có ngả nào im lặng.
+- Nghe không ra chữ (im lặng, quá ồn) hay mọi bộ nghe đều lỗi thì bot nói rõ lý do và nhờ bạn gõ chữ. Không có ngả nào im lặng.
 
-Kênh Zalo cũng nghe được tin thoại, dùng **chung một key Groq** - đấu một lần là hai kênh cùng chạy. Xem [Kênh Zalo Bot](26-kenh-zalo-bot.md).
+Kênh Zalo cũng nghe được tin thoại, dùng **chung các bộ nghe** này: cài một lần là hai kênh cùng chạy. Xem [Kênh Zalo Bot](26-kenh-zalo-bot.md).
+
+### Javis gửi tin thoại cho bạn
+
+Bảo Javis "đọc cho anh nghe", "gửi tin thoại", hoặc bật ô **Đọc thành tiếng** khi tạo nhắc hẹn (nói trong chat cũng được: "7h sáng nhắc anh dậy, đọc thành tiếng"). Bot gửi câu trả lời bằng chữ, kèm một **tin nhắn thoại** đúng như người ghi âm gửi: có sóng âm, có nút tua 1,5x hay 2x, thông báo trên điện thoại ghi "Tin nhắn thoại".
+
+- Tin thoại dài tối đa 1000 ký tự, giọng là giọng đã chọn ở **Cài đặt → Giọng nói**.
+- Máy chủ Javis cần ffmpeg: bản Docker và lệnh cài trên Linux, macOS đã có sẵn; bản cài Windows thì chưa, cài thêm ffmpeg là được. Thiếu ffmpeg, hoặc bạn đã tắt nhận tin nhắn thoại trong cài đặt riêng tư của Telegram, thì bot gửi file mp3 thay thế.
+- Telegram không tự phát tin thoại khi tới, và bot Telegram không gọi điện được (giới hạn của Telegram). Muốn bị gọi dậy thật thì dùng báo thức của điện thoại, hoặc ô **Gọi điện cho tôi** khi đang mở trang Javis.
 
 ### Bot gửi file về cho bạn
 
@@ -218,8 +227,8 @@ Chi tiết cách gõ `/model`:
 
 ## Giới hạn quyền: chỉ mình bạn dùng bot
 
-- Ô **Chat ID được phép dùng** chính là whitelist. Chỉ các tài khoản Telegram có ID trong danh sách mới nhắn được với bot. Người lạ nhắn vào sẽ nhận: "Bạn không có quyền dùng bot Javis này."
-- Nếu để trống ô Chat ID: bất kỳ ai tìm ra bot đều dùng được. Không nên để trống, vì bot có thể chạm vào vault và số liệu của bạn. Luôn đặt ít nhất 1 Chat ID.
+- Ô **Chat ID được phép dùng** chính là whitelist. Chỉ các tài khoản Telegram có ID trong danh sách mới nhắn được với bot. Người lạ nhắn vào nhận một mã ghép nối, và hiện trên tab Telegram kèm tên và mã đó, chờ bạn bấm **Cho phép** hoặc **Bỏ qua**. Chuông thông báo cũng báo khi có người mới chờ.
+- Để trống ô Chat ID nghĩa là **chưa ai dùng được** bot (từ ngày 15/12/2026). Trước đó để trống là ai tìm ra bot cũng dùng được, với đủ quyền như chính bạn. Máy nào đang để trống thì nhận một thông báo trên chuông; bạn chỉ cần nhắn bot một câu rồi bấm Cho phép.
 - Cho thêm người dùng chung 1 bot: thêm Chat ID của họ vào ô, cách nhau dấu phẩy, rồi **Lưu & bật**. Nút **Gửi test** sẽ gửi tin thử tới TẤT CẢ ID và báo rõ ID nào lỗi (thường do người đó chưa bấm Start bot).
 - Mỗi người có **mạch hội thoại riêng**: ngữ cảnh của từng Chat ID tách biệt, không lẫn sang người khác, và hai người có thể nhắn cùng lúc mà không phải chờ nhau. `/reset` và `/stop` chỉ tác động phiên của chính người gõ. Tuy vậy tất cả vẫn **chung một vault và cùng quyền** (ai cũng đọc/ghi được dữ liệu, số liệu, brain của bạn) - chỉ thêm ID người bạn tin tưởng. Cần tách bạch hoàn toàn cả dữ liệu thì dựng Javis + bot riêng cho mỗi người.
 
@@ -294,7 +303,7 @@ Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Teleg
 
 **Gửi test thành công nhưng nhắn cho bot không thấy trả lời.** Test và nhận tin là hai việc khác nhau. Kiểm tra dòng trạng thái có phải 🟢 **Bot đang nhận tin** không. Nếu đang ⚪ hoặc 🔴, xử lý theo dòng đó (bật lại, hoặc sửa lỗi 409).
 
-**Nhắn cho bot bị trả lời "Bạn không có quyền dùng bot Javis này."** Chat ID bạn đặt trong Javis không khớp tài khoản đang nhắn. Lấy lại Chat ID đúng bằng @userinfobot, dán vào ô Chat ID rồi Lưu & bật.
+**Nhắn cho bot bị trả lời "Bạn chưa được cấp quyền dùng Javis này" kèm mã ghép nối.** Tài khoản đang nhắn chưa có trong ô Chat ID. Vào tab Telegram, bấm **Cho phép** ở dòng có đúng mã đó; hoặc lấy Chat ID bằng @userinfobot, dán vào ô rồi Lưu & bật.
 
 **Tin "🤔 Javis đang xử lý…" đứng yên không đổi chữ.** Lượt đó chưa gọi công cụ nào nên chưa có gì để báo, hoặc engine đang chờ. Xong việc nó sẽ đổi thành dòng vết (`⚙ ...` hoặc `✓ Trả lời trực tiếp`). Nếu nó kẹt mãi ở "🤔" mà không có câu trả lời nào theo sau thì lượt đó đã hỏng, xem dòng trạng thái ở trang **Kênh Admin**.
 
@@ -302,7 +311,7 @@ Nhóm **Hệ thống** ở đầu trang **Cài đặt** cũng hiện nhanh Teleg
 
 **Gửi file lên bot mà Javis nói không đọc được.** Kiểm tra 2 thứ: file có quá 20MB không (trần tải về của Telegram bot API), và có phải video/video note không (Javis chưa xem được hai loại này, hãy gửi dạng file tài liệu hoặc gõ chữ).
 
-**Gửi tin thoại mà Javis nói cần API key Groq.** Đúng như vậy: phần nghe giọng chạy bằng Whisper của Groq. Vào trang **Models**, mục **Groq (API)**, dán key lấy ở console.groq.com rồi lưu. Không cần tắt bật lại bot.
+**Gửi tin thoại mà Javis nói cần một bộ nghe.** Máy chưa có bộ nào chuyển giọng nói thành chữ. Nối gói ChatGPT ở trang **Models**, hoặc dán key Groq (console.groq.com, có gói miễn phí), OpenAI hay Gemini, hoặc cài **Bộ nghe offline** ở trang **Công cụ**. Không cần tắt bật lại bot.
 
 **Javis nghe sai chữ.** Thu lại gần micro hơn, nói chậm và tránh chỗ ồn. Câu quá ngắn (một hai từ) cũng dễ nghe nhầm - nói trọn một câu thì chuẩn hơn hẳn. Với việc có tác động ra ngoài, Javis đọc lại câu nghe được rồi mới làm, nên bạn có cơ hội bắt lỗi trước.
 

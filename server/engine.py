@@ -27,6 +27,7 @@ import httpx
 import fast_mode   # composer Fast mode bolt: per-provider parameters (0.164.0)
 import limit_learner
 import localefmt
+import provider_presets   # sellers that need a per-conversation header (OpenCode Go)
 import vision_input
 import steer_inbox   # 0.206.0: messages the owner sends while a turn runs
 import tool_result_reuse   # 2026-11-17: repeated results become references, JSON compact
@@ -329,6 +330,33 @@ def provider_message(body_text) -> str:
     return msg.strip() + (f" ({kind})" if isinstance(kind, str) and kind.strip() else "")
 
 
+# What a provider says INSIDE a 200 stream when its servers are busy (ChatGPT's `response.failed`: "Our servers are
+# currently overloaded. Please try again later."). Narrow on purpose: a usage limit ("rate limit", "usage limit") is a
+# quota, handled by account rotation and the quota hop, and must not be retried in place.
+_STREAM_BUSY_PATTERNS = ("overloaded", "high demand", "at capacity", "over capacity", "temporarily unavailable",
+                         "server_error", "server error", "internal error", "service unavailable")
+
+
+def ev_stream_error(label: str, err) -> dict:
+    """Error event for a failure the provider reports inside an already-open stream (HTTP status was 200).
+
+    Before 2026-12-14 these were never marked temporary, so one "servers are currently overloaded" from ChatGPT ended
+    the whole turn at once, while the same message as an HTTP 503 was retried (field report: the inbox "A.I. reply"
+    button failing on a busy ChatGPT). Busy-server failures now carry `tam_thoi` like `ev_loi_http`, and
+    `thu_lai_khi_tam_thoi` runs the turn again while nothing has gone out yet."""
+    if isinstance(err, dict):
+        msg = str(err.get("message") or "").strip()
+        code = str(err.get("code") or err.get("type") or "").strip()
+    else:
+        msg, code = str(err or "").strip(), ""
+    ev = {"type": "error", "content": f"{label}: " + (msg or code or _c("lỗi", "error"))}
+    low = (msg + " " + code).lower()
+    if any(p in low for p in _STREAM_BUSY_PATTERNS):
+        ev["tam_thoi"] = True
+        ev["ma"] = 529 if any(p in low for p in ("overloaded", "high demand", "capacity")) else 503
+    return ev
+
+
 def _qua_tai(ev: dict) -> bool:
     """The provider is overloaded (503/529 or an "overloaded"/"high demand" body), not a broken request."""
     low = str(ev.get("content") or "").lower()
@@ -434,6 +462,7 @@ class _GomCC:
         self.id = None
         self.content, self.reasoning_content, self.reasoning = [], [], []
         self.calls, self.order = {}, []
+        self.refusal = False
         self.usage = None
         self.finish = None
 
@@ -449,6 +478,8 @@ class _GomCC:
             if (ch.get("index") or 0) != 0:
                 continue
             d = ch.get("delta") or ch.get("message") or {}
+            if d.get("refusal"):
+                self.refusal = True
             c = d.get("content")
             if isinstance(c, str) and c:
                 self.content.append(c)
@@ -504,6 +535,8 @@ class _GomCC:
 
     def ket(self) -> dict:
         msg = {"role": "assistant", "content": "".join(self.content) or None}
+        if self.refusal:
+            msg["refusal"] = True
         if self.reasoning_content:
             msg["reasoning_content"] = "".join(self.reasoning_content)
         if self.reasoning:
@@ -1015,7 +1048,7 @@ def anthropic_headers(api_key: str, compat: bool = False) -> dict:
 # người dùng và chỉ hiện ra như một lỗi chung chung. `opus-5` và `sonnet-5` đã sót đúng như
 # vậy: khớp theo chuỗi con nên "claude-opus-5" không dính mục "opus-4-8" nào cả.
 _ADAPTIVE_THINKING = ("opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5",
-                      "sonnet-5", "sonnet-4-6", "fable-5", "mythos-5")
+                      "sonnet-5", "sonnet-4-6", "fable-5", "mythos-5", "haiku-5")
 
 
 # Thang độ sâu suy nghĩ của Javis, sáu nấc.
@@ -1041,7 +1074,7 @@ def api_effort(reasoning):
 
 # Model Anthropic nhận mức effort "xhigh" (mức này ra mắt cùng Opus 4.7; 4.6 trở về trước
 # không có). Gửi "xhigh" cho model không hiểu là 400, nên chia làm hai nhóm.
-_EFFORT_CO_XHIGH = ("opus-5", "opus-4-8", "opus-4-7", "sonnet-5", "fable-5", "mythos-5")
+_EFFORT_CO_XHIGH = ("opus-5", "opus-4-8", "opus-4-7", "sonnet-5", "fable-5", "mythos-5", "haiku-5")
 # Nhóm có "max" nhưng KHÔNG có "xhigh".
 _EFFORT_CO_MAX = ("opus-4-6", "sonnet-4-6")
 
@@ -1080,10 +1113,83 @@ def _anthropic_reasoning(model, reasoning):
     return {"thinking": {"type": "enabled", "budget_tokens": budget}, "max_tokens": budget + 8000}
 
 
+# Preserved thinking (Claude Opus 5.5, Sonnet 5.5, Fable 5.1 and later, Mythos): a thinking block's signature is bound
+# to everything before it (system, tools, earlier messages). The tool loop trims old tool results in place once they
+# outgrow the budget (`_gon_ket_qua_cu`, `RepeatResults.after_trim`); that edit invalidates every later thinking block,
+# and the API answered the next round with 400 "The block is bound to a different conversation", so tools stopped
+# working a few rounds into a turn (reports of 2026-12-02). Two rails:
+#   - on Anthropic's own API with adaptive thinking, the request asks the API to drop such blocks instead of failing
+#     (beta `thinking-binding-controls-2026-08-01`, `block_binding.prefix_mismatch_behavior: "drop_block"`);
+#   - anywhere else (a gateway, an older model), a 400 about a bound or invalid thinking signature strips every thinking
+#     block from the history and sends the round again once, the API's documented recovery without the beta.
+THINKING_BINDING_BETA = "thinking-binding-controls-2026-08-01"
+# Models that think even when the request has no `thinking` field: leaving it out runs adaptive thinking.
+_THINKING_ALWAYS_ON = ("opus-5", "sonnet-5", "fable-5", "mythos-5", "haiku-5")
+# Providers whose endpoint refused `block_binding` or its beta in this process: later requests leave both out.
+_THINKING_BINDING_OFF: set = set()
+
+
+def _binding_refused(status, text) -> bool:
+    """A 400 about the drop_block request itself (an endpoint or account without the beta), not about the history."""
+    low = (text or "").lower()
+    return status == 400 and ("block_binding" in low or THINKING_BINDING_BETA in low) \
+        and "bound to a different conversation" not in low
+
+
+def _anthropic_thinking_binding(payload: dict, model, compat: bool) -> str:
+    """Ask the API to drop thinking blocks bound to an older history instead of failing the request.
+
+    Changes `payload["thinking"]` in place and returns the `anthropic-beta` value the request needs, or "" when the
+    request is left as it was: a gateway (it may not know the beta), extended thinking with `budget_tokens` (no model
+    takes `block_binding` with it), or a model that does not think unless asked and was not asked.
+    """
+    if compat:
+        return ""
+    thinking = payload.get("thinking")
+    if thinking is None and any(k in (model or "").lower() for k in _THINKING_ALWAYS_ON):
+        thinking = {"type": "adaptive"}   # what these models do anyway when the field is left out
+    if not isinstance(thinking, dict) or thinking.get("type") != "adaptive":
+        return ""
+    payload["thinking"] = {**thinking, "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    return THINKING_BINDING_BETA
+
+
+def _with_beta(headers: dict, beta: str) -> dict:
+    """`headers` plus one more `anthropic-beta` value, kept next to any already there (Fast mode)."""
+    if not beta:
+        return headers
+    current = headers.get("anthropic-beta")
+    return {**headers, "anthropic-beta": f"{current},{beta}" if current else beta}
+
+
+def _thinking_bound_elsewhere(status, text) -> bool:
+    """A 400 about a replayed thinking block: bound to a different conversation, or a signature that does not check."""
+    low = (text or "").lower()
+    return status == 400 and "thinking" in low and (
+        "bound to a different conversation" in low or "invalid `signature`" in low or "invalid signature" in low)
+
+
+def _strip_thinking(conv) -> int:
+    """Remove every thinking and redacted_thinking block from the assistant turns; text and tool_use blocks stay.
+
+    Returns how many were removed. A turn made only of thinking keeps its blocks: an empty assistant turn is a 400 too.
+    """
+    removed = 0
+    for m in conv:
+        content = m.get("content") if m.get("role") == "assistant" else None
+        if not isinstance(content, list):
+            continue
+        kept = [b for b in content if not (isinstance(b, dict) and b.get("type") in ("thinking", "redacted_thinking"))]
+        if kept and len(kept) != len(content):
+            removed += len(content) - len(kept)
+            m["content"] = kept
+    return removed
+
+
 def _openai_is_reasoning(model):
-    """OpenAI: chỉ model o-series / gpt-5 nhận reasoning_effort (gpt-4o sẽ 400 nếu gửi)."""
+    """Only reasoning families receive reasoning_effort; GPT-4 rejects it."""
     m = (model or "").lower()
-    return m.startswith(("o1", "o3", "o4")) or "gpt-5" in m
+    return m.startswith(("o1", "o3", "o4")) or "gpt-5" in m or "gpt-6" in m
 
 
 def _groq_is_reasoning(model):
@@ -1188,6 +1294,7 @@ async def _openai_compat_stream(url, label, api_key, model, messages, reasoning,
     Stream token-by-token + usage token ở chunk cuối. label chỉ dùng cho thông báo lỗi.
     extra_payload: provider-specific fields merged last (DeepSeek's thinking switch)."""
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    headers.update(provider_presets.session_headers(url))   # OpenCode Go: x-opencode-session, else nothing
     payload = {"model": model, "messages": messages, "stream": True,
                "stream_options": {"include_usage": True}}   # → chunk cuối kèm usage token
     if reasoning not in (None, "", "off") and send_reasoning:
@@ -1335,9 +1442,39 @@ async def openai_compat_chat_with_mcp(api_key, model, messages, reasoning, mcp_t
         yield {"type": "error", "content": _c("Chưa đặt Base URL cho OpenAI Compatible trong trang Models.", "No Base URL set for OpenAI Compatible on the Models page.")}
         return
     headers = {"Authorization": f"Bearer {api_key or 'none'}", "Content-Type": "application/json"}
+    headers.update(provider_presets.session_headers(url))   # one id for every tool round of the turn
     yield {"type": "meta", "model": model}
     async for ev in _cc_tool_loop(url, headers, model, messages,
                                   mcp_tools, mcp_route, {}, "OpenAI Compatible"):
+        yield ev
+
+
+def muse_chat_url() -> str:
+    """Chat address of the 'muse' provider: {gateway}/v1/chat/completions (muse.base: Models page, env, default)."""
+    import config as cfgmod
+    import muse
+    return muse.chat_url(cfgmod.read_settings().get("model", {}) or {})
+
+
+async def muse_stream(api_key, model, messages, reasoning="off"):
+    """Muse through Muse Gateway, no tools (owner 26/11/2026). The gateway has no reasoning setting, and it needs the
+    last message from the user (muse.gateway_messages folds trailing notes into one). The requested model is sent as
+    is, the gateway's default only when none was given (#1945)."""
+    import muse
+    async for ev in _openai_compat_stream(muse_chat_url(), "Muse", api_key or "none", muse.model_name(model),
+                                          muse.gateway_messages(messages), "off", False):
+        yield ev
+
+
+async def muse_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools, mcp_route):
+    """Muse + the MCP tool loop. Muse cannot call tools natively, so every round goes through
+    `muse.ToolTextTransport` (tools written into the prompt, calls read back from the reply)."""
+    import muse
+    headers = {"Authorization": f"Bearer {api_key or 'none'}", "Content-Type": "application/json"}
+    use = muse.model_name(model)   # the agent's model, not always the default (#1945)
+    yield {"type": "meta", "model": use}
+    async for ev in _cc_tool_loop(muse_chat_url(), headers, use, messages, mcp_tools, mcp_route, {}, "Muse",
+                                  transport=muse.ToolTextTransport()):
         yield ev
 
 
@@ -1356,7 +1493,7 @@ async def ollama_local_chat_with_mcp(api_key, model, messages, reasoning, mcp_to
     yield {"type": "meta", "model": model}
     async for ev in _cc_tool_loop(url, headers, model, messages,
                                   mcp_tools, mcp_route, extra, "Ollama (Local)",
-                                  thinking_fallback=fallback):
+                                  thinking_fallback=fallback, retry_empty_stream=True):
         yield ev
 
 
@@ -1503,9 +1640,9 @@ async def _anthropic_stream_once(api_key, model, messages, reasoning="off", fast
                                          "⚠️ The reply was cut off at max_tokens. Say 'continue' to let the model keep writing."),
                         "refusal": _c("⚠️ Model từ chối phản hồi (refusal).", "⚠️ The model refused to answer (refusal)."),
                     }
-                    yield {"type": "text", "content": "\n\n" + notes.get(stop_reason, _c(
+                    yield notice_event(NOTICE_CUT_OFF, "\n\n" + notes.get(stop_reason, _c(
                         f"⚠️ Stream kết thúc bất thường (stop_reason={stop_reason}).",
-                        f"⚠️ The stream ended abnormally (stop_reason={stop_reason})."))}
+                        f"⚠️ The stream ended abnormally (stop_reason={stop_reason}).")), detail=f"stop_reason={stop_reason}")
     except Exception as e:
         yield ev_loi_exc(_c(f"{label} lỗi", f"{label} error"), e)
 
@@ -1575,6 +1712,7 @@ async def single_tool_plan(provider, api_key, model, messages, reasoning, tool_s
         return {"status": "error", "error_code": "provider_not_supported", "input": 0, "output": 0}
     url, actual_model = endpoints[provider]
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    headers.update(provider_presets.session_headers(url))
     if provider == "openrouter":
         headers.update({"HTTP-Referer": "http://localhost:7777", "X-Title": "Javis OS"})
     payload = {
@@ -1733,9 +1871,9 @@ async def _openrouter_stream_once(api_key, model, messages, reasoning="off", fas
                             "content_filter": _c("⚠️ Phản hồi bị lọc do bộ lọc nội dung.",
                                                  "⚠️ The reply was blocked by the content filter."),
                         }
-                        yield {"type": "text", "content": "\n\n" + notes.get(finish, _c(
+                        yield notice_event(NOTICE_CUT_OFF, "\n\n" + notes.get(finish, _c(
                             f"⚠️ Stream kết thúc bất thường (finish_reason={finish}).",
-                            f"⚠️ The stream ended abnormally (finish_reason={finish})."))}
+                            f"⚠️ The stream ended abnormally (finish_reason={finish}).")), detail=f"finish_reason={finish}")
                     if usage:
                         yield {"type": "usage", "input": usage.get("prompt_tokens", 0), "output": usage.get("completion_tokens", 0)}
                     return  # success → thoát vòng retry
@@ -1868,8 +2006,7 @@ async def _openai_responses_stream_once(access_token, account_id, model, message
                         _observe_team_request(_request_usage(obj.get("response") or {}, usage_event_id))
                     elif et in ("response.failed", "error", "response.error"):
                         err = (obj.get("response") or {}).get("error") or obj.get("error") or {}
-                        msg = err.get("message") if isinstance(err, dict) else str(err)
-                        yield {"type": "error", "content": "ChatGPT: " + (msg or _c("lỗi", "error"))}
+                        yield ev_stream_error("ChatGPT", err)
                         return
                 if usage:
                     yield {"type": "usage", "input": usage.get("input_tokens", 0), "output": usage.get("output_tokens", 0)}
@@ -1931,7 +2068,9 @@ def _note_question(messages) -> None:
             c = " ".join(str(b.get("text") or "") for b in c
                          if isinstance(b, dict) and b.get("type") in ("text", "input_text"))
         if isinstance(c, str) and c.strip():
-            section_select.QUESTION.set(c[-2000:])
+            # The turn's skill suggestions may open the message (skill_finder, 2026-11-27): the request is the rest.
+            import skill_finder
+            section_select.QUESTION.set(skill_finder.strip_suggestions(c)[-2000:])
         return
 
 
@@ -2167,11 +2306,16 @@ def _schedule_tool_allowed(messages, name, args):
     if name != "javis_schedule":
         return True
     op = str((args or {}).get("op") or "").strip().lower()
+    if op in ("notify", "update") and args.get("notify_agent"):
+        import agent_notices
+        return bool(agent_notices.request_text(_schedule_intent_text(messages, max_chars=1200), op == "update"))
     if op == "list":
+        import agent_notices
         return (
             _schedule_read_request(messages)
             or _schedule_create_request(messages)
             or _schedule_cancel_request(messages)
+            or bool(agent_notices.request_text(_schedule_intent_text(messages), update=True))
         )
     if op == "create":
         return _schedule_create_request(messages)
@@ -2371,7 +2515,7 @@ def _gon_ket_qua_cu(hoi_thoai, ngan_sach: int | None = None) -> int:
 
 
 async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, reasoning_extra, label,
-                        cache_system=False, thinking_fallback=None):
+                        cache_system=False, thinking_fallback=None, transport=None, retry_empty_stream=False):
     """Vòng Chat Completions + tool (OpenAI/OpenRouter). Non-stream từng vòng; yield tool_call + text cuối.
     cache_system=True (OpenRouter + model Claude): đánh cache_control lên system - OpenAI/Gemini
     tự cache nên không cần.
@@ -2383,7 +2527,12 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
       - a turn that must force a tool runs with thinking off from the start, because a forced
         tool_choice is also a 400 in thinking mode;
       - a 400 about thinking itself (Javis history never stored `reasoning_content` for older
-        turns) drops to thinking off for the rest of the turn instead of failing it."""
+        turns) drops to thinking off for the rest of the turn instead of failing it.
+
+    transport (Muse, 26/11/2026): an httpx transport every round is sent through instead of the network. Muse Gateway
+    has no `tools` field, so `muse.ToolTextTransport` writes the tools into the prompt and reads the calls back out of
+    the reply; this loop sees an ordinary OpenAI endpoint. Such a round is never streamed (the calls are only known
+    once the whole reply is in)."""
     import mcp_client
     tools = _mcp_to_openai_tools(mcp_tools)
     msgs = _or_mark_system(messages) if cache_system else list(messages)
@@ -2474,7 +2623,7 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
             )
         payload.update(reasoning_extra or {})
         async def _gui(payload=payload):
-            async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15)) as client:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15), transport=transport) as client:
                 r = await _observed_post(lambda: client.post(url, headers=headers, json=payload))
                 # Một số endpoint OpenAI-compatible chỉ nhận "required", không nhận named choice.
                 if (r.status_code in (400, 422) and requirement_pending
@@ -2484,7 +2633,7 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
             return r
         # 0.438.5: vòng stream nhả chữ xem trước. Vòng đang ÉP gọi tool thì không: chữ ở vòng đó là
         # câu trả lời có thể bị loại (model lờ tool bắt buộc), không được hiện ra.
-        stream_vong = stream_vong_bat(label) and not requirement_pending
+        stream_vong = stream_vong_bat(label) and not requirement_pending and transport is None
         vong_hien = ""
         try:
             if stream_vong:
@@ -2503,6 +2652,19 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
                     print(f"[vòng stream] {label} không nhận stream, lui về non-stream: {(r.text or '')[:160]}",
                           file=sys.stderr)
                     continue
+                # #2551. Ollama can end an SSE response with no answer after a tool.
+                # Retry just this model request once as JSON, preserving the tool results.
+                if (retry_empty_stream and not vong_hien and r.status_code == 200
+                        and "event-stream" in (r.headers.get("content-type") or "").lower()):
+                    empty = r.json()
+                    choice = empty["choices"][0]
+                    msg = choice["message"]
+                    if (choice.get("finish_reason") in (None, "stop") and not msg.get("content")
+                            and not msg.get("tool_calls") and not msg.get("refusal")
+                            and not msg.get("reasoning") and not msg.get("reasoning_content")):
+                        usage_in += (empty.get("usage") or {}).get("prompt_tokens") or 0
+                        usage_out += (empty.get("usage") or {}).get("completion_tokens") or 0
+                        r = await _gui()
             else:
                 r = await _gui_vong(_gui, label)
             if r.status_code == 200 and (reasoning_extra or {}).get("service_tier"):
@@ -2609,7 +2771,7 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
             if guard.ket():
                 if usage_in or usage_out:
                     yield {"type": "usage", "input": usage_in, "output": usage_out}
-                yield {"type": "text", "content": _loi_ket_vong()}
+                yield stuck_loop_notice(guard, _vong + 1, label)
                 return
             continue
         content = msg.get("content") or ""
@@ -2644,7 +2806,7 @@ async def _cc_tool_loop(url, headers, model, messages, mcp_tools, mcp_route, rea
         else:
             yield {"type": "error", "content": _c(f"{label} trả về rỗng.", f"{label} returned nothing.")}
         return
-    yield {"type": "text", "content": _het_vong_msg()}
+    yield notice_event(NOTICE_ROUNDS_USED, _het_vong_msg())
 
 
 # ── Trần số vòng gọi tool của engine API (Claude Code/Codex tự quản vòng lặp của chúng) ──
@@ -2675,7 +2837,9 @@ CAT_KET_QUA_CODING = 60_000
 CAT_RONG = frozenset({"javis_read_file", "javis_terminal", "javis_process", "javis_search_files",
                       "javis_edit_file", "javis_web_fetch", "javis_web_search", "javis_run_command",
                       # pages its own answer by whole records and honours `max_chars` (tool_result_tools)
-                      "javis_query"})
+                      "javis_query",
+                      # cuts its own answer to `max_chars` and says what it left out (wiki_recall)
+                      "javis_wiki"})
 # Còn ngần này vòng thì nhắc model chốt việc, để lượt kết thúc bằng một bản tóm tắt chứ không bị
 # cắt ngang giữa chừng.
 NHAC_KHI_CON = 10
@@ -2724,6 +2888,29 @@ async def chay_trong_phien_coding(tao_gen):
             _PHIEN_CODING.reset(tok)
         except ValueError:          # generator bị dọn ở ngữ cảnh khác: cờ chết theo ngữ cảnh đó
             pass
+
+
+# Engine notices that ride in the answer as text (issue #2481). The owner's chat shows them as they are; a customer
+# bot must never send one, so each carries a machine-readable `notice` field and the bot paths turn it into a failed
+# turn (`main._bot_doc_stream`). Read the field, never the wording.
+NOTICE_LOOP_STUCK = "loop_stuck"          # the loop guard stopped the turn (`_LapGuard`)
+NOTICE_ROUNDS_USED = "tool_rounds_used"   # the turn ran out of tool rounds (`_het_vong_msg`)
+NOTICE_CUT_OFF = "cut_off"                # the stream stopped early: max tokens, refusal, content filter
+
+
+def notice_event(kind: str, content: str, detail: str = "") -> dict:
+    """A notice as a text event: shown in the owner's chat, a failed turn for a customer bot."""
+    ev = {"type": "text", "content": content, "notice": kind}
+    if detail:
+        ev["detail"] = detail
+    return ev
+
+
+def stuck_loop_notice(guard, rounds: int, label: str) -> dict:
+    """The loop guard stopped a turn: logged with the repeated tool and the round, so the cause can be traced."""
+    detail = f"{guard.describe()}, round {rounds}"
+    print(f"[{label} loop guard] stopped the turn: {detail}", file=sys.stderr)
+    return notice_event(NOTICE_LOOP_STUCK, _loi_ket_vong(), detail=detail)
 
 
 def _het_vong_msg() -> str:
@@ -2780,6 +2967,7 @@ class _LapGuard:
         self.lap = 0
         self.tham_do = 0
         self._lich_su = []
+        self._names = []   # tool names of each round, for `describe`
 
     @staticmethod
     def _bam(ket_qua) -> str:
@@ -2805,6 +2993,8 @@ class _LapGuard:
         self._kq = kq if ket_qua is not None else None
         self._lich_su.append(sig + "|" + kq)
         del self._lich_su[:-12]
+        self._names.append(sorted({str(n) for n, _a in calls}))
+        del self._names[:-12]
 
     def _xoay_vong(self) -> bool:
         h = self._lich_su
@@ -2831,6 +3021,17 @@ class _LapGuard:
 
     def ket(self) -> bool:
         return self.lap >= self.DUNG or self.tham_do >= self.DUNG_THAM_DO or self._xoay_vong()
+
+    def describe(self) -> str:
+        """Which tool kept coming back and how, for the log (issue #2481)."""
+        if self.tham_do >= self.DUNG_THAM_DO:
+            how, rounds = f"polled {self.tham_do} times in a row", self._names[-1:]
+        elif self.lap >= self.DUNG:
+            how, rounds = f"same call {self.lap} times in a row", self._names[-1:]
+        else:
+            how, rounds = "the same cycle of calls", self._names[-3:]
+        names = sorted({n for r in rounds for n in r})
+        return f"{', '.join(names) or '?'} ({how})"
 
 
 def _loi_ket_vong() -> str:
@@ -3033,8 +3234,7 @@ async def _responses_with_mcp_account(access_token, account_id, model, messages,
                             usage_out += _u.get("output_tokens", 0) or 0
                         elif et in ("response.failed", "error", "response.error"):
                             err = (obj.get("response") or {}).get("error") or obj.get("error") or {}
-                            msg = err.get("message") if isinstance(err, dict) else str(err)
-                            yield {"type": "error", "content": "ChatGPT: " + (msg or _c("lỗi", "error"))}
+                            yield ev_stream_error("ChatGPT", err)
                             return
             except Exception as e:
                 yield ev_loi_exc(_c("ChatGPT lỗi", "ChatGPT error"), e)
@@ -3094,7 +3294,7 @@ async def _responses_with_mcp_account(access_token, account_id, model, messages,
                 if guard.ket():
                     if usage_in or usage_out:
                         yield {"type": "usage", "input": usage_in, "output": usage_out}
-                    yield {"type": "text", "content": _loi_ket_vong()}
+                    yield stuck_loop_notice(guard, _vong + 1, "ChatGPT")
                     return
                 continue
             text = ""
@@ -3112,7 +3312,7 @@ async def _responses_with_mcp_account(access_token, account_id, model, messages,
                 yield {"type": "error", "content": _c("ChatGPT trả về rỗng (backend Codex có thể chưa hỗ trợ tool).",
                                                       "ChatGPT returned nothing (the Codex backend may not support tools yet).")}
             return
-        yield {"type": "text", "content": _het_vong_msg()}
+        yield notice_event(NOTICE_ROUNDS_USED, _het_vong_msg())
 
 
 async def anthropic_compat_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools, mcp_route):
@@ -3167,11 +3367,14 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
             payload.update(fast_b)
             if sys_txt:
                 payload["system"] = [{"type": "text", "text": sys_txt, "cache_control": {"type": "ephemeral"}}]
+            hdr = {**headers, **fast_h}
+            if lprov not in _THINKING_BINDING_OFF:
+                hdr = _with_beta(hdr, _anthropic_thinking_binding(payload, model, compat))
             vong_hien = ""
             try:
                 if stream_vong_bat(lprov):
                     r = None
-                    async for _it in _vong_stream(client, url, {**headers, **fast_h}, payload, "anthropic"):
+                    async for _it in _vong_stream(client, url, hdr, payload, "anthropic"):
                         if _it["type"] != "delta":
                             r = _it["r"]
                             continue
@@ -3187,7 +3390,7 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
                         continue
                 else:
                     r = await _gui_vong(lambda: _observed_post(
-                        lambda: client.post(url, headers={**headers, **fast_h}, json=payload)),
+                        lambda: client.post(url, headers=hdr, json=payload)),
                                         label)
             except Exception as e:
                 yield ev_loi_exc(_c(f"{label} lỗi", f"{label} error"), e)
@@ -3198,6 +3401,14 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
                 continue
             if r.status_code == 200 and fast_b:
                 fast_mode.remember("anthropic-api", "on")
+            if lprov not in _THINKING_BINDING_OFF and _binding_refused(r.status_code, r.text) \
+                    and "block_binding" in json.dumps(payload.get("thinking") or {}):
+                _THINKING_BINDING_OFF.add(lprov)   # this endpoint does not take drop_block: send the round without it
+                print(f"[thinking] {label} refused block_binding, continuing without it: {(r.text or '')[:160]}",
+                      file=sys.stderr)
+                continue
+            if _thinking_bound_elsewhere(r.status_code, r.text) and _strip_thinking(conv):
+                continue   # a thinking block no longer matches the history before it: drop them all, send the round again
             if r.status_code == 400 and extras and "thinking" in (r.text or "").lower():
                 extras = {}   # thinking không tương thích payload/tool này → bỏ thinking, thử lại
                 continue
@@ -3251,7 +3462,7 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
                 if guard.ket():
                     if usage_in or usage_out:
                         yield {"type": "usage", "input": usage_in, "output": usage_out}
-                    yield {"type": "text", "content": _loi_ket_vong()}
+                    yield stuck_loop_notice(guard, _vong + 1, label)
                     return
                 continue
             text = "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -3263,4 +3474,4 @@ async def anthropic_chat_with_mcp(api_key, model, messages, reasoning, mcp_tools
                 yield {"type": "error", "content": _c(f"{label} trả về rỗng. Thử model khác trong Models.",
                                                       f"{label} returned nothing. Try another model in Models.")}
             return
-        yield {"type": "text", "content": _het_vong_msg()}
+        yield notice_event(NOTICE_ROUNDS_USED, _het_vong_msg())

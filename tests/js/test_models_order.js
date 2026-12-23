@@ -2,7 +2,7 @@
 
        node tests/js/test_models_order.js
 
-   The pure parts of dashboard/models-order.js (moving a card, the Swap button), and the wiring in console.js that the
+   The pure parts of dashboard/models-order.js (moving a card, the Swap button), and the wiring in console-models.js that the
    owner settled on the approved mockup: only signed-in cards stand in the order, the top one is MAIN, each card carries
    its own model and Effort chips, API keys are a numbered list, the background model sits under the order with its
    own Effort chip, and the providers still to connect wait behind one button. */
@@ -11,7 +11,8 @@ const path = require("path");
 const ROOT = path.join(__dirname, "..", "..");
 const D = (f) => fs.readFileSync(path.join(ROOT, "dashboard", f), "utf8");
 const MO = require(path.join(ROOT, "dashboard", "models-order.js"));
-const JS = D("console.js");
+// 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+const JS = D("console-models.js");
 const HTML = D("index.html");
 const VI = JSON.parse(D(path.join("i18n", "vi.json")));
 const EN = JSON.parse(D(path.join("i18n", "en.json")));
@@ -34,7 +35,7 @@ check("Swap out of range changes nothing", eq(MO.swapAt(L, 0), L) && eq(MO.swapA
 check("an account moves up one place", eq(MO.move(["a", "b", "c"], 2, 1), ["a", "c", "b"]));
 check("an account moves down one place", eq(MO.move(["a", "b", "c"], 0, 1), ["b", "a", "c"]));
 
-// ---- 2. console.js wiring ----
+// ---- 2. console-models.js wiring ----
 const i = JS.indexOf("async function renderModelsCloudTab(el)");
 const CL = JS.slice(i, JS.indexOf("\n  async function", i + 10));
 const B = JS.slice(JS.indexOf("function bindOrderCards(el, c)"), JS.indexOf("async function refreshClaudeCard"));
@@ -118,14 +119,15 @@ check("Connect another provider unfolds every card in place, no sheet",
   && /id="ordMore" aria-controls="ordOff" aria-expanded=/.test(CL) && !/id="ordMore" aria-haspopup/.test(CL)
   && /\.ord-more\[aria-expanded="true"\] \.ord-more-c \{ transform: rotate\(180deg\); \}/.test(D("console.css")));
 // Owner 07/11/2026: the first sign-in of every card asks for the account's name, so accounts never read alike.
-const RC = JS.slice(JS.indexOf("async function refreshClaudeCard"), JS.indexOf("function veCapNhatClaude"));
+const RC = JS.slice(JS.indexOf("async function refreshClaudeCard"), JS.indexOf("function drawClaudeUpdate"));
 // 2026-11-22: the Claude Code card's one way in (a long-lived token) is drawn by claudeTokenBox.
 const TB = JS.slice(JS.indexOf("function claudeTokenBox("), JS.indexOf("function bindClaudeToken("));
 check("first sign-in: a name box on ChatGPT, Grok, Antigravity, Claude Code and an API card's first key",
   /\$\{acctNameField\(p\.id\)\}<button class="gcard-btn" data-oauth-login="1">/.test(CL)
   && /\$\{acctNameField\(p\.id\)\}<button class="gcard-btn" data-groklogin="1">/.test(CL)
   && /\$\{on \? "" : acctNameField\(p\.id\)\}<button class="gcard-btn ghost" data-agycheck="1">/.test(CL)
-  && /\$\{acctNameField\("anthropic-cli"\)\}\$\{auto \? `<button class="gcard-btn" type="button" data-tok-get="1">/.test(TB)
+  // 2026-11-30: Connect Claude on every machine (Windows runs the full sign-in), so the button is no longer conditional
+  && /\$\{acctNameField\("anthropic-cli"\)\}<button class="gcard-btn" type="button" data-tok-get="1">/.test(TB)
   && /box\("gate"\)/.test(RC)
   && /!on && multiKey\.indexOf\(p\.id\) >= 0 \? acctNameField\(p\.id\)/.test(CL));
 check("the sign-in waits for the name and saves it as account 1's label before the link opens",
@@ -138,7 +140,7 @@ check("an API card's first key is saved under the typed name",
 check("the card's status line carries the name of the account in use (account 1's while it runs)",
   (CL.match(/esc\(acctLine\(p\.id, /g) || []).length === 2 && (CL.match(/esc\(acctNameTag\(p\.id\)\)/g) || []).length === 1
   && /acctLine\("anthropic-cli", \[d\.email, d\.plan\]\)/.test(RC)
-  && /if \(!cur\) return acctNameTag\(pid\)/.test(JS));
+  && /const parts = !cur \? \[ACCT_NAMES\[pid\]\]\.concat\(own \|\| \[\]\)/.test(JS));
 check("adding another plan account needs its name; every plan account can be renamed, account 1 too",
   /if \(!box\.dataset\.re && !needLabel\(box\)\) return;/.test(B)
   && (B.match(/!needLabel\(box\)/g) || []).length === 2
@@ -182,8 +184,8 @@ check("plan accounts reorder by drag and by Move up / Move down in the sheet", /
   && /saveAcc\(pid, MO\.move\(items\(pid\), idx\(\), idx\(\) - 1\)\)/.test(B));
 check("cancel stops a sign-in that never finished", /\/plan-accounts\/login-cancel/.test(B));
 const warn = (VI["models.pacct_warn"] || "") + " " + (VI["models.pacct_warn2"] || "");
-check("the warning is gentle: a risk, no reported case, tell the developer",
-  /nguy cơ/.test(warn) && /chưa ghi nhận/.test(warn) && /nhà phát triển/.test(warn));
+check("the warning is calm and current: a risk, a real case, tell the developer",
+  /nguy cơ/.test(warn) && /đã có người dùng Javis/.test(warn) && /nhà phát triển/.test(warn));
 
 // ---- 3. loading and words ----
 check("models-order.js loads before console.js",

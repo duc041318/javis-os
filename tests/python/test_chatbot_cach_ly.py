@@ -168,6 +168,8 @@ import asyncio  # noqa: E402
 import types  # noqa: E402
 
 import main  # noqa: E402
+# Issue 2036: a narrow bot's turn starts with the clock line; frozen here so the checks below read a fixed string.
+main.context_compiler.dong_ho_ngan = lambda *a, **k: "[CLOCK]"
 
 _SRC = (SERVER / "main.py").read_text(encoding="utf-8")
 
@@ -221,20 +223,22 @@ check("mức quyền đi thẳng xuống hub, không qua bảng dịch nào",
 _ham_sub = _SRC[_SRC.index("def _claude_sub_stream_tools("):_SRC.index("def _api_stream_goc(")]
 check("LỚP 1: allowlist chỉ có hub, nên cổng can_use_tool từ chối mọi tool native per-call",
       "allowed_tools=list(mcp_hub.allow_patterns())" in _ham_sub)
-check("LỚP 2: chặn thẳng nhóm tool native",
-      "cli.disallowed_tools = list(BOT_CAM_NATIVE)" in _ham_sub)
+check("LỚP 2: chặn thẳng nhóm tool native (và Skill, issue #2071)",
+      "cli.disallowed_tools = (list(BOT_CAM_NATIVE) + [\"Skill\", \"SlashCommand\"]" in _ham_sub)
 for _t in ('"Bash"', '"WebFetch"', '"WebSearch"', '"Task"', '"Read"', '"Write"', '"Edit"',
            '"Glob"', '"Grep"'):
     check(f"LỚP 2 gồm {_t}", _t in _SRC[_SRC.index("BOT_CAM_NATIVE = ["):
                                         _SRC.index("BOT_CAM_NATIVE = [") + 400])
 check("LỚP 3: config hub mang brain CỦA BOT, nên tool file bị _safe_path khoá đúng brain đó",
-      "mcp_hub.claude_config_path(mode, vault_root=vault, bot=True)" in _ham_sub)
+      "mcp_hub.claude_config_path(mode, vault_root=vault, bot=True, bearer=turn_key)" in _ham_sub)
 check("LỚP 5 (0.77.0): config hub đánh dấu là bot, và tool chỉ-của-chủ bị chặn thêm ở disallowed_tools",
       "bot=True" in _ham_sub and "mcp_hub.OWNER_ONLY_TOOLS" in _ham_sub)
 check("LỚP 4: strict, nên bot không thấy MCP ambient của máy chủ",
       "cli.mcp_strict = cli.mcp_config is not None" in _ham_sub)
-check("và cwd của engine cũng là brain của bot, không phải gốc project",
-      "cwd=vault" in _ham_sub)
+# Issue #2071: the tool files reach the bot's brain through the hub; the engine's own folder is an empty one of Javis's,
+# never the install (gốc project) and never the owner's brain with its CLAUDE.md, and no settings load from disk.
+check("và cwd của engine là thư mục trống riêng, không phải gốc project, không nạp cài đặt nào",
+      "cwd=_bare_claude_cwd()" in _ham_sub and "_without_claude_settings(cli)" in _ham_sub)
 
 # Fail-closed: chỉ những chữ đã khai mới mở tool (từ 0.80.0 là ba: read_docs, auto, full; read_docs
 # chỉ nhận ba tool đọc tài liệu, xem test_chatbot_doc_tools), mọi thứ khác (bản ghi cũ thiếu khoá, file sửa
@@ -267,7 +271,8 @@ _goi = []
 
 
 def _stream_gia(prov, key, model, messages, reasoning="off"):
-    _goi.append({"prov": prov, "messages": [dict(m) for m in messages], "reasoning": reasoning})
+    _goi.append({"prov": prov, "messages": [dict(m) for m in messages], "reasoning": reasoning,
+                 "bot_turn": main._AGY_BOT_TURN.get()})
 
     async def _gen():
         yield {"type": "text", "content": "Chào anh chị."}
@@ -295,6 +300,11 @@ for prov, kind in [(d["id"], d["kind"]) for d in main.PROVIDER_DEFS]:
 
 check("cả tám bộ não đều trả lời được", all(isinstance(v, dict) and v["text"] for v in ket.values()))
 check("cả tám đều đi qua đúng một đường", len(_goi) == len(main.PROVIDER_DEFS))
+# Issue #2314: the turn runs inside the bot's scope, so Antigravity answers in its isolated ACP session
+# (`_antigravity_bot_stream`, test_agy_bot_isolated.py), and the scope ends with the turn.
+check("mọi lượt bot chạy trong phạm vi bot (Antigravity đi phiên cách ly)",
+      all(g["bot_turn"] == {"brain": "brain-bot", "tag": "bot:1"} for g in _goi))
+check("và phạm vi đó hết khi lượt bot xong", main._AGY_BOT_TURN.get() is None)
 check("KHÔNG con nào bị từ chối vì engine",
       not any("chưa chạy được" in v.get("text", "") for v in ket.values() if isinstance(v, dict)))
 
@@ -304,7 +314,9 @@ _mau = _goi[0]["messages"]
 check("CANARY: tám bộ não nhận CÙNG một payload", all(g["messages"] == _mau for g in _goi))
 check("payload có system prompt của Agent", _mau[0]["role"] == "system")
 check("payload có tài liệu đã tra sẵn", "185.000" in _mau[0]["content"])
-check("payload có câu hỏi của người dùng", _mau[-1] == {"role": "user", "content": "giá bao nhiêu"})
+# Issue #2071: sau dòng giờ là nhãn "tin nhắn của khách", rồi mới tới câu hỏi.
+check("payload có câu hỏi của người dùng (sau dòng giờ và nhãn khách)",
+      _mau[-1] == {"role": "user", "content": "[CLOCK]\n" + main.chatbot_runtime.customer_label() + "\ngiá bao nhiêu"})
 check("payload KHÔNG kèm tool nào", all("tool" not in str(k).lower() for m in _mau for k in m))
 
 # Nhớ mạch hội thoại, và cắt lịch sử để không phình vô hạn.
@@ -328,7 +340,9 @@ main._api_stream = _stream_hong
 _sess2 = {"last": None, "sent": set()}
 r = chay("groq", "api", _sess2)
 check("lượt hỏng trả về chuỗi lỗi", isinstance(r, str) and "hết quota" in r)
-check("lượt hỏng KHÔNG để câu hỏi treo trong lịch sử", _sess2["bot"] == [])
+# Issue #1839: a failed private turn hands its RAM history back to the inbox (None = read it again next turn), where
+# the unanswered question is a real customer message; either way no dangling question stays in RAM.
+check("lượt hỏng KHÔNG để câu hỏi treo trong lịch sử", not (_sess2.get("bot") or []))
 
 
 

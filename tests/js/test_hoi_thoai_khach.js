@@ -42,8 +42,10 @@ check("xuat global JavisConversations voi render, mo, chonTab va themTaiKhoan",
 check("chi conversations.js biet cach dan token, chatbots.js khong con form token",
       SRC.includes('id="htToken"') && !CB.includes('id="cbToken"') &&
       !CB.includes("/chatbots/verify-token"));
-check("o token la type=password va KHONG do token cu vao lai",
-      /id="htToken" type="password"/.test(SRC) && !/id="htToken"[^>]*value="/.test(SRC));
+// 2026-12-06: masked text (data-secret), not type=password, so the browser never fills the Javis password in here.
+check("o token duoc che (data-secret) va KHONG do token cu vao lai",
+      /id="htToken" ' \+ SECRET \+/.test(SRC) && /var SECRET = 'type="text" data-secret /.test(SRC) &&
+      !/id="htToken"[^>]*value="/.test(SRC));
 check("co nut kiem token truoc khi luu, hoi dung nen tang theo kenh dang chon",
       SRC.includes("/channels/verify-token") && /body: fd\(\{ channel: chon, token: t \}\)/.test(SRC));
 check("doi kenh thi BO token da kiem (no la danh tinh o nen tang KIA)",
@@ -78,7 +80,7 @@ check("bat/tat ghi theo tung tai khoan kenh qua API chung /channels/accounts",
 check("khong doan gi theo id kenh: logo va nhan lay tu danh sach server (khong con nhanh zalo_personal)",
       !SRC.includes('"zalo_personal"') && SRC.includes("k.logo"));
 check("tra loi khach tu Hop thu qua /reply, chi khi kenh co nang luc",
-      SRC.includes('"/reply", { method: "POST", body: fd({ text: txt })') &&
+      SRC.includes('"/reply", { method: "POST", body: fd(rep ? { text: txt, reply_to: rep.mid } : { text: txt })') &&
       SRC.includes('nangLuc(c.channel, "tra_loi_tu_javis")'));
 check("bon tab Hoi thoai | Bot | Kenh | Thong ke (Chatbot v5), tab Bot uy quyen cho chatbots.js",
       /TABS = \["inbox", "bot", "kenh", "thongke"\]/.test(SRC) && SRC.includes("window.JavisChatbots.render"));
@@ -120,9 +122,9 @@ check("moi the kenh bot deu co nut Xoa",
 check("kho tai khoan co truong brain rieng, khong suy tu bot",
       SRV.includes('"brain": a.get("brain") or ""') &&
       ACC.includes('def list_accounts(channel: str = "", brain: str = "")'));
-check("tai khoan CHUA gan brain hien o MOI brain (khong co token nao tang hinh)",
-      // 0.263.0 (#716): an empty brain (`mine`) still skips the filter, any spelling of the open brain matches.
-      /mine = _clean_brain\(a\.get\("brain"\)\)\s*\n\s*if br and mine and /.test(ACC));
+check("tai khoan CHUA gan brain hien o brain MAC DINH (khong co token nao tang hinh, #2452)",
+      // An empty owner is the default brain's; any spelling of the open brain matches (#716).
+      ACC.includes("o = _clean_brain(owner) or brain_ident.DEFAULT_ALIAS"));
 check("tab goi API kem brain dang mo",
       /api\("\/channels\/accounts\?brain=" \+ encodeURIComponent\(brain\(\)\)/.test(SRC));
 check("co cong tac xem MOI brain, de tim lai tai khoan gan nham cho",

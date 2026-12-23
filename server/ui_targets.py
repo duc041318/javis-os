@@ -19,7 +19,7 @@ import unicodedata
 # Thêm trang mới thì thêm ở cả ba chỗ.
 PAGES = (
     "home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
-    "terminal", "coding", "tasks", "webhooks", "learn", "models", "channels", "mcp", "plugins",
+    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
     "packs", "logs", "account", "usage", "logins", "pet", "share",
 )
 
@@ -31,24 +31,30 @@ ALIASES = {
     "nhiem vu": "tasks", "kanban": "tasks", "selfimprove": "tasks", "lap lai": "tasks", "thoi quen": "tasks",
     "tep": "files", "tep tin": "files", "file": "files", "thu muc": "files", "brain": "files",
     "cai dat": "settings", "setting": "settings", "thiet lap": "settings",
+    "tai nguyen may": "resources", "machine resources": "resources",
     "mo hinh": "models", "model": "models", "bo nao": "models", "engine": "models",
     "ket noi": "mcp", "nguon": "mcp", "connect": "mcp", "nguon du lieu": "mcp",
+    # 2026-12-14 (owner): the page is labelled "Ứng dụng" (Apps); the old name keeps working.
+    "ung dung": "mcp", "apps": "mcp", "app": "mcp",
     "goi": "packs", "kho": "packs", "store": "packs", "pack": "packs", "javis store": "packs",
     "kenh": "channels", "telegram": "channels", "zalo": "channels",
     "muc dung": "usage", "token": "usage", "chi phi": "usage",
     "tro chuyen": "chat", "hoi thoai": "chat", "trang chu": "home", "javis": "home",
-    "do thi": "home", "graph": "home", "mang no ron": "home", "mang no-ron": "home", "neural network": "home", "khoang nao": "home", "do thi tri thuc": "home",
+    "do thi": "home", "graph": "home", "mang no ron": "home", "mang no-ron": "home", "no ron": "home", "no-ron": "home", "neural network": "home", "khoang nao": "home", "do thi tri thuc": "home",
     "linh vat": "pet", "mascot": "pet", "con pet": "pet", "pet": "pet", "thu cung": "pet",
     "chia se": "share", "share": "share", "link chia se": "share", "duong link": "share",
     "shared links": "share", "quan ly chia se": "share",
     "tu hoc": "tasks", "self improve": "tasks", "hoc": "learn",
     "viec dinh ky": "tasks", "nhac hen": "tasks",
     "webhook": "webhooks", "webhooks": "webhooks", "hook": "webhooks",
-    # 2026-11-09: the page is labelled "Tích hợp" (Integrations) and also holds the API tokens of the CLI.
+    # 2026-11-09: the page also holds the API tokens of the CLI. 2026-12-14 (owner): labelled "Webhook & API";
+    # the old name "Tích hợp" (Integrations) keeps working.
     "tich hop": "webhooks", "integration": "webhooks", "integrations": "webhooks", "token api": "webhooks",
-    "api token": "webhooks", "api": "webhooks",
+    "api token": "webhooks", "api": "webhooks", "webhook & api": "webhooks", "webhook api": "webhooks",
     "kho dang nhap": "logins", "dang nhap": "logins", "cookie": "logins", "cookies": "logins",
     "logins": "logins", "login vault": "logins", "tai khoan dang nhap": "logins",
+    "trinh duyet": "browser", "browser": "browser", "chrome": "browser", "chromium": "browser",
+    "duyet web": "browser", "luot web": "browser",
     "code": "terminal", "ma": "terminal", "nhat ky": "logs", "log": "logs",
     # "code" trần GIỮ NGUYÊN nghĩa cũ là Terminal: người dùng đã quen từ 0.32, đổi
     # nghĩa một bí danh đang dùng là lấy đi thứ họ gõ hàng ngày để tặng một trang mới.
@@ -88,7 +94,7 @@ _EXACT_PAGE = {"nhom": "teams"}
 # Nhóm trên thanh bên = RAIL_GROUPS trong dashboard/console.js (khoá `id`) và GROUPS trong
 # dashboard/ui-actions.js. Mở NHÓM khác mở TRANG: người dùng hay muốn bung phần đang gập để
 # nhìn xem trong đó có gì, chứ chưa chọn trang nào.
-GROUPS = ("bo_nao", "nang_luc", "viec", "ket_noi", "he_thong")
+GROUPS = ("viec", "bo_nao", "nang_luc", "ket_noi", "he_thong")
 
 GROUP_ALIASES = {
     # Nhóm "Trợ lý" đã bỏ ở 0.58.0 (gộp vào Bộ não); giữ bí danh cũ trỏ sang Bộ não để
@@ -99,7 +105,7 @@ GROUP_ALIASES = {
     # words open that group instead of failing.
     "code": "nang_luc", "lap trinh": "nang_luc",
     "nang luc": "nang_luc", "kha nang": "nang_luc", "capability": "nang_luc",
-    "viec": "viec", "cong viec": "viec", "task": "viec",
+    "viec": "viec", "cong viec": "viec", "lam viec": "viec", "work": "viec", "task": "viec",
     "ket noi": "ket_noi", "connect": "ket_noi", "ket noi va model": "ket_noi",
     "he thong": "he_thong", "system": "he_thong", "cai dat chung": "he_thong",
 }

@@ -8,6 +8,10 @@ Kho này là tuỳ chọn. Không thêm đăng nhập nào thì Javis chạy y n
 
 ## Thêm một đăng nhập
 
+**Cách dễ nhất:** bấm **Thêm cookie** rồi **Mở Trình duyệt**. Trang [Trình duyệt](38-trinh-duyet.md) mở một Chromium chạy ngay trên máy cài Javis: đăng nhập như trên Chrome, bấm chip **Lưu đăng nhập** là phiên vào trang Cookies. Không cần cài tiện ích, và Javis chạy trên VPS thì trang web thấy đúng IP mà Javis sẽ dùng.
+
+Cách dán cookie từ trình duyệt của bạn vẫn dùng được:
+
 1. Cài tiện ích **Cookie-Editor** cho Chrome hoặc Edge.
 2. Mở trang đã đăng nhập, bấm biểu tượng Cookie-Editor, chọn **Export** rồi **JSON**. Cookie được chép vào bộ nhớ tạm.
 3. Trong Javis vào thanh bên, nhóm **Kết nối**, mục **Cookies** (biểu tượng bánh quy). Bấm **Thêm cookie**.
@@ -29,12 +33,12 @@ Javis cũng nhận nội dung file `cookies.txt` và chuỗi `tên=giá trị; .
 | **Cho bấm và điền form** | Bật thì Javis được thao tác thật bằng đăng nhập này trong trình duyệt. Tắt thì Javis chỉ đọc |
 | **Đang có trong trình duyệt của Javis** | Phiên này đang nằm trong trình duyệt mà Javis lái |
 
-Nút **Kiểm tra** mở **trang kiểm tra** bằng đăng nhập đó. Mặc định là trang chủ của tên miền; đổi trong nút ba chấm sang một trang chỉ xem được khi đã đăng nhập (ví dụ trang đơn hàng) thì kết quả chính xác hơn. Nút **Cập nhật** để dán cookie mới khi phiên hết hạn.
+Nút **Kiểm tra** mở **trang kiểm tra** bằng đăng nhập đó. Mặc định là trang chủ của tên miền; đổi trong nút ba chấm sang một trang chỉ xem được khi đã đăng nhập (ví dụ trang đơn hàng) thì kết quả chính xác hơn. Nút **Cập nhật** để dán cookie mới khi phiên hết hạn. Nút **Đăng nhập lại trong Trình duyệt** mở trang kiểm tra ở trang Trình duyệt với cookie cũ đã xoá: đăng nhập lại rồi bấm chip là đăng nhập này được cập nhật.
 
 ## Javis dùng đăng nhập ở đâu
 
 - **Trong chat:** mọi engine có tool `javis_login`. Nói "xem giúp anh trang đơn hàng Shopee" kèm link, Javis mở trang bằng đăng nhập đã cất và đọc nội dung. Đăng nhập hết hạn thì Javis nói thẳng và nhờ bạn cập nhật, không thử lại mãi.
-- **Theo dõi trang:** form ở tab Theo dõi trang (trang Việc định kỳ) có ô **Đăng nhập**. Chọn một đăng nhập là Javis canh được trang cần đăng nhập. Phiên hết hạn thì mục theo dõi tự tạm dừng và báo bạn một lần.
+- **Theo dõi trang:** khi nhờ Javis canh một trang cần đăng nhập, nói tên đăng nhập đã cất (ví dụ "canh trang đơn hàng này bằng đăng nhập Shopee") là Javis canh được trang đó. Phiên hết hạn thì mục theo dõi tự tạm dừng và báo bạn một lần.
 - **Bấm nút và điền form:** nói "vào kênh người bán Shopee, điền form trả lời đánh giá này giúp anh". Javis nạp đăng nhập vào trình duyệt, mở trang rồi thao tác như một người dùng.
 
 Đọc trang (hai mục đầu) chỉ tải trang về và lấy chữ, nên trang dựng hoàn toàn bằng JavaScript có thể ra ít chữ. Cần bấm, cần gõ, hoặc trang nặng JavaScript thì Javis dùng trình duyệt.
@@ -43,7 +47,7 @@ Nút **Kiểm tra** mở **trang kiểm tra** bằng đăng nhập đó. Mặc �
 
 Cần ba thứ:
 
-1. **Kết nối Playwright** ở trang Kết nối (đây là trình duyệt mà Javis lái). Chưa có thì Javis nói thẳng là thiếu.
+1. **Kết nối Playwright** ở trang Ứng dụng (đây là trình duyệt mà Javis lái). Chưa có thì Javis nói thẳng là thiếu.
 2. Công tắc **Cho bấm và điền form** ở thẻ đăng nhập đang bật. Đăng nhập thêm mới thì bật sẵn. Đăng nhập đã cất từ trước bản này thì **tắt sẵn**, vì lúc bạn cất Javis mới chỉ đọc: bật lên Javis sẽ hỏi lại bạn một lần.
 3. Lượt chạy ở mức **Toàn quyền**. Việc nền đặt mức nhẹ hơn (chỉ đọc, chỉ viết nháp) không mở được trình duyệt đã đăng nhập.
 
@@ -72,7 +76,7 @@ Vài điều Javis tự lo:
 - Khi Javis lái trình duyệt đã đăng nhập, AI thấy mọi thứ trong phiên đó như một người ngồi trước máy.
 - Dịch vụ có thể bắt xác minh hoặc khoá tài khoản khi thấy phiên bị điều khiển tự động, và nhiều dịch vụ cấm việc này trong điều khoản.
 - Facebook và Google hay bắt xác minh khi phiên được dùng từ IP khác với lúc đăng nhập (ví dụ Javis chạy trên VPS). Các trang nhỏ hơn thường dễ tính hơn.
-- Phiên nào cũng có lúc hết hạn. Khi đó đăng nhập lại trên trình duyệt, xuất cookie và bấm **Cập nhật**.
+- Phiên nào cũng có lúc hết hạn. Khi đó bấm **Đăng nhập lại trong Trình duyệt** ở thẻ, hoặc đăng nhập lại trên trình duyệt của bạn, xuất cookie và bấm **Cập nhật**.
 - Trang nào có API hoặc MCP chính thức (Facebook Ads, Gmail, Lịch) thì nên dùng đường đó, bền và an toàn hơn cookie.
 
 ## Chi tiết kỹ thuật

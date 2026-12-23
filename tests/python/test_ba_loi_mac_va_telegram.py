@@ -66,22 +66,23 @@ check("CANARY: provider khác vẫn có catalog dự phòng nên không bao gi�
       all(len(_pv[k]["models"]) > 0 for k in ("anthropic-cli", "anthropic-api", "openai", "gemini")))
 
 # Dashboard phải TỰ đi hỏi khi gặp đúng cảnh này, thay vì để con số 0 nằm im.
-_console = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+_console = (ROOT / "dashboard" / "console-models.js").read_text(encoding="utf-8")
 check("trang Models tự hỏi danh sách model cho provider đã kết nối mà đang rỗng",
-      "hoiModelConNo" in _console and "p.configured && !(p.models || []).length" in _console)
+      "askMissingModels" in _console and "p.configured && !(p.models || []).length" in _console)
 check("gọi ngay trong renderModels, không đợi ai mở hộp chọn model",
-      _console.index("hoiModelConNo(el, provList)") < _console.index("async function hoiModelConNo("))
+      _console.index("askMissingModels(el, provList)") < _console.index("async function askMissingModels("))
 check("CANARY: hỏi hụt thì THÔI, không vẽ lại rồi hỏi lại thành vòng vô tận",
-      "_daHoiModel" in _console and "_daHoiModel.add(p.id)" in _console)
+      "_askedModels" in _console and "_askedModels.add(p.id)" in _console)
 check("đăng nhập ChatGPT xong thì cho phép hỏi lại (bộ nhớ 'đã hỏi' không khoá luôn)",
-      _console.count('_daHoiModel.delete("openai-oauth")') >= 2)
+      _console.count('_askedModels.delete("openai-oauth")') >= 2)
 
 
 # ============================================================
 # 2. Rỗng thì phải nói VÌ SAO, và nói được câu dùng được
 # ============================================================
 _m = c.read_settings()["model"]
-_ly_do = main._vi_sao_khong_co_model("openai-oauth", _m)
+_ly_do = main._why_no_models("openai-oauth", _m)
 check("đã kết nối + không thấy Codex CLI -> chỉ đúng việc phải làm",
       "Codex" in _ly_do and ("npm i -g @openai/codex" in _ly_do),
       _ly_do)
@@ -90,16 +91,16 @@ check("và nhắc được cả lối thoát cho máy cài chỗ lạ", "JAVIS_C
 _cu = main.openai_oauth.valid_creds
 try:
     main.openai_oauth.valid_creds = lambda: {}
-    _ly_do2 = main._vi_sao_khong_co_model("openai-oauth", _m)
+    _ly_do2 = main._why_no_models("openai-oauth", _m)
 finally:
     main.openai_oauth.valid_creds = _cu
 check("chưa kết nối thì nói chưa kết nối, không đổ cho Codex",
       "Chưa kết nối ChatGPT" in _ly_do2 and "npm i" not in _ly_do2, _ly_do2)
 
 check("provider API thiếu key -> nói thiếu key",
-      "API key" in main._vi_sao_khong_co_model("openrouter", {}))
+      "API key" in main._why_no_models("openrouter", {}))
 check("không có gì để nói thì im, không bịa lý do",
-      main._vi_sao_khong_co_model("anthropic-cli", _m) == "")
+      main._why_no_models("anthropic-cli", _m) == "")
 
 # Lý do phải ĐI RA TỚI người dùng, không dừng ở server.
 _r = asyncio.get_event_loop().run_until_complete(

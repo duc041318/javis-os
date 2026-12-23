@@ -70,7 +70,7 @@ import httpx
 
 import localefmt
 import stt
-from bot_gateway import HangLuot, dong_vet, parse_chat_ids, ten_tool
+from bot_gateway import HangLuot, parse_chat_ids, ten_tool, with_trace
 from messenger_bot import md_to_plain
 
 API = os.getenv("JAVIS_WECHAT_API", "https://api.weixin.qq.com").rstrip("/")
@@ -236,6 +236,12 @@ def parse_xml(raw) -> dict:
     if root.tag != "xml":
         return {}
     return {str(c.tag): (c.text or "").strip() for c in root if isinstance(c.tag, str)}
+
+
+def _is_menu_click(msg: dict) -> bool:
+    """A follower tapped a custom-menu button of type "click" (its key set by menu/create)."""
+    return (msg.get("MsgType") == "event" and str(msg.get("Event") or "").upper() == "CLICK"
+            and bool(str(msg.get("EventKey") or "").strip()))
 
 
 # ---- Access token -----------------------------------------------------------------------
@@ -690,7 +696,9 @@ class WeChatBot(HangLuot):
                     f"{msg.get('Label') or ''}]").replace(" ]", "]")
         if mtype == "link":
             return "\n".join(x for x in (msg.get("Title", ""), msg.get("Description", ""), msg.get("Url", "")) if x)
-        return ""      # events (follow, menu click, scan) and unknown types start no turn
+        if _is_menu_click(msg):
+            return f"[The user tapped the WeChat menu button: {str(msg.get('EventKey') or '').strip()}]"
+        return ""      # other events (follow, link menu, scan) and unknown types start no turn
 
     async def _safe_message(self, msg):
         try:
@@ -702,10 +710,12 @@ class WeChatBot(HangLuot):
         chat = str(msg.get("FromUserName") or "")
         # WeChat repeats a message up to three times when the answer was slow: same MsgId, and for
         # the types without one the same sender and second.
-        mid = msg.get("MsgId") or f"{chat}:{msg.get('CreateTime')}:{msg.get('MsgType')}:{msg.get('Event', '')}"
+        mid = msg.get("MsgId") or (f"{chat}:{msg.get('CreateTime')}:{msg.get('MsgType')}:{msg.get('Event', '')}"
+                                   f":{msg.get('EventKey', '')}")
         if self._stop or not chat or self._seen_before(mid):
             return
-        if msg.get("MsgType") == "event":
+        # A tap on a "click" menu button is the customer asking, like a typed message (#2181).
+        if msg.get("MsgType") == "event" and not _is_menu_click(msg):
             return
         self.last_inbound = time.time()
         client = self._client or httpx.AsyncClient(timeout=httpx.Timeout(60.0))
@@ -755,8 +765,7 @@ class WeChatBot(HangLuot):
             if silent and not str(reply or "").strip() and not files:
                 return
             if not self.giau_trang_thai:
-                trail = dong_vet(tools, time.monotonic() - t0)
-                reply = ((str(reply or "").rstrip() + "\n\n") if str(reply or "").strip() else "") + trail
+                reply = with_trace(reply, tools, time.monotonic() - t0)
             keep.cancel()
             if str(reply or "").strip() or not files:
                 await self._send(client, chat, reply)

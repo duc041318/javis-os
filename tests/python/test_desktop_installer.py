@@ -217,8 +217,8 @@ build_dmg = BUILD_DMG.read_text(encoding="utf-8")
 check(".dmg mounts with the Javis icon (.VolumeIcon.icns + custom-icon flag)",
       ".VolumeIcon.icns" in build_dmg and "-a C" in build_dmg and "UDRW" in build_dmg)
 
-# ---- one-line installs, no SmartScreen / Gatekeeper block (0.439.1) ----
-REL = "https://github.com/blogminhquy/javis-os/releases/download/desktop/"
+# ---- one-line install scripts (0.439.1), kept for old links, no longer in the docs ----
+REL = "https://git.javisos.com/dl/desktop/"
 GET_PS1 = PK / "windows" / "get-javis.ps1"
 GET_SH = PK / "macos" / "get-javis.sh"
 gps = GET_PS1.read_text(encoding="utf-8")
@@ -228,17 +228,28 @@ check("get-javis.ps1 runs inside & { } so `irm | iex` leaves no settings in the 
       gps.split("# ===", 2)[-1].lstrip().split("\n", 1)[-1].lstrip().startswith("& {"))
 check("get-javis.ps1 downloads the published setup and opens it",
       REL + "JavisOS-Setup.exe" in gps and "Start-Process -FilePath $out" in gps)
-check("get-javis.sh downloads the published .dmg", REL + "JavisOS-macOS.dmg" in gsh)
+check("get-javis.sh downloads the published .zip and unpacks it keeping permissions",
+      REL + "JavisOS-macOS.zip" in gsh and 'ditto -x -k' in gsh)
 check("get-javis.sh gives the installer the keyboard back (stdin is the curl pipe)", "< /dev/tty" in gsh)
 check("get-javis.sh only replaces the app bundle, never ~/JavisOS (the brain)",
       'rm -rf "${DEST}/JAVIS OS.app"' in gsh and not any("rm -rf" in ln and "JavisOS" in ln and ".app" not in ln
                                                          for ln in gsh.splitlines()))
 check("get-javis.sh is executable", os.access(GET_SH, os.X_OK))
-raw = "https://raw.githubusercontent.com/blogminhquy/javis-os/main/"
-for doc in ("QUICKSTART.md", "QUICKSTART.en.md"):
+# The scripts stay served for links already shared, but the docs no longer offer them: the
+# desktop install is aimed at people who never open a terminal, so the personal computer
+# section of every quick start is download-the-file only (owner decision, 2026-12-13).
+for doc in ["QUICKSTART.md", "QUICKSTART.en.md", "README.md", "docs/i18n/vi/README.md",
+            *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "docs" / "i18n").glob("*/QUICKSTART.md"))]:
     d = (ROOT / doc).read_text(encoding="utf-8")
-    check(f"{doc} gives the Windows one-liner", f"irm {raw}packaging/windows/get-javis.ps1 | iex" in d)
-    check(f"{doc} gives the macOS one-liner", f"curl -fsSL {raw}packaging/macos/get-javis.sh | bash" in d)
+    check(f"{doc} offers no command-line desktop install", "get-javis" not in d)
+    if "QUICKSTART" in doc:
+        desk = d.split("\n## ", 2)[1]
+        check(f"{doc}: the personal computer section links both files and has no command to paste",
+              REL + "JavisOS-Setup.exe" in desk and REL + "JavisOS-macOS.zip" in desk
+              and "```" not in desk, desk[:200])
+        if doc in ("QUICKSTART.md", "QUICKSTART.en.md"):  # translations may name the buttons in their own UI language
+            check(f"{doc}: the personal computer section says how to get past a block",
+                  "Run anyway" in desk and "Open Anyway" in desk and "SignPath Foundation" in desk)
 
 # ---- the .app bundle actually assembles ----
 dist = ROOT / "dist" / "dmg-stage"
@@ -255,14 +266,27 @@ if shutil.which("bash") and os.name != "nt":
               and (app / "Resources" / (info["CFBundleIconFile"] + ".icns")).exists())
         check("app executable is executable", os.access(app / "MacOS" / "javis", os.X_OK))
     shutil.rmtree(ROOT / "dist", ignore_errors=True)
-for f in (LAUNCHER, BOOT_SH, BUILD_DMG, PK / "macos" / "get-javis.sh", ROOT / "install.sh", ROOT / "bin" / "javis-start.sh"):
+for f in (LAUNCHER, BOOT_SH, BUILD_DMG, PK / "macos" / "build-zip.sh", PK / "macos" / "get-javis.sh", ROOT / "install.sh", ROOT / "bin" / "javis-start.sh"):
     r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
     check(f"bash -n {f.relative_to(ROOT)}", r.returncode == 0, r.stderr)
 check("in-repo JAVIS OS.app now has the icon its Info.plist names",
       (ROOT / "JAVIS OS.app" / "Contents" / "Resources" / "javis.icns").exists())
 
+# ---- the macOS .zip builds anywhere (0.686.2): no Mac needed for a release ----
+if shutil.which("bash") and shutil.which("zip") and shutil.which("unzip") and os.name != "nt":
+    r = subprocess.run(["bash", str(PK / "macos" / "build-zip.sh")], capture_output=True, text=True)
+    zipped = ROOT / "dist" / "JavisOS-macOS.zip"
+    check("build-zip.sh builds dist/JavisOS-macOS.zip", r.returncode == 0 and zipped.is_file(), r.stderr[-400:])
+    if zipped.is_file():
+        listing = subprocess.run(["unzip", "-Z", "-l", str(zipped)], capture_output=True, text=True).stdout
+        check("the zipped launcher and bootstrap keep their execute bit",
+              any(ln.startswith("-rwx") and ln.endswith("Contents/MacOS/javis") for ln in listing.splitlines())
+              and any(ln.startswith("-rwx") and ln.endswith("Contents/Resources/bootstrap.sh") for ln in listing.splitlines()),
+              listing[-400:])
+    shutil.rmtree(ROOT / "dist", ignore_errors=True)
+
 # ---- publishing and docs agree on the download links ----
-base = "https://github.com/blogminhquy/javis-os/releases/download/desktop/"
+base = "https://git.javisos.com/dl/desktop/"
 PUBLISH = PK / "publish-desktop.sh"
 publish = PUBLISH.read_text(encoding="utf-8")
 check("workflow publishes through packaging/publish-desktop.sh on the fixed 'desktop' release",
@@ -271,7 +295,7 @@ check("workflow publishes through packaging/publish-desktop.sh on the fixed 'des
 check("workflow publishes only from main", "github.ref == 'refs/heads/main'" in wf)
 check("the desktop release never becomes 'latest'", "--latest=false" in publish)
 check("the publish step knows whether the build was signed, and that 'Run workflow' forces a new .exe",
-      "SIGNED: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' || vars.SIGNPATH_ORGANIZATION_ID != '' }}" in wf
+      "SIGNED: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' || (vars.SIGNPATH_ORGANIZATION_ID != '' && !startsWith(vars.SIGNPATH_SIGNING_POLICY_SLUG, 'test')) }}" in wf
       and "FORCE: ${{ github.event_name == 'workflow_dispatch' }}" in wf)
 
 # ---- the unsigned .exe keeps its file hash until something inside it changes (2026-11-12) ----
@@ -396,6 +420,14 @@ check("the SignPath token is a secret, never a variable or a literal",
       "api-token: ${{ secrets.SIGNPATH_API_TOKEN }}" in sign_job)
 check("the signed file is checked before it is handed on",
       "Get-AuthenticodeSignature" in sign_job and 'if ($sig.Status -ne "Valid")' in sign_job)
+# SignPath's test-signing policy (2026-11-23): a self-signed certificate, so the check accepts it,
+# but it must never reach the release. The job keeps it under its own artifact name, reports
+# signed=false, and the publish fingerprint stays unsigned.
+check("CANARY: a test-signed .exe is kept on the run, never published",
+      "TEST_SIGNING: ${{ startsWith(vars.SIGNPATH_SIGNING_POLICY_SLUG, 'test') }}" in sign_job
+      and "signed: ${{ steps.plan.outputs.replace == 'true' && !startsWith(vars.SIGNPATH_SIGNING_POLICY_SLUG, 'test') }}" in sign_job
+      and "'JavisOS-Setup-testsigned' || 'JavisOS-Setup-signed'" in sign_job
+      and "name: JavisOS-Setup-testsigned" not in publish_job)
 check("CANARY: publish picks artifacts by name (signed and unsigned .exe share one file name)",
       "merge-multiple" not in publish_job and len(re.findall(r"actions/download-artifact@(v4|[0-9a-f]{40} # v4)\b", publish_job)) == 3
       and "name: JavisOS-Setup-signed" in publish_job
@@ -444,7 +476,7 @@ check("the code signing policy carries the SignPath wording, the team roles and 
       and "Committers and reviewers" in policy and "Approvers" in policy and "## Privacy policy" in policy
       and "will not transfer any information to other networked systems unless specifically requested" in policy)
 check("the privacy policy says what Javis fetches on its own, auto-updates included",
-      "pypi.org" in privacy and "raw.githubusercontent.com" in privacy and "JAVIS_CLAUDE_AUTO_UPDATE=0" in privacy
+      "pypi.org" in privacy and "git.javisos.com" in privacy and "JAVIS_CLAUDE_AUTO_UPDATE=0" in privacy
       and "JAVIS_AGY_AUTO_UPDATE=0" in privacy)
 check("the privacy policy names switches that exist",
       '_ENV = "JAVIS_CLAUDE_AUTO_UPDATE"' in (ROOT / "server" / "claude_update.py").read_text(encoding="utf-8")
@@ -461,7 +493,7 @@ for f in (ROOT / "docs" / "code-signing-policy.md", ROOT / "PRIVACY.md"):
 for doc in ("QUICKSTART.md", "QUICKSTART.en.md"):
     s = (ROOT / doc).read_text(encoding="utf-8")
     check(f"{doc} links the Windows installer", base + "JavisOS-Setup.exe" in s)
-    check(f"{doc} links the macOS installer", base + "JavisOS-macOS.dmg" in s)
+    check(f"{doc} links the macOS installer", base + "JavisOS-macOS.zip" in s)
 
 # ---- repo rule: no long dashes ----
 for f in (ISS, BOOT_PS1, OPEN_VBS, LAUNCHER, BOOT_SH, BUILD_DMG, WF, PUBLISH, PK / "make_icons.py", PK / "check_brains.py"):

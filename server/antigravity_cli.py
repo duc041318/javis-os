@@ -31,10 +31,13 @@ Chỗ nào chưa đo được thì ghi thẳng "CHƯA ĐO" trong chú thích tha
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -43,8 +46,10 @@ import uuid
 from pathlib import Path
 from typing import AsyncIterator, Optional
 
+import child_env
 import localefmt
-from claude_cli import _ACTIVE_PROCS, _PROC_LOCK, _home_dir, _kill_tree, _no_window, tim_binary
+import own_writes
+from claude_cli import _ACTIVE_PROCS, _PROC_LOCK, _home_dir, _kill_tree, _no_window, _yield_cpu, tim_binary
 
 # Model mặc định khi người dùng chưa chọn gì. KHÔNG phải bảng model: chỉ là hạt giống để lượt
 # đầu chạy được nếu `agy models` chưa kịp trả lời. Danh sách thật luôn lấy từ CLI.
@@ -668,6 +673,48 @@ _DAU_NHAC_CAU_HOI = 4000
 _DUOI_NHAC_CAU_HOI = 2000
 
 
+def _clip_request(request: str) -> str:
+    """Keep the head and the tail of a long request: the instruction sits in its first or its last sentence."""
+    if len(request) <= _TRAN_NHAC_CAU_HOI:
+        return request
+    return (request[:_DAU_NHAC_CAU_HOI].rstrip()
+            + "\n[... middle left out here, the full text is at the end of this message ...]\n"
+            + request[-_DUOI_NHAC_CAU_HOI:].lstrip())
+
+
+# The first message of a new agy thread carries Javis's whole context: no system prompt flag exists, so the
+# instructions go in front and the user's message comes LAST. agy cuts the END of a message that is too long and
+# leaves "<truncated N bytes>" in its place (owner report 2026-11-27: an assistant with a 52.8 KB memory file, asked
+# "can you make images?", saw its memory cut at line 234 and answered "your request was cut off, please resend
+# it"). Past this size the latest message is also copied to the TOP, so whatever agy cuts, the question survives.
+# Below it nothing changes. JAVIS_AGY_FIRST_MESSAGE_GUARD (bytes) moves the line; 0 copies it on every first message.
+FIRST_MESSAGE_GUARD_BYTES = 32000
+
+
+def _first_message_guard_bytes() -> int:
+    try:
+        return max(0, int(os.environ.get("JAVIS_AGY_FIRST_MESSAGE_GUARD") or FIRST_MESSAGE_GUARD_BYTES))
+    except ValueError:
+        return FIRST_MESSAGE_GUARD_BYTES
+
+
+def first_message(instructions: Optional[str], prompt: str) -> str:
+    """The text that opens a new thread: instructions, then the prompt, with the latest message copied on top
+    when the whole is long enough for agy to cut its end (see FIRST_MESSAGE_GUARD_BYTES)."""
+    instr = (instructions or "").strip()
+    text = (instr + "\n\n" + prompt) if instr else prompt
+    if len(text.encode("utf-8", errors="replace")) <= _first_message_guard_bytes():
+        return text
+    request = cau_hoi_moi_nhat(prompt)
+    if not request:
+        return text
+    return ("[LATEST USER MESSAGE, copied to the top because this message is long and its end may be cut off. "
+            "The same message is at the very end. Read the instructions below, then answer it once. If you see a "
+            "'<truncated' marker further down, part of the context is missing: still answer this message as well "
+            "as you can, never ask the user to send it again.]\n"
+            f"{_clip_request(request)}\n[END OF COPY]\n\n" + text)
+
+
 def _loi_nhac_file(duong_dan: str, cau_hoi: str) -> str:
     """Prompt NGẮN thay cho cả gói: bảo model tự mở file ngữ cảnh ra đọc.
 
@@ -817,6 +864,87 @@ def _su_kien_doc_file(ev: dict, ten_ngan: str) -> str:
 # ---------------------------------------------------------------------------
 # Mức quyền
 # ---------------------------------------------------------------------------
+BOT_TEMP_DIR = ".tmp"
+_TEMP_VARS = ("TMPDIR", "TMP", "TEMP")
+
+
+def bot_temp_env(env, cwd) -> dict:
+    """`env` with the temp folder moved inside a bot or account turn's own empty folder (`cwd/.tmp`).
+
+    Measured on agy 1.5.32 (D9, 2026-12-16, five rounds on the owner's machine, on the path a bot turn takes): in an
+    `agy acp` session without --dangerously-skip-permissions, agy reads and writes inside its working folder without
+    asking and asks before any read or write elsewhere (HOME, the state folder, the folder next to its own) and before
+    every shell command. The one other place it reads and writes without asking is the system temp folder, and that
+    place follows TMPDIR: with TMPDIR on a private folder, a read or write in /tmp asks too. So a turn whose every
+    permission request is refused (agy_acp.BOT_POLICY) reaches nothing outside its emptied folder, and the tripwire
+    is a second net instead of the only one. TMP and TEMP are the names Windows reads.
+    """
+    out = dict(env or {})
+    tmp = Path(str(cwd)) / BOT_TEMP_DIR
+    try:
+        tmp.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"[antigravity bot] {tmp}: {type(e).__name__}: {e}", file=sys.stderr)
+    for k in _TEMP_VARS:
+        out[k] = str(tmp)
+    return out
+
+
+# What a turn below Full access is told (`AntigravityCLI.hub_only`): its own tools reach the scratch folder only.
+# It goes with the message, not with the instructions: a thread keeps those, and its next turn may be at Full access.
+HUB_ONLY_RULE = ("# === TOOLS FOR THIS MESSAGE ===\nThis message runs below Full access; a later one may not. For now your "
+                 "own file tools only work inside your working folder, an empty scratch folder, and terminal commands are "
+                 "refused. For the "
+                 "brain's files and every connected service use the tools of the Javis MCP server (its name starts "
+                 "with javis): javis_read_file, javis_list_dir, javis_search_files, javis_write_file and the others. A "
+                 "refusal is a permission rule, not a broken tool: do not try the same step another way "
+                 "now.\n\n")
+_scratch_lock = threading.Lock()
+_scratch_used: set = set()
+
+
+def take_scratch(key: str) -> str:
+    """An empty folder for one turn below Full access. The same key gets the same folder again (agy keeps a record per
+    folder), or the next free one while an earlier turn of that key is still running. Emptied before each turn: what one
+    turn left there, an `.agents` config included, never reaches the next. Give it back with `drop_scratch`."""
+    import config
+    base = Path(config.STATE_DIR) / "agy_scratch"
+    name = hashlib.sha1(str(key).encode("utf-8")).hexdigest()[:12]
+    with _scratch_lock:
+        n = 0
+        while str(base / f"{name}-{n}") in _scratch_used:
+            n += 1
+        p = base / f"{name}-{n}"
+        _scratch_used.add(str(p))
+    shutil.rmtree(p, ignore_errors=True)
+    p.mkdir(parents=True, exist_ok=True)
+    if any(p.iterdir()):             # something could not be deleted: never start on top of it
+        free_scratch(str(p))
+        raise OSError(f"{p.name} could not be emptied")
+    return str(p)
+
+
+class _HeldLaneFailed(Exception):
+    """`agy acp` could not open the session of a turn below Full access, and the caller named another lane for it."""
+
+
+def can_hold() -> bool:
+    """Can this machine's agy run a turn below Full access as `hub_only` describes: it has `agy acp`, not switched off."""
+    import agy_acp
+    return agy_acp.enabled() and agy_acp.available()
+
+
+def drop_scratch(path: str) -> None:
+    """The turn is over: delete its folder and give the name back. What cannot be deleted now goes at the next take."""
+    shutil.rmtree(path, ignore_errors=True)
+    free_scratch(path)
+
+
+def free_scratch(path: str) -> None:
+    with _scratch_lock:
+        _scratch_used.discard(str(path))
+
+
 def co_quyen_cho_mode(mode: Optional[str]) -> list[str]:
     """Ba mức quyền của Javis -> cờ của `agy`. Giá trị lạ về nấc CHẶT NHẤT (fail-closed).
 
@@ -846,6 +974,10 @@ def co_quyen_cho_mode(mode: Optional[str]) -> list[str]:
         return co
     # suggest + mọi giá trị lạ: bật sandbox nếu bản CLI có. suggest không tự duyệt tool nên
     # không dính tổ hợp hỏng ở trên.
+    #
+    # Đo 2026-12-16 trên agy 1.5.32 (D9): `--help` không còn liệt kê `--sandbox` nên nhánh này không truyền gì, và có
+    # truyền thì agy vẫn nhận nhưng không đổi được điều gì đo thấy. Rào thật của suggest là agy hỏi quyền trước mọi
+    # việc ngoài thư mục làm việc (lượt bot trả lời "không", agy_acp.BOT_POLICY) cộng TMPDIR riêng (bot_temp_env).
     if co_co("--sandbox"):
         co.append("--sandbox")
     return co
@@ -885,8 +1017,16 @@ def _tach_model(doc) -> list[str]:
     return ra
 
 
-def list_models() -> Optional[list]:
+# cli path -> the binary signature (`_chu_ky_cli`) that refused `models --output-format json`.
+# An upgrade changes the signature, so a newer agy is asked again.
+_MODELS_JSON_REFUSED: dict = {}
+
+
+def list_models(env: Optional[dict] = None) -> Optional[list]:
     """Danh sách model hỏi thẳng CLI. None = chưa cài CLI (phía trên còn biết mà nói lý do).
+
+    `env`: variables of the plan account to ask (`plan_accounts.run_env`), merged over the server's own; None or {}
+    asks account 1 (#2193: an extra account may be offered other models than account 1).
 
     Không giữ bảng model chép tay: Google đổi tên model liên tục, và chính người dùng mới là
     người biết tài khoản mình được cấp những gì. `agy models` trả đúng thứ hiện trong trình
@@ -895,16 +1035,21 @@ def list_models() -> Optional[list]:
     cli = find_antigravity_cli()
     if not cli:
         return None
+    run_env = {**child_env.for_engine(), **env} if env else None   # `agy models` only lists, no agent turn
     # Bản >= 1.1.12 có --output-format cho `models`; bản cũ thì chỉ in chữ. Thử JSON trước.
-    if co_co("--output-format"):
+    # 1.5.15 dropped the flag from `models` again ("flags provided but not defined"), so every
+    # refresh paid for a failing process first. A binary that refused it once is not asked again.
+    if co_co("--output-format") and _MODELS_JSON_REFUSED.get(cli) != _chu_ky_cli(cli):
         try:
             r = subprocess.run([cli, "models", "--output-format", "json"], capture_output=True,
                                text=True, encoding="utf-8", errors="replace", timeout=30,
-                               creationflags=_no_window(), stdin=subprocess.DEVNULL)
+                               creationflags=_no_window(), stdin=subprocess.DEVNULL, env=run_env)
             if r.returncode == 0 and (r.stdout or "").strip():
                 ds = _tach_model(json.loads(r.stdout))
                 if ds:
                     return ds
+            elif "not defined" in ((r.stderr or "") + (r.stdout or "")):
+                _MODELS_JSON_REFUSED[cli] = _chu_ky_cli(cli)
         except Exception:
             pass
     try:
@@ -912,7 +1057,7 @@ def list_models() -> Optional[list]:
         # phím; cắt stdin cho nó thoát nhanh thay vì ngồi đủ 30 giây.
         r = subprocess.run([cli, "models"], capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=30, creationflags=_no_window(),
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=run_env)
     except Exception:
         return []
     if r.returncode != 0:
@@ -1267,6 +1412,12 @@ def duong_mcp(vault_root=None) -> list[Path]:
 
 def _ghi_mot_mcp(p: Path, hub: Optional[dict], xoa_khi_rong: bool = False) -> bool:
     """Đặt/gỡ entry `javis` trong MỘT file mcp_config, giữ nguyên phần của người dùng."""
+    # Issue 1950: recorded as the server's own write, so a gated team step running meanwhile is not blamed for it.
+    with own_writes.server_write(p):
+        return _write_one_mcp(p, hub, xoa_khi_rong)
+
+
+def _write_one_mcp(p: Path, hub: Optional[dict], delete_when_empty: bool) -> bool:
     cu: dict = {}
     if p.exists():
         try:
@@ -1288,7 +1439,7 @@ def _ghi_mot_mcp(p: Path, hub: Optional[dict], xoa_khi_rong: bool = False) -> bo
         cu.pop("mcpServers", None)
     # Chỉ xoá file khi ĐÓ LÀ FILE CỦA JAVIS (hai đường đoán cũ) và không còn gì trong đó. File
     # HOME là của người dùng, không bao giờ xoá - cùng lắm để lại `{}`, vẫn là JSON hợp lệ.
-    if xoa_khi_rong and not cu:
+    if delete_when_empty and not cu:
         try:
             if p.exists():
                 p.unlink()
@@ -1367,6 +1518,46 @@ def trang_thai_mcp(vault_root=None) -> dict:
 # ---------------------------------------------------------------------------
 # Một lượt chạy
 # ---------------------------------------------------------------------------
+# How long agy may take to exit on its own once its `result` line is in. It needs 2-3 s to close
+# its language server, SQLite and file watchers (agy 1.5.15); a kill in the middle of that could
+# leave its conversation database half written.
+EXIT_GRACE_S = 20.0
+
+
+def end_engine_only(held: dict) -> None:
+    """Past the exit grace: stop agy itself, never its process group.
+
+    A command agy started in the background (a render, a build) lives in that group, belongs to the
+    owner and is adopted after the turn (tien_trinh_nen). `_kill_tree` would take it down with agy.
+    """
+    proc = held.get("proc") if isinstance(held, dict) else None
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=3)
+    except Exception:  # noqa: BLE001
+        try:
+            proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def is_success_result(ev) -> bool:
+    """A raw agy line that closes the turn without an error (`{"event":"result","result":{"status":"SUCCESS"}}`).
+
+    An error result is not one: its details may still come on stderr and in the exit code, which
+    the retry logic in `query()` reads, so that turn waits for the process as before.
+    """
+    if not isinstance(ev, dict):
+        return False
+    kind = str(ev.get("type") or ev.get("event") or "").lower()
+    if kind != "result":
+        return False
+    sub = ev.get(kind) if isinstance(ev.get(kind), dict) else ev
+    return str(sub.get("status") or "SUCCESS").upper() == "SUCCESS"
+
+
 class AntigravityCLI:
     """Một lượt chạy `agy` headless. Cùng hợp đồng sự kiện với ClaudeSDK/CodexCLI/GeminiCLI."""
 
@@ -1385,11 +1576,46 @@ class AntigravityCLI:
         # nhận file cấu hình (hỏi `co_co` trước khi truyền). Có thì hết cảnh hai brain chạy cùng
         # lúc ghi đè header X-Javis-Vault của nhau trong file HOME dùng chung.
         self.mcp_config: Optional[str] = None
+        # The hub entry main wrote for this turn (`_apply_antigravity_hub`). `agy acp` does not read the workspace
+        # mcp_config, so agy_acp passes this one to the session itself.
+        self.hub_entry: Optional[dict] = None
+        self.private_hub = False
         self.extra_args: list[str] = []
         # Độ sâu suy nghĩ (`main._cli_do_sau_khac` đặt). None = không truyền cờ nào.
         # Chỉ tới được dòng lệnh khi `co_effort` thấy bản CLI này khai đủ cờ lẫn giá trị.
         self.effort = None
         self.include_dirs: list[str] = []
+        # The stream path (agy_warm.py, 2026-11-24). main sets these for the owner's dashboard chat only:
+        #   stream_turns  - run the turn on a long-lived agy that can resume `session_id`;
+        #   warm_key      - the conversation, so the process stays in warm_pool for the next turn;
+        #   resume_prompt - what to send when the thread really continues (per-turn facts + the new
+        #                   message); `query(prompt)` then carries the whole context for a new thread.
+        # After the turn `session_id` is the thread agy ran and `resumable` says it may be stored.
+        self.stream_turns = False
+        self.warm_key = ""
+        self.resume_prompt: Optional[str] = None
+        self.resumable = False
+        self.retry_one_shot = False
+        # A customer bot's turn (issue #2314, main._antigravity_bot_stream): `agy acp` only, held to the bot's own
+        # access (agy_acp's docstring). `bot_tripped` names the native step that ended the turn, "" when none did.
+        self.bot_turn = False
+        self.bot_tripped = ""
+        # D8: a bot-held turn of an account given Antigravity's own tools (engine_grants.py): no tripwire on its own
+        # steps, every permission request still refused unless it calls "javis" (agy_acp.BOT_POLICY).
+        self.bot_native_ok = False
+        # A turn below Full access (2026-12-23), `hub_only`: started without blanket approval, every permission request
+        # refused unless it calls the hub (agy_acp), only this turn's hub as an MCP server, and an empty scratch folder in
+        # place of the brain, whose files go through the hub's own file tools at this level.
+        # A job that works in a folder other than its brain (`hub_vault`) keeps that folder: the hub does not reach it.
+        self.hub_only = False
+        self.hub_vault = ""
+        # A turn with no brain and no hub (a title, a summary): the scratch folder alone.
+        self.scratch_cwd = False
+        self._in_scratch = False
+        # What to do when that lane cannot open: `usual_lane(cli)` sets the engine up as before it, and the turn is asked
+        # there. Set for the owner's own chat (main), where the chosen brain always answers; None = say why and stop.
+        self.usual_lane = None
+        self._held_one_shot = False      # the same turn on an agy without `agy acp`: nobody answers its questions
         # Time cap for one turn in seconds, 0 = none (the default since 2026-11-07, see `turn_cap_seconds`). The old
         # 900s default stopped heavy tool work half way. Read it through `turn_cap()`, which adds the suggest-mode net.
         self.timeout = turn_cap_seconds()
@@ -1402,17 +1628,74 @@ class AntigravityCLI:
         """
         if self.timeout and self.timeout > 0:
             return float(self.timeout)
+        if getattr(self, "_held_one_shot", False):
+            return SUGGEST_MODE_CAP
         return 0.0 if str(self.mode or "").strip().lower() in ("full", "auto") else SUGGEST_MODE_CAP
 
     def is_available(self) -> bool:
         return self.cli_path is not None
+
+    def engine_env(self):
+        """The environment agy starts with: the server's own without Javis's secrets (child_env, after
+        Harness2#37), so an `env` agy's shell prints never shows the admin password or a Javis token."""
+        base = child_env.for_engine()
+        try:   # what agy's shell leaves running is adopted after the turn (tien_trinh_nen.ENV_MARK)
+            import tien_trinh_nen
+            env = tien_trinh_nen.mark_env(base, self.tag)
+        except Exception:  # noqa: BLE001
+            env = base
+        # An extra Google account (plan_accounts, Linux only): agy runs with that account's own HOME and keeps
+        # its token in a file there instead of the machine's one keyring login.
+        if getattr(self, "agy_home", None):
+            env = dict(env)
+            env["HOME"] = self.agy_home
+            env["GEMINI_FORCE_FILE_STORAGE"] = "true"
+        if self.bot_turn or getattr(self, "_in_scratch", False):
+            env = bot_temp_env(env, self.cwd)
+        return env
+
+    def stream_args(self, conversation_id: str = "") -> list[str]:
+        """argv of an agy that stays up and takes one turn per stdin line (agy_warm.py).
+
+        Same model, permission, effort, MCP and folder flags as `_build_args`, but no `-p` and no
+        `--print-timeout`: in this mode the timeout would cap the life of the whole process, so
+        agy_warm keeps its own deadline per turn.
+        """
+        args = [self.cli_path]
+        if self.model and co_co("--model"):
+            args += ["--model", self.model]
+        args += co_quyen_cho_mode(self.mode)
+        if not model_khoa_effort(self.model):
+            args += co_effort(self.effort)
+        if self.mcp_config and co_co("--mcp-config", "--mcp-config-file"):
+            args += ["--mcp-config", self.mcp_config]
+        args += ["--input-format", "stream-json", "--output-format", "stream-json"]
+        if conversation_id:
+            args += ["--conversation", conversation_id]
+        if co_co("--add-dir"):
+            for d in self.include_dirs:
+                args += ["--add-dir", str(d)]
+        args += list(self.extra_args)
+        return args
+
+    def acp_args(self) -> list[str]:
+        """argv of `agy acp`, the Agent Client Protocol server (agy_acp.py). It takes no --model or --effort: those
+        are set on the session. The permission and folder flags are the same as on the other paths."""
+        if self.bot_turn:
+            # Never --dangerously-skip-permissions for a customer: every permission request reaches agy_acp's BOT_POLICY.
+            return [self.cli_path, "acp"] + co_quyen_cho_mode("suggest")
+        args = [self.cli_path, "acp"] + co_quyen_cho_mode("suggest" if self.hub_only else self.mode)
+        if co_co("--add-dir"):
+            for d in self.include_dirs:
+                args += ["--add-dir", str(d)]
+        return args
 
     def _build_args(self, prompt_argv: Optional[str], noi_mach: bool = True,
                     them: Optional[list] = None, ct_stdin: str = "") -> list[str]:
         args = [self.cli_path]
         if self.model and co_co("--model"):
             args += ["--model", self.model]
-        args += co_quyen_cho_mode(self.mode)
+        args += co_quyen_cho_mode("suggest" if self.hub_only else self.mode)
         # Hai điều kiện, thiếu một là hỏng lượt chat: `co_effort` biết bản CLI này CÓ cờ hay
         # không, `model_khoa_effort` biết model đang chọn đã tự mang mức nghĩ trong tên chưa.
         if not model_khoa_effort(self.model):
@@ -1461,7 +1744,86 @@ class AntigravityCLI:
             return "argv"     # vừa dòng lệnh thì cứ đường cũ, đã chạy tốt trên Linux/macOS
         return duong_prompt_dai(self.cli_path)
 
+    async def _bot_query(self, prompt: str) -> AsyncIterator[dict]:
+        """A customer bot's turn (issue #2314): `agy acp` only, held to the bot's own access (agy_acp's docstring).
+        No stream-json or one-shot way, even with JAVIS_AGY_ACP=0: both load agy's HOME MCP servers as they are."""
+        import agy_acp
+        import agy_warm
+        self.bot_tripped = ""
+        if not agy_acp.available():
+            yield {"type": "error", "content": localefmt.chu(
+                "Bản Antigravity CLI trên máy chưa có lệnh `agy acp`, thứ Javis cần để cho bot trả lời khách mà "
+                "không chạm vào công cụ và cấu hình MCP của máy. Cập nhật agy (cài lại bằng lệnh trên trang Models) "
+                "rồi nhắn lại.",
+                "This Antigravity CLI has no `agy acp` command, which Javis needs so a bot can answer customers "
+                "without touching the machine's own tools and MCP config. Update agy (reinstall with the command on "
+                "the Models page), then send the message again.")}
+            return
+        try:
+            async for ev in agy_acp.run(self, prompt):
+                yield ev
+        except agy_warm.Fallback as e:
+            yield {"type": "error", "content": localefmt.chu(
+                f"Antigravity CLI không mở được phiên riêng cho bot ({str(e)[:200]}).",
+                f"Antigravity CLI could not open the bot's own session ({str(e)[:200]}).")}
+
+    def _wants_scratch(self) -> bool:
+        if self.bot_turn:
+            return False                 # its caller gives it a folder of its own already
+        if self.scratch_cwd:
+            return True
+        if not self.hub_only or not isinstance(getattr(self, "hub_entry", None), dict):
+            return False
+        try:
+            return Path(str(self.cwd)).resolve() == Path(str(self.hub_vault or self.cwd)).resolve()
+        except (OSError, ValueError, RuntimeError):
+            return True
+
     async def query(self, prompt: str) -> AsyncIterator[dict]:
+        """One turn (`_query`), in a scratch folder of its own when it runs below Full access (`hub_only`)."""
+        if not self.cli_path or not self._wants_scratch():
+            async for ev in self._query(prompt):
+                yield ev
+            return
+        before, asked, usual = (self.cwd, self.resume_prompt), prompt, False
+        try:
+            folder = await asyncio.to_thread(take_scratch, f"{self.warm_key or self.tag}\0{self.hub_vault or ''}")
+        except OSError as e:
+            if self.usual_lane is not None:
+                print(f"[antigravity] scratch folder: {e}; the usual lane instead", file=sys.stderr)
+                self.usual_lane(self)
+                async for ev in self._query(prompt):
+                    yield ev
+                return
+            yield {"type": "error", "content": localefmt.chu(
+                f"Không mở được thư mục nháp cho Antigravity CLI ({e}).",
+                f"Could not open a scratch folder for Antigravity CLI ({e}).")}
+            return
+        stream = None
+        try:
+            self.cwd, self._in_scratch = folder, True
+            if self.hub_only:
+                prompt = HUB_ONLY_RULE + prompt
+                if self.resume_prompt is not None:
+                    self.resume_prompt = HUB_ONLY_RULE + self.resume_prompt
+            stream = self._query(prompt)
+            async for ev in stream:
+                yield ev
+        except _HeldLaneFailed as e:
+            usual = True
+            print(f"[antigravity] held lane: {e}; the usual lane instead", file=sys.stderr)
+        finally:
+            if stream is not None:
+                await stream.aclose()       # a reader that stopped early: the process ends before its folder goes
+            self.cwd, self.resume_prompt = before
+            self._in_scratch = False
+            await asyncio.shield(asyncio.to_thread(drop_scratch, folder))
+        if usual:
+            self.usual_lane(self)
+            async for ev in self._query(asked):
+                yield ev
+
+    async def _query(self, prompt: str) -> AsyncIterator[dict]:
         """Một lượt chat. Tự chọn đường đưa prompt, và tự thử lại nếu đường đó không tới nơi."""
         if not self.cli_path:
             yield {"type": "error",
@@ -1473,7 +1835,62 @@ class AntigravityCLI:
                        f"running Javis:\n\n`{lenh_cai()}`\n\nThen type `agy` once to sign "
                        f"in to Google.")}
             return
-        full = (self.instructions.strip() + "\n\n" + prompt) if self.instructions else prompt
+        self.resumable = self._held_one_shot = False
+        if self.bot_turn:
+            async for ev in self._bot_query(prompt):
+                yield ev
+            return
+        if self.private_hub:
+            # A restricted turn must not fall through to a CLI reading the owner's HOME hub.
+            import agy_acp
+            why = ""
+            if agy_acp.enabled() and agy_acp.available():
+                try:
+                    async with contextlib.aclosing(agy_acp.run(self, prompt)) as turn:   # ends before its folder goes
+                        async for ev in turn:
+                            yield ev
+                    return
+                except agy_acp.Fallback as e:
+                    why = str(e)[:200]
+                    print(f"[antigravity] private ACP: {e}", file=sys.stderr)
+            if not self.mcp_config or not co_co("--mcp-config"):
+                if self.usual_lane is not None and self._in_scratch:
+                    raise _HeldLaneFailed(why or "no agy acp")
+                note = f" ({why})" if why else ""
+                yield {"type": "error", "content": localefmt.chu(
+                    f"Lượt giới hạn quyền cần agy acp hoặc --mcp-config{note}. Cập nhật agy bằng lệnh trên trang Models rồi thử lại.",
+                    f"A restricted turn requires agy acp or --mcp-config{note}. Update agy with the command on the Models "
+                    "page, then try again.")}
+                return
+            self._held_one_shot = bool(self.hub_only)
+        import agy_warm
+        if not self.private_hub and self.stream_turns and agy_warm.enabled():
+            # A warm process that resumes the conversation: `agy acp` first (it streams the model's thinking,
+            # agy_acp.py), then the stream-json mode (agy_warm.py). Either one raises Fallback before it yields
+            # anything when it cannot start, and the turn moves on to the next way.
+            import agy_acp
+            ways = []
+            if agy_acp.enabled() and agy_acp.available():
+                ways.append(("acp", agy_acp.run))
+            if co_co("--input-format"):
+                ways.append(("stream-json", agy_warm.run))
+            self.retry_one_shot = False
+            for label, way in ways:
+                try:
+                    async for ev in way(self, prompt):
+                        yield ev
+                    if not self.retry_one_shot:
+                        return
+                    print(f"[antigravity] {label} turn failed before any work, one-shot turn instead",
+                          file=sys.stderr)
+                    break
+                except agy_warm.Fallback as e:
+                    print(f"[antigravity] {label} path unavailable ({e})", file=sys.stderr)
+            if ways:
+                # The one-shot turn opens a new thread carrying the whole context, never stored for a resume.
+                self.session_id = None
+                self.resumable = False
+        full = first_message(self.instructions, prompt)
         # Ba đường đưa prompt cho CLI, xếp theo mức trung thực giảm dần:
         #   argv  - nhét thẳng vào dòng lệnh. Nguyên vẹn, nhưng đụng trần của hệ điều hành.
         #   stdin - bơm qua ống dẫn. Cũng nguyên vẹn, không trần. Đường ĐÚNG khi prompt dài.
@@ -1602,6 +2019,15 @@ class AntigravityCLI:
                       file=sys.stderr)
                 text += localefmt.chu(_CANH_BAO_HONG_DAU, _CANH_BAO_HONG_DAU_EN)
             yield {"type": "final", "content": text}
+        elif not ket.get("loi") and ket.get("co_tool"):
+            # Issue #2314: the CLI ran its own tools, then ended with no answer. Its output arrived, so this is not
+            # the old lost-stdout bug below; saying "upgrade the CLI" sent owners the wrong way.
+            yield {"type": "error",
+                   "content": localefmt.chu(
+                       "Antigravity CLI đã dùng công cụ nhưng kết thúc mà không viết câu trả lời nào. Hỏi lại; "
+                       "nếu lặp lại, báo nhà phát triển qua GitHub Issues.",
+                       "Antigravity CLI used its tools but ended without writing an answer. Ask again; if it "
+                       "happens again, tell the developer via GitHub Issues.")}
         elif not ket.get("loi"):
             # Lưới an toàn cuối. Bản 1.0.0 của agy có lỗi nuốt stdout khi chạy qua ống dẫn
             # (issue #76 của google-antigravity/antigravity-cli); im lặng ở đây thì người dùng
@@ -1667,6 +2093,9 @@ class AntigravityCLI:
         stop_requested = threading.Event()
         reader_finished = threading.Event()
         deadline_expired = threading.Event()
+        # Set once agy itself has exited (not its children). Adoption of left-behind work waits on it.
+        agy_gone = threading.Event()
+        held: dict = {}
 
         # agy stops itself at --print-timeout and still prints a partial answer; the watchdog only steps in after
         # that, so it does not win the race and lose the partial output (its clock starts earlier, at Popen).
@@ -1684,17 +2113,7 @@ class AntigravityCLI:
         def doc_luong():
             proc = None
             try:
-                try:   # what agy's shell leaves running is adopted after the turn (tien_trinh_nen.ENV_MARK)
-                    import tien_trinh_nen
-                    _env = tien_trinh_nen.mark_env(None, self.tag)
-                except Exception:  # noqa: BLE001
-                    _env = None
-                # An extra Google account (plan_accounts, Linux only): agy runs with that account's own HOME and keeps
-                # its token in a file there instead of the machine's one keyring login.
-                if getattr(self, "agy_home", None):
-                    _env = dict(_env if _env is not None else os.environ)
-                    _env["HOME"] = self.agy_home
-                    _env["GEMINI_FORCE_FILE_STORAGE"] = "true"
+                _env = self.engine_env()
                 proc = subprocess.Popen(
                     args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                     cwd=self.cwd, text=True, encoding="utf-8", errors="replace", bufsize=1,
@@ -1702,6 +2121,18 @@ class AntigravityCLI:
                 )
                 with _PROC_LOCK:
                     _ACTIVE_PROCS[proc] = self.tag
+                _yield_cpu(proc)
+                held["proc"] = proc
+
+                def watch_exit(p=proc):
+                    try:
+                        p.wait()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    agy_gone.set()
+
+                threading.Thread(target=watch_exit, daemon=True,
+                                 name=f"javis-agy-exit-{self.tag}").start()
 
                 def watch_stop():
                     # Keep cleanup independent of the cancelled asyncio task, including
@@ -1797,6 +2228,8 @@ class AntigravityCLI:
                         os.unlink(tep_ngu_canh)
                     except Exception:
                         pass
+                if proc is None:
+                    agy_gone.set()
                 reader_finished.set()
                 publish(HET)
 
@@ -1827,12 +2260,14 @@ class AntigravityCLI:
         qua_tran_argv = False
         co_tool = False
         sau_tool = False   # a tool call came since the last text: the next text starts a new paragraph
+        finished_early = False
         import text_breaks
         try:
             while True:
                 ev = await hang.get()
                 if ev is HET:
                     break
+                result_line = is_success_result(ev)
                 if ev.get("_qua_tran"):
                     qua_tran_argv = True      # query() sẽ chạy lại bằng stdin/file
                 if duong == "file" and not doc_duoc:
@@ -1864,10 +2299,27 @@ class AntigravityCLI:
                     for _m in cac_manh[_n:]:
                         if _m:
                             yield {"type": "delta", "content": _m}
+                if result_line:
+                    # The answer is complete. agy still spends 2-3 s shutting its language server
+                    # down before it exits (measured on 1.5.15), and the chat used to wait for that
+                    # with the answer already in hand. Close the turn now; the reader thread lets
+                    # agy finish on its own and only steps in after EXIT_GRACE_S.
+                    finished_early = True
+                    break
         finally:
-            stop_requested.set()
-            # A second Stop may interrupt this wait; the worker still owns cleanup.
-            await asyncio.to_thread(reader_finished.wait, 5)
+            if finished_early:
+                _t = threading.Timer(EXIT_GRACE_S, end_engine_only, args=(held,))
+                _t.daemon = True
+                _t.start()
+                try:   # adoption of left-behind work waits for agy itself to be gone (tien_trinh_nen)
+                    import tien_trinh_nen
+                    tien_trinh_nen.note_engine_exiting(self.tag, agy_gone)
+                except Exception:  # noqa: BLE001
+                    pass
+            else:
+                stop_requested.set()
+                # A second Stop may interrupt this wait; the worker still owns cleanup.
+                await asyncio.to_thread(reader_finished.wait, 5)
         ket.update(text=_chot_van("".join(cac_manh).strip(), chan.get("toan_van", "")),
                    loi=da_loi, cac_loi=cac_loi,
                    ten_ngu_canh=ten_ngu_canh, qua_tran_argv=qua_tran_argv,
@@ -1920,6 +2372,19 @@ class AntigravityCLI:
             _gop.update({k: v for k, v in ev.items() if k != t})
             ev = _gop
 
+        # Usage per model call rides on the agent_response steps (agy 1.5.15): input_tokens leaves the
+        # cached part out, so one call's context is input + cache_read. The `result` total is the sum
+        # for a one-shot process but the RUNNING TOTAL of the whole process in stream mode, so the
+        # turn's own numbers are summed here and the last call gives the thread's size.
+        if isinstance(chan, dict) and str(ev.get("step_type") or "").lower() == "agent_response":
+            _u = ev.get("usage")
+            if isinstance(_u, dict) and _u:
+                _tot = chan.setdefault("_turn_usage", {"input_tokens": 0, "output_tokens": 0,
+                                                       "cache_read_tokens": 0})
+                for _k in _tot:
+                    _tot[_k] += int(_u.get(_k) or 0)
+                chan["_context_tokens"] = int(_u.get("input_tokens") or 0) + int(_u.get("cache_read_tokens") or 0)
+
         # LOẠI bước thật nằm ở `step_type`, không phải ở tầng ngoài. Đo trên agy 1.2.8: mọi
         # bước đều đi chung một tên sự kiện `step_update`, và bước gọi công cụ là
         #   {"step_type":"tool","tool_name":"run_command","state":"ACTIVE"|"DONE",
@@ -1934,14 +2399,19 @@ class AntigravityCLI:
             kho = chan if isinstance(chan, dict) else {}
             da_bao = kho.setdefault("_buoc_tool", set())
             idx = str(ev.get("step_index") or ev.get("tool_id") or ev.get("id") or "")
-            ten = str(ev.get("tool_name") or (ev.get("tool_info") or {}).get("name") or "")
+            info = ev.get("tool_info") if isinstance(ev.get("tool_info"), dict) else {}
+            name = str(ev.get("tool_name") or info.get("name") or "")
+            params = info.get("parameters") if isinstance(info.get("parameters"), dict) else {}
+            name, params = unwrap_mcp_call(name, params)
             ra = []
             if idx not in da_bao:
                 da_bao.add(idx)
-                ra.append({"type": "tool_call", "name": ten, "id": idx,
-                           "input": (ev.get("tool_info") or {}).get("parameters") or {}})
+                ra.append({"type": "tool_call", "name": name, "id": idx, "input": params})
             if str(ev.get("state") or "").upper() == "DONE":
-                ra.append({"type": "tool_result", "id": idx, "status": "", "content": ""})
+                # The DONE line carries the tool's output in tool_info.output (agy 1.5.15). The chat
+                # shows a short tail of it under the step, as it does for Claude Code and Codex.
+                ra.append({"type": "tool_result", "id": idx, "status": "",
+                           "content": str(info.get("output") or "")[:2000]})
             return ra
 
         # Mở mạch: nhặt id hội thoại để lượt sau nối lại được.
@@ -1978,14 +2448,25 @@ class AntigravityCLI:
         ra = []
         if t in ("result", "final", "done", "complete"):
             st = ev.get("stats") or ev.get("usage") or {}
+            # Only a stream turn (agy_warm) sums its steps: there `result` is the process's running total. A one-shot
+            # process reports the turn's own numbers in `result` already.
+            _steps = chan.get("_turn_usage") if isinstance(chan, dict) and chan.get("stream_turn") else None
+            if _steps:
+                st = dict(_steps, total_tokens=_steps["input_tokens"] + _steps["output_tokens"])
             if isinstance(st, dict) and st:
+                _cached = int(st.get("cache_read_tokens") or st.get("cached") or 0)
                 ra.append({"type": "usage",
+                           # the thread's size at the turn's last model call (0 = not reported)
+                           "context_tokens": int((chan or {}).get("_context_tokens") or 0)
+                           or int(st.get("input_tokens") or 0) + _cached,
                            "input_tokens": int(st.get("input_tokens")
                                                or st.get("prompt_tokens") or 0),
                            "output_tokens": int(st.get("output_tokens")
                                                 or st.get("completion_tokens") or 0),
                            "total_tokens": int(st.get("total_tokens") or 0),
-                           "cached": int(st.get("cached") or 0)})
+                           # agy names it cache_read_tokens (1.5.15), and its input_tokens leaves
+                           # the cached part out.
+                           "cached": int(st.get("cache_read_tokens") or st.get("cached") or 0)})
             if str(ev.get("status") or "").lower() == "error":
                 e = ev.get("error") or {}
                 tin = str(e.get("message") if isinstance(e, dict) else e) or ""
@@ -2023,6 +2504,46 @@ class AntigravityCLI:
                         cac_manh.append(vv)
                         break
         return ra
+
+
+_MCP_CALL = "call_mcp_tool"
+_HUB_RUN_TOOL = "javis_run_tool"
+
+
+def unwrap_mcp_call(name: str, params: dict) -> tuple[str, dict]:
+    """agy's `call_mcp_tool` step -> the tool really called, with its own arguments.
+
+    agy reaches every MCP tool through one native tool (measured on agy 1.5.15):
+
+        {"ServerName": "javis", "ToolName": "javis_run_tool",
+         "Arguments": {"name": "javis_workflow", "args": {"op": "runs"}},
+         "toolAction": "Calling javis_workflow", "toolSummary": "List workflow runs"}
+
+    and Javis's hub wraps once more behind `javis_run_tool` (the lazy tool tier). Shown as is, the
+    chat read "call_mcp_tool" for every hub call and nothing else. The model's own `toolSummary`
+    rides along so the step label stays readable. Anything else comes back untouched.
+    """
+    if name != _MCP_CALL or not isinstance(params, dict):
+        return name, params if isinstance(params, dict) else {}
+    lowered = {str(k).lower(): v for k, v in params.items()}
+    tool = lowered.get("toolname")
+    args = lowered.get("arguments")
+    if isinstance(args, str) and args.strip()[:1] == "{":
+        try:
+            args = json.loads(args)
+        except Exception:  # noqa: BLE001 - a label must never break a turn
+            args = None
+    if not isinstance(tool, str) or not tool.strip():
+        return name, params
+    tool = tool.strip()
+    args = args if isinstance(args, dict) else {}
+    if tool == _HUB_RUN_TOOL and isinstance(args.get("name"), str) and args["name"].strip():
+        tool = args["name"].strip()
+        args = args.get("args") if isinstance(args.get("args"), dict) else {}
+    summary = lowered.get("toolsummary")
+    if isinstance(summary, str) and summary.strip() and "toolSummary" not in args:
+        args = {**args, "toolSummary": summary.strip()}
+    return tool, args
 
 
 def _chot_van(gom: str, toan_van: str) -> str:
@@ -2081,7 +2602,7 @@ def kiem_tra_nhanh(timeout: float = 60.0) -> dict:
         # (xem chú thích dưới) - cắt stdin để nó thoát ngay với mã lỗi thay vì treo đủ timeout.
         r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", timeout=timeout, creationflags=_no_window(),
-                           stdin=subprocess.DEVNULL)
+                           stdin=subprocess.DEVNULL, env=child_env.for_engine())   # a real agent turn
     except subprocess.TimeoutExpired as e:
         # Hết giờ ở đây gần như LUÔN là "chưa đăng nhập" chứ không phải máy chậm: chưa có phiên
         # thì `agy` mở menu "Select login method" rồi ngồi chờ bàn phím, mà ở đây không có ai

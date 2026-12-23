@@ -197,7 +197,8 @@ check("và làm mới cache hub sau khi đổi", "mcp_hub.invalidate_cache()" in
 check("/connect/catalog trả cả danh sách đã gỡ và mồ côi",
       '"removed"' in src_main and '"orphans": mcp_store.orphans()' in src_main)
 
-src_js = (DASHBOARD / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+src_js = "\n".join([(DASHBOARD / "console.js").read_text(encoding="utf-8"), (DASHBOARD / "console-models.js").read_text(encoding="utf-8"), (DASHBOARD / "console-apps.js").read_text(encoding="utf-8")])
 check("giao diện có nút gỡ và nút cài lại",
       "data-coreoff" in src_js and "data-coreon" in src_js)
 check("và có băng báo kết nối đang dừng vì thiếu dịch vụ", "banMoCoi" in src_js)
@@ -210,9 +211,9 @@ check("CANARY: không còn xui người dùng xoá kết nối để chữa mồ
       "cập nhật app, hoặc xoá kết nối" not in src_js)
 check("thẻ 'Tự thêm' không có nút gỡ", 'con.id === "custom" ? ""' in src_js)
 
-# Trang Kết nối tách hai tab từ 0.55.32. Nó vốn gộp "thứ đang chạy" và "thứ đấu thêm được" vào
+# Trang Ứng dụng tách hai tab từ 0.55.32. Nó vốn gộp "thứ đang chạy" và "thứ đấu thêm được" vào
 # một mạch cuộn, nên người đã đấu vài chục tài khoản phải cuộn hết đống đó mới tới chỗ đấu mới.
-check("trang Kết nối có hai khối tách rời",
+check("trang Ứng dụng có hai khối tách rời",
       'id="mcpTabDaNoi"' in src_js and 'id="mcpTabSanCo"' in src_js)
 # Ẩn chứ KHÔNG bỏ khỏi DOM: phần dây nối bên dưới tìm theo id và chạy MỘT lần cho cả hai khối.
 # Vẽ lẻ từng khối là mọi nút của khối kia mất handler mà không ai thấy cho tới lúc bấm.
@@ -256,8 +257,11 @@ check("lớp tab-kho có kiểu dáng riêng trong css",
 # ReferenceError giữa vòng tô chấm sức khoẻ, mà forEach không bắt lỗi, nên mọi kết nối sau cái
 # đầu tiên có `checked_at` đều không được tô - và vòng làm mới 60 giây lại ném thêm một lần.
 check("không còn gọi hàm zlAgo đã biến mất", "+ zlAgo(" not in src_js)
+# 2026-12-14: the status sentence of an account moved with the account rows to connect-accounts.js (lazy group
+# "packs"), and the helper that says how long ago a check ran is named accAgo there.
+_acc_js = (DASHBOARD / "connect-accounts.js").read_text(encoding="utf-8")
 check("và có hàm thay thế được định nghĩa thật",
-      "function _lucNao" in src_js and "_lucNao(rec.checked_at)" in src_js)
+      "function accAgo" in _acc_js and "accAgo(rec.checked_at)" in _acc_js and "zlAgo(" not in _acc_js)
 
 # ============================================================
 # Connector của app hiện TRONG kho, và gỡ rồi thì phải thấy là đã gỡ

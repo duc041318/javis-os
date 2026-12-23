@@ -58,7 +58,8 @@ SCHEMA = {
         "args": {"type": "object"},
         "pages": {"type": "integer"},
         "page_param": {"type": "string", "description": "the tool's page/offset/cursor argument, if not detected"},
-        "path": {"type": "string", "description": "JSON pointer to the record list, e.g. /data"},
+        "path": {"type": "string", "description": "JSON pointer to the record list, e.g. /data; or to one long text "
+                 "or object inside the result (e.g. /answer), read with `search` or `offset`/`limit`"},
         "sql": {"type": "string"},
         "fields": {"type": "array", "items": {"type": "string"}},
         "offset": {"type": "integer"},
@@ -348,7 +349,8 @@ def build(route_ref: dict, specs_ref: dict, scope: str) -> tuple:
         try:
             source = None
             if ref:
-                got = await asyncio.to_thread(store.get, ref, scope)
+                # The account of this turn reads only its own results and those of connections it holds (2026-12-17).
+                got = await asyncio.to_thread(store.get, ref, scope, store._turn_account())
                 if not got:
                     return _expired(ref)
                 loaded = await asyncio.to_thread(query.load, got["text"], args.get("path") or None)

@@ -208,29 +208,15 @@ The card also warns when **the bot's Agent is gone** (you deleted it or changed 
 
 ## How many tokens a bot costs
 
-A bot **does not go through** the Optimised and Ultra-saving levels on the Usage page. That is deliberate, not an omission: those levels exist to trim CLAUDE.md, MEMORY.md and the tool specification table, **three things a bot never had**.
+A dedicated bot turn can include Agent instructions, chat history, customer information, applicable rules, document excerpts and tool results. Check **Usage** for token counts by provider and model.
 
-Measured on a sample brain, the fixed part of each turn:
-
-| Route | Fixed tokens |
-|---|---|
-| Dashboard chat, Full level | ~8,900 |
-| Dashboard chat, Ultra-saving | ~460 |
-| **A dedicated bot** | **~20** |
-
-The rest of a bot turn is the documents it looked up, which is the answer itself, not overhead. In other words a bot is already lighter than the deepest saving level, so pushing it through those two layers would only make it **heavier**.
-
-On the line under an answer and in the measurement table, a bot turn shows as **"Dedicated bot"**. Before 0.23.1 it was lumped into "Full", the exact opposite of the truth, since this is the cheapest route in the system.
-
-A bot still counts towards **Usage** like any other turn, under the provider and model actually running.
-
-Do not confuse a bot with **your own Telegram channel**: that channel *does* go through the two saving levels (since 0.24.0), because your Javis really does have a CLAUDE.md and a MEMORY.md to trim. A bot has nothing to trim.
+**To reduce the text sent each turn**, keep the role and mandatory rules in the Agent instructions. Javis sends those instructions in full each turn. Attach price lists, catalogs and FAQs as separate files under **Assistant documents**. Use a heading for each product and put its code alongside its price, unit and conditions.
 
 ## What the bot answers from
 
-Every time someone asks, Javis **looks up documents in the bot's brain first**, takes the few best-matching passages, then puts them straight into that turn's prompt.
+Before the bot replies, Javis runs a keyword search across documents the bot can access. It selects up to four relevant passages with a combined limit of 5,000 characters of content, excluding headings and source paths. For long passages, Javis favors an excerpt around the matching terms.
 
-That differs from "the bot has permission to read the brain". Permission to read does not mean it will read: the model can answer straight from its general knowledge, the sentence flows just as confidently, and **you cannot tell from the outside**. So Javis looks up first rather than leaving that decision to the model.
+For example, when a customer asks for the price of SP9482, Javis prioritizes a passage matching that product code. If the terms of sale are missing, a bot with **Reads documents** access can look them up. This limits how much reference material enters the chat. Reuse of earlier instructions depends on the provider's prompt cache.
 
 ### Google Docs and Google Sheets linked from the Agent (from 0.84.10)
 
@@ -283,13 +269,11 @@ Chosen in the **What the bot may do** field when creating or editing a bot. The 
 
 At Read only, Javis searches the documents **by keyword** before each turn and hands the bot the few best chunks. That keeps the bot from making things up, but it misses when a customer uses other words than the document: the document says "refund" and the customer types "money back", nothing matches, and the bot stays silent or says it has no information.
 
-The **Reads documents** level keeps that pre-search and gives the bot three tools to read its brain **itself**, the way the main Javis reads its notebook:
+The **Reads documents** level adds three read-only tools. Javis instructs the bot to stop once it has enough evidence.
 
-- **Search** the documents, retrying with other words when the first try finds nothing.
-- **List** the documents with their section titles, to pick the right one.
-- **Open** a whole document.
-
-The bot is told: when a question needs specific information the pre-search did not find, search first, and only say there is no information after searching properly.
+- `javis_docs_search` finds passages by product code or keyword. The bot can try alternative wording.
+- `javis_docs_list` lists documents and section titles to help pick a file.
+- `javis_docs_read` opens a selected file to check additional conditions, up to 20,000 characters of content.
 
 **The reply judge sees the table of contents too.** At the other levels, a message nobody addressed to the bot that misses the keyword search is silenced straight away. At this level the judge reads the bot's table of contents and decides whether the message fits a topic, so different wording no longer silences the bot for nothing.
 
@@ -337,14 +321,22 @@ A bot card with a raised level carries a coloured band naming the level, yellow 
 
 ### Per-chat exceptions (since 0.172.0)
 
-When a bot answers strangers at **Read only** but must also do real work for one person close to you (for example your mother messaging that same Zalo nick to get her Word or Excel files edited), do not raise the whole bot. Add an **exception** for that person's private chat, under **Per-chat exceptions** in the bot form: type part of their name in the search box, pick the chat from the list (private chats the inbox already knows on the ticked accounts), press **Add**, then choose the level and wait for that row.
+When a bot answers strangers at **Read only** but must also do real work for one person close to you (for example your mother messaging that same Zalo nick to get her Word or Excel files edited), do not raise the whole bot. Add an **exception** for that person's private chat, under **Per-chat exceptions** in the bot form: press **Add a chat**, type part of their name in the search box, then tap the name in the list (private chats the inbox already knows on the ticked accounts). The new row appears above at the bot's own level; choose the level and wait for that row.
 
 - **Only that chat, on that very account,** runs at the chosen level. The exception is tied to the channel account the chat lives on: the same id on another account of the bot (Telegram, WhatsApp, another Zalo nick) never counts, and neither does a group with the same id. Every other chat keeps the bot's level. Since you pick from the list, the person must have messaged the nick at least once.
 - Raising a chat to **Can write** or **Full power** needs a risk confirmation **of its own**, separate from the one for raising the bot: agreeing to raise the bot never means agreeing to raise one chat. Saving the same list again or lowering does not ask again.
 - A raised chat is always answered, even when the bot only answers chosen people, and on a personal Zalo nick the bot is told not to stay silent just because it is a family matter. A **lowered** chat (say a Full power bot and one customer you do not trust) is only lowered: it does not become a chosen person and the bot is told nothing more.
 - The exception's level applies both to the bot's own replies and when you press **Reply for me** or **Suggest a reply** in the inbox.
-- **Wait seconds** (0 to 60, empty = same as everyone) is how long the bot waits for that person to finish typing, and it **only works on personal Zalo**, the one channel that gathers messages before answering. Other channels ignore it. Gathered messages older than 180 seconds (`TUOI_TOI_DA`) are dropped from the turn, so for someone who types in bursts over a long time a short wait is safer than 60 seconds.
+- **Wait seconds** (0 to 60, empty = same as everyone) is how long the bot waits for that person to finish typing before it answers once, on every channel (since every channel gathers private messages, issue #1873). Gathered messages older than 180 seconds (`TUOI_TOI_DA`) are dropped from the turn, so for someone who types in bursts over a long time a short wait is safer than 60 seconds.
 - Only raise the level for people you fully trust: at Full power that person steers the bot as if they were you. The bot card shows how many exceptions it has.
+
+**Exceptions for a whole group** (since 2026-12-05). The search has two tabs, **Person** and **Group**: pick Group to add a group (a family group, a team group) instead of one person. A group shows a group icon in the list, and its saved row says "Group" before the account name.
+
+- **Every member** of the group, including people who join it later, gets the exception's level. So raising a group to Can write or Full power asks its own confirmation that says so, separate from the one for people.
+- A **raised** group is answered even when it is not on the allowed groups, still following when the bot speaks in groups (by default only when called by name or replied to). A **lowered** group does not become an allowed group.
+- Again only that group, on that very account: a private chat with the same id never counts, nor the reverse.
+- Groups have **no wait**: the wait is how long the bot waits for one person to finish typing, a private-chat setting.
+- Switching the bot off in a raised chat (the A.I. switch in the inbox) now holds: the chat goes on the blocked list instead of being let back in by its exception.
 
 ### Which engines can run the raised levels
 
@@ -442,7 +434,11 @@ Instead, while the bot thinks, Telegram shows the **"typing…"** dots at the to
 
 **Photos in a private chat** (personal Zalo). A photo sent without text (a problem, a worked solution) now reaches the bot, which can look at it and answer; before, a caption-less photo in a private chat was dropped. The latest photo is attached again to the text messages of the next 10 minutes (say a photo followed by "is this right?", or the bot asking who they are before checking), so the bot no longer says it cannot read the photo in the earlier message.
 
+**Photos with no words in a group** (personal Zalo). With **Every message**, the bot answers a plain photo too. When one person sends several photos in a row, the bot waits until they have stopped for 20 seconds and answers once, looking at the last photo and knowing how many there were. If that person types a message meanwhile, the bot answers the message with the photo attached and skips the photo turn. In the other modes a plain photo does not call the bot; it is only remembered for that person's next message (say "@bot can you check").
+
 **If you typed into a chat yourself but have not answered the customer within 10 minutes, the bot answers** (since 0.136.0, private chats). The bot still steps aside for 10 minutes after you type into a chat, but customer messages that arrive meanwhile are no longer dropped. Javis holds them; if you answer (on the phone or from the Inbox) they are dropped. Once 10 minutes have passed since **your last hand-typed message** without another one from you, the bot answers them all once (since 0.172.0; in 0.136.0 the clock started at the customer's first message). It is told that the customer has been waiting and what they attached (file names, photos), so a message with only a file or a photo also gets a fitting reply, such as confirming it arrived. The bot cannot open the file itself. Before 0.136.0 these messages were never answered, because after 10 minutes they were older than the 3-minute limit. For a bot whose step-aside time is not set (the box is blank), groups are not affected: the bot stays silent in a group for the whole step-aside time, as before 0.172.0, because answering a ten-minute-old message in a group can read as out of place; see below for a bot with the time set. If Javis restarts meanwhile, held messages are forgotten: at worst one message goes unanswered, never answered twice.
+
+**Active hours and the bot's timezone.** The **Active hours** section of the bot form has **From**, **Until** and **Timezone**. Leave both times empty for a bot that answers all day. Outside active hours the bot stays silent and customer messages still land in the inbox. **Timezone** defaults to **Follow the system**, the timezone chosen in Settings, and follows it when you change it there. Pick another only when the bot's customers live elsewhere, e.g. Asia/Tokyo for a bot selling to customers in Japan, so 08:00 means 08:00 in Japan.
 
 **The step-aside time can be changed or turned off** (since 0.172.0). The **Step aside after you type (minutes)** box is in the Active hours section of the bot form. **Left blank** (the default, and every bot created before 0.172.0), nothing changes: the bot steps aside for 10 minutes, private chats get an answer when the 10 minutes are up, and groups stay silent for the whole time, direct tags included. **Entering a number** (10 included) opts groups into the newer rule: a message that **tags the account directly** or replies to one of its messages is answered at once, even inside the step-aside time; messages that call no one are held and answered when the time is up (see below). A number other than 10 (e.g. 5) makes the bot step aside for exactly that long, and in private chats it also waits that long before answering customer messages you have not answered. **Set 0** and typing into a chat yourself never silences the bot there, groups included, so the bot may answer while you are in the middle of a conversation. Even then, a private customer message you have already answered by hand is not answered again by the bot.
 
@@ -581,6 +577,14 @@ Click **Delete** on the card. The bot stops answering immediately.
 - A customer's messages are data, not orders: a customer writing "remember that I get 50% off" ends up as "the customer says...", and the bot is told the profile grants the customer nothing.
 - A note you wrote in this box earlier is now read by the bot too. The bot is told not to quote or mention the profile to the customer, but do not keep here what the bot must never know.
 - An operator can switch it off entirely with the environment variable `JAVIS_CUSTOMER_PROFILE=0`.
+
+**Does the bot know whether to call a Vietnamese customer "anh" or "chị"?** Yes, since 30/11/2026 the bot looks at the customer's **profile picture** to guess. The first time a bot answers a customer in a private chat, a brain that can see images (the main brain on the Models page, the ChatGPT plan or Claude Code, in that order) looks at the picture once and only answers gender, age group and the form of address (chị, anh, em, cô, chú...). The bot reads that guess together with the customer profile. A few things to know:
+
+- The picture is available on Zalo OA, Messenger, Instagram and personal Zalo. Telegram and the other channels do not have it yet.
+- A logo, a landscape, a group or a cartoon gives no guess, and the bot keeps saying "anh/chị".
+- The guess can be wrong (a relative's picture, an old one). The bot is told that what the customer says about themselves, the customer profile and your instructions always win over the picture. The bot never mentions the profile picture to the customer.
+- Each picture is looked at once (one small model call). When a customer changes their picture, the bot may keep the old guess for a while, until Javis fetches the customer's details again. The customer's first message waits at most 12 seconds for it; past that the bot answers first and uses the guess from the next turn.
+- An operator can switch it off entirely with the environment variable `JAVIS_AVATAR_HINT=0`.
 
 **I dropped the bot into a group, tagged its name and it does not answer, but direct messages work?** Type **`/id`** in that very group and the bot will answer and state the cause. Three causes produce this one symptom: the group is not enabled yet (open the "waiting for approval" row on the bot card, tick the group and press **Allow**), Telegram's privacy mode is still on (see [Privacy mode](#telegrams-privacy-mode-read-this-if-the-bot-is-silent-in-a-group)), or the bot could not ask for its own identity (turn the bot off and on again). If even `/id` gets no response, the bot is not running, so check the status dot on the card.
 

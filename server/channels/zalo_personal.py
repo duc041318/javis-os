@@ -1,4 +1,4 @@
-"""Kênh Zalo CÁ NHÂN: tài khoản đã quét QR ở trang Kết nối (MCP `javis-zalo`). Đọc tin bằng
+"""Kênh Zalo CÁ NHÂN: tài khoản đã quét QR ở trang Ứng dụng (MCP `javis-zalo`). Đọc tin bằng
 vòng cursor ở `zalo_personal_channel`, gửi tin bằng tool `zalo_send_message` của chính MCP đó.
 
 Gửi từ kênh này là gửi DƯỚI DANH TÍNH CHỦ (không phải bot), nên Hộp thư nói rõ điều đó ở ô
@@ -15,9 +15,11 @@ import asyncio
 import re
 import sys
 import time
+from pathlib import Path
 from typing import Optional
 
 from channels import KenhSpec
+import bot_split as _bot_split
 import localefmt
 import zalo_markup
 
@@ -83,11 +85,17 @@ TAG_FAIL_LIMIT = 3          # từng đó lần tag hỏng LIÊN TIẾP thì ngh
 TAG_PAUSE = 600             # giây nghỉ tag sau khi hỏng liên tiếp; tin vẫn đi bằng MCP như cũ
 # Trần một tin (0.171.2). Zalo từ chối cả tin quá dài (quanh 2000 ký tự) và khách không nhận được gì: chủ repo
 # 16/10/2026 gặp lần thứ ba, hai lần trước ở khách Khang Duy Dao. 1500 chừa chỗ cho "@Tên" khi tag trong nhóm.
-TIN_TOI_DA = 1500
+# The number lives in the channel capability table of bot_split (issue #1833), next to the other channels' limits.
+TIN_TOI_DA = _bot_split.CHANNELS["zalo_personal"].max_len
 NGHI_GIUA_DOAN = 1.2        # giây nghỉ giữa hai đoạn của một câu trả lời dài, cho giống người gõ và giữ thứ tự
 # Chỗ cắt tốt theo thứ tự ưu tiên: hết đoạn văn, hết dòng, hết câu, rồi mới tới khoảng trắng.
 _CHO_CAT = (re.compile(r"\n\s*\n"), re.compile(r"\n"), re.compile(r"[.!?…:;](?=\s)"), re.compile(r"\s"))
 _TAG_STATE: dict = {}       # conn_id -> {"fails": số lần hỏng liên tiếp, "until": giờ hết nghỉ}
+# Issue #2216: a sticker alone in a private chat (a "hi" to open the chat) reaches the bot, at most once per chat in
+# this many seconds, so a burst of stickers costs one turn. Groups stay silent on a bare sticker as before.
+STICKER_TURN_GAP = 600
+_STICKER_TURNS: dict = {}
+
 # "Đang soạn tin" while the bot writes a private reply (0.413.0, owner 30/10/2026: customers should not be able to tell
 # the bot from a person). Needs the MCP tool `zalo_send_typing` (javis-zalo >= 1.9.0); an older MCP answers "tool not
 # found" and the indicator is simply skipped for TYPING_OFF seconds, the reply itself never waits on it.
@@ -95,6 +103,14 @@ TYPING_TOOL = "zalo_send_typing"
 TYPING_DELAY = 1.5          # seconds: a turn that ends quickly (silence, takeover) never shows the indicator
 TYPING_EVERY = 4.0          # Zalo drops the indicator after a few seconds without a new event
 TYPING_OFF = 3600           # seconds without trying again once the MCP lacks the tool
+# Issue #2072: in "Mọi tin" a group photo with no words gets a turn once its sender stops sending photos for this long,
+# so ten photos in a row make one turn, not ten. Issue #2372: 30 rather than 20, so the request people type after their
+# photos usually comes in time to take the photos with it (one answer); one that comes while the photo turn is still
+# being written makes that answer stale (`zc.group_turn_seq`), so it is answered once too.
+PHOTO_GATHER_S = 30
+# Issue #2372: photos a member sends while the bot is still answering that member's own call ("@bot gửi dưới đây", then
+# the photos) join that call: gathered this long, then answered together with it.
+PHOTO_FOLLOW_S = 8
 _TYPING_OFF_UNTIL: dict = {}  # conn_id -> time the indicator may be tried again
 # Groups (owner request 09/11/2026, a bot used as an advisor in a company group: 20 to 30 seconds of silence read as
 # "the bot did not hear"): the indicator starts only once the turn is really going to be answered, i.e. after the
@@ -353,8 +369,8 @@ async def gui(tk: dict, chat_id: str, text: str, chat_type: str = "private", men
     import zalo_personal_channel
     conn = zalo_personal_channel.ket_noi_theo_id(str(tk.get("id") or tk.get("external_id") or ""))
     if not conn:
-        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Kết nối (hoặc đang tắt)",
-                                     "this Zalo account is no longer on the Connections page (or is turned off)")
+        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Ứng dụng (hoặc đang tắt)",
+                                     "this Zalo account is no longer on the Apps page (or is turned off)")
     # Zalo shows its own tag markup as plain code (2026-10-19): keep only the "@Name", which `_send_tagged` turns into a real tag.
     sach = zalo_personal_channel.strip_mention_markup(text)
     if sach != str(text or ""):
@@ -569,8 +585,8 @@ async def send_reaction(tk: dict, chat_id: str, msg_id: str, name: str, chat_typ
     import zalo_personal_channel
     conn = zalo_personal_channel.ket_noi_theo_id(str(tk.get("id") or tk.get("external_id") or ""))
     if not conn:
-        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Kết nối (hoặc đang tắt)",
-                                     "this Zalo account is no longer on the Connections page (or is turned off)")
+        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Ứng dụng (hoặc đang tắt)",
+                                     "this Zalo account is no longer on the Apps page (or is turned off)")
     args = {"threadId": str(chat_id), "threadType": 1 if str(chat_type or "") == "group" else 0, "msgId": str(msg_id),
             "reaction": str(name)}
     if cli_msg_id:
@@ -584,6 +600,34 @@ async def send_reaction(tk: dict, chat_id: str, msg_id: str, name: str, chat_typ
     return True, ""
 
 
+# Rename from the inbox (owner, 2026-11-27). A group gets a new name for every member (`group rename`); a person gets
+# the owner's own nickname for them, which only this account sees (`friend alias`), like renaming a contact in Zalo.
+RENAMES = {"group": "title", "private": "alias"}
+RENAME_TIMEOUT = 40
+
+
+async def rename(tk: dict, chat_id: str, name: str, chat_type: str = "private"):
+    """Rename a chat on Zalo through the CLI, in the session of the signed-in account. `(ok, error)`."""
+    import zalo_cli
+    import zalo_personal_channel
+    conn = zalo_personal_channel.ket_noi_theo_id(str(tk.get("id") or tk.get("external_id") or ""))
+    home = zalo_cli.home_of(conn) if conn else ""
+    if not home:
+        return False, localefmt.chu("tài khoản Zalo này chưa đăng nhập hoặc đã tắt", "this Zalo account is not signed in or is off")
+    group = str(chat_type or "") == "group"
+    cmd = ["group", "rename"] if group else ["friend", "alias"]
+    ok, _d, err = await zalo_cli.run_cli({"home": home}, cmd, [str(chat_id), str(name)], timeout=RENAME_TIMEOUT)
+    if not ok:
+        return False, str(err or "")[:300]
+    if group:
+        # The read loop names a group from its own thread table (refreshed every few minutes): without this the next
+        # message there would still carry the old name.
+        zalo_personal_channel.note_thread_name(str(conn.get("id") or ""), str(chat_id), str(name))
+    else:
+        zalo_personal_channel.note_alias(str(conn.get("id") or ""), str(chat_id), str(name))
+    return True, ""
+
+
 async def gui_anh(tk: dict, chat_id: str, paths, chat_type: str = "private"):
     """Send images the bot asked for (0.84.3), after its text. `(ok, error)`.
 
@@ -593,8 +637,8 @@ async def gui_anh(tk: dict, chat_id: str, paths, chat_type: str = "private"):
     import zalo_personal_channel
     conn = zalo_personal_channel.ket_noi_theo_id(str(tk.get("id") or tk.get("external_id") or ""))
     if not conn:
-        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Kết nối (hoặc đang tắt)",
-                                     "this Zalo account is no longer on the Connections page (or is turned off)")
+        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Ứng dụng (hoặc đang tắt)",
+                                     "this Zalo account is no longer on the Apps page (or is turned off)")
     home = zalo_cli.home_of(conn)
     ds = [str(x) for x in (paths or []) if str(x or "").strip()]
     if not home or not ds:
@@ -602,6 +646,75 @@ async def gui_anh(tk: dict, chat_id: str, paths, chat_type: str = "private"):
     loai = "1" if str(chat_type or "") == "group" else "0"
     ok, _data, err = await zalo_cli.run_cli({"home": home}, ["msg", "send-image"], [str(chat_id)] + ds, ["-t", loai])
     return (True, "") if ok else (False, str(err or "")[:300])
+
+
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
+
+
+async def send_file(tk: dict, chat_id: str, path: str, caption: str = "", chat_type: str = "private"):
+    """Send one image or file the owner picked in the inbox (2026-11-24). `(ok, error)`, as `gui`.
+
+    An image goes the way the bot's images go (`gui_anh`), a caption after it as its own message; any other file
+    through the MCP file tool (`zalo_cli.send_files`), which takes the caption itself. Each is remembered as our own
+    send first, so its echo is not taken for the owner writing by hand."""
+    import zalo_cli
+    import zalo_personal_channel as zc
+    conn = zc.ket_noi_theo_id(str(tk.get("id") or tk.get("external_id") or ""))
+    if not conn:
+        return False, localefmt.chu("tài khoản Zalo này không còn ở trang Ứng dụng (hoặc đang tắt)",
+                                     "this Zalo account is no longer on the Apps page (or is turned off)")
+    cid, f = str(conn.get("id") or ""), Path(str(path))
+    if f.suffix.lower() in IMAGE_SUFFIXES:
+        zc.ghi_da_gui_anh(cid, str(chat_id), 1)
+        ok, err = await gui_anh({"id": cid}, chat_id, [str(f)], chat_type)
+        if not ok and not send_uncertain(err):
+            zc.forget_sent_images(cid, str(chat_id), 1)
+        if ok and str(caption or "").strip():
+            zc.ghi_da_gui(cid, str(chat_id), caption)
+            return await gui({"id": cid}, chat_id, caption, chat_type)
+        return ok, err
+    zc.ghi_da_gui(cid, str(chat_id), caption or f.name)
+    ok, _data, err = await zalo_cli.send_files(cid, zalo_cli.home_of(conn), str(chat_id), [f],
+                                               1 if str(chat_type or "") == "group" else 0, caption)
+    return (True, "") if ok else (False, str(err or "")[:300])
+
+
+def _turn_photos(meta: dict) -> list:
+    """`[{url, msg}]` of the photos a group turn shows itself (its album, or what a dropped turn handed it)."""
+    import chatbot_runtime
+    return chatbot_runtime.turn_photo_links(meta)
+
+
+def _dedup_photos(photos) -> list:
+    seen, out = set(), []
+    for x in photos or []:
+        u = str((x or {}).get("url") or "") if isinstance(x, dict) else ""
+        if u and u not in seen:
+            seen.add(u)
+            out.append({"url": u, "msg": str(x.get("msg") or "")})
+    return out
+
+
+def _apply_group_carry(meta: dict, cu: dict) -> None:
+    """Issue #2372: this group turn answers for the same member's turn(s) dropped because they wrote again. The model
+    gets their unanswered messages in a note (never the inbox, which already holds them) and sees their photos."""
+    texts = [str(t) for t in cu.get("texts") or [] if str(t or "").strip()]
+    photos = _dedup_photos(cu.get("photos"))
+    if meta.get("co_anh"):
+        own = _turn_photos(meta)
+        allp = _dedup_photos(photos + own[:-1])
+        meta["more_images"] = [x for x in allp if x["url"] != own[-1]["url"]] if own else allp
+    elif photos:
+        meta["_anh_cho_urls"] = photos      # shown like the plain photos `chatbot_runtime.gan_anh_cho` adds
+    if cu.get("called") and not (meta.get("mentioned") or meta.get("reply_to_bot")):
+        meta["mentioned"] = True            # the dropped turn was a call: this one answers that call
+    if texts or photos:
+        kem = f" Kèm {len(photos)} ảnh họ gửi trong các tin đó, đã đính kèm lượt này." if photos else ""
+        meta["ghi_chu_dau"] = ("[Ghi chú của Javis, không phải lời người nhắn: câu trả lời trước của bạn cho người này CHƯA "
+                               "được gửi vì họ nhắn thêm trong lúc bạn soạn. Các tin của họ chưa được đáp, theo thứ tự: "
+                               + (" / ".join(texts) or "(chỉ có ảnh)") + "." + kem + " Hãy trả lời MỘT lần cho các tin "
+                               "này cùng tin mới bên dưới, đừng hỏi lại điều họ đã nói. Việc lượt trước đã làm bằng công "
+                               "cụ (ghi file, gửi tin, đặt lịch) là ĐÃ xong, đừng làm lại.]")
 
 
 class Transport:
@@ -627,6 +740,11 @@ class Transport:
         self.last_error = ""
         self._task = None
         self._khoa = {}         # thread -> Lock: một cuộc chat một lượt, khỏi trả lời chồng nhau
+        # Issue #2072: (thread, sender) -> {"n", "ev", "task"}: plain group photos gathered into one turn ("Mọi tin").
+        self._photo_batch = {}
+        # Issue #2372: (thread, sender) -> [{"called"}]: that member's group turns not finished yet (waiting for the
+        # chat's lock, or being written), so photos they send now can join them.
+        self._member_turns = {}
 
     def _nhuong_phut(self):
         """The bot's saved `nhuong_tay_phut` as an int, or None when the owner never set it (old records, blank)."""
@@ -681,9 +799,9 @@ class Transport:
                 if not zc.ket_noi_theo_id(self.conn_id):
                     self.status = "error"
                     self.last_error = localefmt.chu(
-                        "Kết nối Zalo này không còn (hoặc đang tắt) ở trang Kết nối, "
+                        "Kết nối Zalo này không còn (hoặc đang tắt) ở trang Ứng dụng, "
                         "bot không nhận được tin.",
-                        "This Zalo connection is gone (or turned off) on the Connections page, "
+                        "This Zalo connection is gone (or turned off) on the Apps page, "
                         "so the bot receives no messages.")
                 elif tt.get("loi"):
                     self.status = "error"
@@ -707,9 +825,15 @@ class Transport:
             await asyncio.sleep(10)
 
     # ---- một tin khách ---------------------------------------------------------------
-    def _che_do_nhom(self) -> str:
+    def _che_do_nhom(self, thread: str = "") -> str:
+        """When the bot speaks in group `thread`: that group's own pick from the inbox (2026-12-08), else the bot's."""
         try:
-            return str((self.cfg_fn() if self.cfg_fn else {}).get("reply_when") or "")
+            cfg = (self.cfg_fn() if self.cfg_fn else {}) or {}
+            if thread:
+                import chatbot_runtime
+                cfg = chatbot_runtime.apply_chat_reply_when(
+                    cfg, {"chat_id": str(thread), "chat_type": "group", "account_id": self.conn_id})
+            return str(cfg.get("reply_when") or "")
         except Exception:
             return ""
 
@@ -726,21 +850,74 @@ class Transport:
         except Exception as e:
             print(f"[zalo-personal bot {self.conn_id}] báo nhóm lỗi: {e}", file=sys.stderr)
 
-    def _nho_anh_tron(self, ev: dict, thread: str):
+    def _nho_anh_tron(self, ev: dict, thread: str) -> bool:
+        """Remember a plain group photo for the sender's next turn. True when it counts (not the bot's own, not old)."""
         import zalo_personal_channel as zc
         minh = (zc._ID_MINH.get(self.conn_id) or {}).get("uid")
         nguoi = str(ev.get("sender_id") or "")
         url = str((ev.get("metadata") or {}).get("image_url") or "")
         if not nguoi or not url or (minh and nguoi == minh):
-            return
-        if time.time() - float(ev.get("created_at") or 0) > zc.TUOI_TOI_DA:
-            return
+            return False
+        if zc.too_old(ev, time.time()):
+            return False
         try:
             self.policy.nho_anh({"chat_id": thread, "chat_type": "group", "user_id": nguoi, "co_anh": True,
                                  "image_url": url, "message_id": str(ev.get("external_message_id") or ""),
                                  "account_id": self.conn_id})
         except Exception as e:      # noqa: BLE001 - nhớ ảnh hỏng không được làm sập vòng đọc tin
             print(f"[zalo-personal bot {self.conn_id}] nhớ ảnh trơn lỗi: {type(e).__name__}: {e}", file=sys.stderr)
+        return True
+
+    def _gather_photo(self, ev: dict, thread: str, follow: Optional[dict] = None) -> None:
+        """Issue #2072: with "Mọi tin" a plain group photo gets a turn of its own. Photos one person sends in a row
+        are gathered: the turn runs once they stop for PHOTO_GATHER_S, as "[N ảnh, không kèm lời nhắn]" with every
+        photo (issue #2215). A text from that person meanwhile takes the photos with it (`_drop_photo_batch`).
+
+        `follow` (issue #2372): the photos join that person's own call still being answered, in any mode. They are
+        gathered for PHOTO_FOLLOW_S only, and the turn carries the call's flags (`goi_tiep`), so it is answered like
+        the call it continues."""
+        key = (thread, str(ev.get("sender_id") or ""))
+        b = self._photo_batch.setdefault(key, {"n": 0, "ev": None, "task": None, "photos": [], "follow": None})
+        b["n"] += 1
+        if b["ev"] is not None:
+            md = b["ev"].get("metadata") or {}
+            b["photos"].append({"url": str(md.get("image_url") or ""), "msg": str(b["ev"].get("external_message_id") or "")})
+        b["ev"] = ev
+        if follow is not None:
+            f = b.get("follow") or {}
+            b["follow"] = {k: bool(f.get(k) or follow.get(k)) for k in ("mentioned", "reply_to_bot")}
+        if b["task"] is not None:
+            b["task"].cancel()
+        wait = PHOTO_FOLLOW_S if b.get("follow") is not None else PHOTO_GATHER_S
+        b["task"] = asyncio.get_running_loop().create_task(self._release_photos(key, wait))
+
+    def _drop_photo_batch(self, thread: str, sender: str) -> None:
+        b = self._photo_batch.pop((thread, str(sender or "")), None)
+        if b and b.get("task") is not None:
+            b["task"].cancel()
+
+    async def _release_photos(self, key, wait: float = None) -> None:
+        await asyncio.sleep(PHOTO_GATHER_S if wait is None else wait)
+        b = self._photo_batch.pop(key, None)
+        if not b or not b.get("ev"):
+            return
+        ev = dict(b["ev"])
+        ev["metadata"] = dict(ev.get("metadata") or {}, photo_batch=int(b["n"]), more_images=b.get("photos") or [])
+        if b.get("follow") is not None:
+            ev["metadata"]["goi_tiep"] = dict(b["follow"])
+        await self.xu_ly(ev)
+
+    def _own_turn_in_flight(self, ev: dict, thread: str) -> Optional[dict]:
+        """Issue #2372: the call flags of this person's own group turns still being answered, when what they send now
+        should join them: one of those turns called the bot, or the group answers every message. None otherwise (a
+        plain photo is then only remembered for their next call, as before)."""
+        pending = self._member_turns.get((thread, str(ev.get("sender_id") or ""))) or []
+        if not pending:
+            return None
+        if not any(t.get("called") for t in pending) and self._che_do_nhom(thread) != "always":
+            return None
+        return {"mentioned": any(t.get("mentioned") for t in pending),
+                "reply_to_bot": any(t.get("reply_to_bot") for t in pending)}
 
     async def _tai_file(self, files: list, text: str, meta: dict, thread: str, chi_file: bool) -> tuple:
         """Tải các file khách gửi về `inbox/khach` của brain bot, rồi gắn dấu file vào lượt.
@@ -776,7 +953,8 @@ class Transport:
             return text, [], False
         ddir = self.download_dir(thread) if callable(self.download_dir) else self.download_dir
         inbox = Path(ddir) if ddir else None
-        if inbox is None or inbox.parts[-2:] != ("inbox", "khach"):
+        # `inbox/khach`, or the chat's own folder under it (2026-12-17, `bot_paths.chat_folder`).
+        if inbox is None or ("inbox", "khach") not in (inbox.parts[-2:], inbox.parts[-3:-1]):
             raise ValueError("thiếu thư mục inbox/khach của brain bot")
         da_tai = []
         for att in files:
@@ -798,7 +976,7 @@ class Transport:
 
         Các rào, theo thứ tự rẻ tới đắt (cái nào chặn thì KHÔNG tốn một lượt model):
           - tin dạng CHỮ, FILE, hoặc tin ẢNH có CHÚ THÍCH (0.65.13: chú thích coi như nội dung tin, nên "@bot ..." viết trong chú thích ảnh là một cái tag thật),
-            ở chat riêng hoặc nhóm (tiếng bỏ qua; file tải sau precheck; ảnh trơn trong nhóm không trả lời nhưng được NHỚ cho lần người đó gọi bot ngay sau);
+            ở chat riêng hoặc nhóm (tiếng bỏ qua; file tải sau precheck; ảnh trơn trong nhóm được NHỚ cho lần người đó gọi bot ngay sau, và ở chế độ Mọi tin được gom thành một lượt, issue #2072);
           - tin cũ quá `TUOI_TOI_DA` bỏ qua (bộ đệm MCP lúc mới bật);
           - chủ vừa TỰ TAY nhắn cuộc chat này thì nhường;
           - nhóm: phải được chủ cho phép (chưa thì im TUYỆT ĐỐI và hiện lên hàng chờ duyệt);
@@ -810,6 +988,7 @@ class Transport:
         Trong NHÓM bot KHÔNG bao giờ nói một câu cố định nào (như "em chưa được bật cho nhóm
         này" của Telegram): nick này là người thật, câu đó khai với cả nhóm rằng đây là máy.
         """
+        sticker_key = None
         import chatbot_tu_dong
         import conversations      # nhập trễ: conversations nạp sổ kênh lúc import, nhập ở đầu file là vòng import
         import zalo_personal_channel as zc
@@ -819,8 +998,10 @@ class Transport:
         vao_nhom = md0.get("member_join")
         if vao_nhom and loai != "group":
             return
-        if loai not in ("private", "group") or (kieu not in ("text", "image", "file", "reaction", "video", "audio")
-                                                and not vao_nhom):
+        if loai not in ("private", "group") or (kieu not in ("text", "image", "file", "reaction", "video", "audio",
+                                                             "sticker") and not vao_nhom):
+            return
+        if kieu == "sticker" and loai == "group" and not md0.get("gop"):
             return
         nhom = loai == "group"
         # A customer's emoji reaction (0.334.0) reaches the bot as its describing line. Nothing here decides whether it
@@ -861,7 +1042,7 @@ class Transport:
             # Lượt gộp (0.128.0, `zalo_personal_channel.gop_tin`) đã bóc chú thích ảnh từng tin rồi nối lại: lấy nguyên.
             gop = bool(md0.get("gop"))
             text = (conversations.chu_thich_anh(ev.get("text")) if co_anh and not gop
-                    else "" if kieu in ("video", "audio") and not gop      # its text is only its link
+                    else "" if kieu in ("video", "audio", "sticker") and not gop      # its text is a link or raw data
                     else str(ev.get("text") or "").strip())
         if chi_file and not text:
             text = "(người dùng gửi file)"
@@ -875,16 +1056,37 @@ class Transport:
             # cảnh "lúc thấy lúc không" chủ repo báo 09/10. Chạy TRƯỚC mọi await: ảnh và câu tag về cùng một
             # nhịp đọc thì ảnh đã được nhớ trước khi lượt của câu tag cần tới nó.
             if co_anh and loai == "group" and self.policy is not None:
-                self._nho_anh_tron(ev, thread)
-                return
+                n_photos = int(md0.get("photo_batch") or 0)
+                if not n_photos:
+                    # Issue #2072: "Mọi tin" means every message, photos with no words included; other modes keep
+                    # the photo for the person's next turn only. Issue #2372: photos the person sends while their own
+                    # turn is still being answered join that turn, in every mode: the answer being written is stale
+                    # from now (`zc.group_turn_seq`) and the gathered photos are answered together with it.
+                    if self._nho_anh_tron(ev, thread):
+                        follow = self._own_turn_in_flight(ev, thread)
+                        if follow is not None:
+                            zc.group_turn_seq(self.conn_id, thread, str(ev.get("sender_id") or ""))
+                            self._gather_photo(ev, thread, follow)
+                        elif self._che_do_nhom(thread) == "always":
+                            self._gather_photo(ev, thread)
+                    return
+                text = (f"[{n_photos} ảnh, không kèm lời nhắn]" if n_photos > 1 else "[Một ảnh, không kèm lời nhắn]")
             # Chat riêng: ảnh không kèm chữ vẫn là người ta đang nhờ xem ảnh (gửi đề, gửi bài làm). Trước đây bị bỏ hẳn
             # ở đây, nên bot không bao giờ thấy ảnh gửi trơn (15/10/2026). Đưa cho bot kèm ảnh, Agent tự quyết hỏi gì.
-            if audio_urls and not co_anh and not video_url:
+            elif audio_urls and not co_anh and not video_url:
                 import chatbot_runtime
                 text = chatbot_runtime.AUDIO_TRON
             elif video_url and not co_anh:
                 import chatbot_runtime
                 text = chatbot_runtime.VIDEO_TRON
+            elif kieu == "sticker" and not nhom:
+                key, now = (self.conn_id, thread), time.time()
+                if now - _STICKER_TURNS.get(key, 0) < STICKER_TURN_GAP:
+                    return
+                for k in [k for k, t in _STICKER_TURNS.items() if now - t >= STICKER_TURN_GAP]:
+                    del _STICKER_TURNS[k]
+                sticker_key = key     # counted once the turn really reaches the bot, not before the gates below
+                text = "[The customer sent a sticker with no words]"
             elif not (co_anh and loai == "private" and (ev.get("metadata") or {}).get("image_url")):
                 return
             else:
@@ -904,7 +1106,7 @@ class Transport:
         # bot's yield time (`zc.tay_im_cua`, default `CHO_CHU_TRA_LOI`) has passed since the owner's LAST hand-typed
         # message; in groups this happens only when the bot's yield time was saved explicitly (`zc.yield_explicit`).
         sau_chu_im = bool((ev.get("metadata") or {}).get("sau_chu_im"))
-        if time.time() - float(ev.get("created_at") or 0) > zc.TUOI_TOI_DA and not sau_chu_im:
+        if zc.too_old(ev, time.time()) and not sau_chu_im:
             return
         # With a 0-minute yield the bot does not go quiet, but a private message the owner has already answered by
         # hand is not answered again under the owner's name (held turns are filtered the same way in `xa_cho_chu`).
@@ -945,6 +1147,8 @@ class Transport:
             meta["co_anh"] = True
             # 0.74.1: the photo's link, so the bot can actually look at it (see `chatbot_runtime.anh_cho_bot`).
             meta["image_url"] = str((ev.get("metadata") or {}).get("image_url") or "")
+            if md0.get("more_images"):
+                meta["more_images"] = list(md0["more_images"])      # the album's earlier photos (issue #2215)
             if not nhom:
                 zc.nho_anh_rieng(self.conn_id, thread, meta["image_url"])
         elif not vao_nhom and not is_reaction:
@@ -987,6 +1191,13 @@ class Transport:
         elif nhom:
             conn = zc.ket_noi_theo_id(self.conn_id) or {}
             tag, rep = zc.nhan_dien_goi(self.conn_id, ev, (conn.get("label") or "",))
+            # Issue #2372: what the person sends while their own call is still being answered is part of that call
+            # ("@bot kiểm tra đơn", then "mã 985"): answered like it, together with it. Photos joined it on arrival
+            # (`_gather_photo(follow=)`); a bare file keeps its own rule (`zc.remember_bare_file`).
+            joined = (md0.get("goi_tiep") if md0.get("photo_batch")
+                      else None if tag or rep or chi_file else self._own_turn_in_flight(ev, thread))
+            if isinstance(joined, dict):
+                tag, rep = bool(tag or joined.get("mentioned")), bool(rep or joined.get("reply_to_bot"))
             meta["mentioned"], meta["reply_to_bot"] = tag, rep
             duoc_goi = tag or rep
             if chu_nhuong and not duoc_goi:
@@ -1006,11 +1217,17 @@ class Transport:
             # Files in a group (0.336.0, see `zc.remember_bare_file`): a file nobody addressed to the bot waits for its
             # sender's next call; a call that quotes a file, or comes right after the sender's bare file, gets it.
             nguoi = str(ev.get("sender_id") or "")
-            if chi_file and files and not duoc_goi and self._che_do_nhom() != "always":
+            if chi_file and files and not duoc_goi and self._che_do_nhom(thread) != "always":
                 zc.remember_bare_file(self.conn_id, thread, nguoi, files[0], float(ev.get("created_at") or 0))
             elif (duoc_goi and not files and nguoi and ev.get("sender_type") == "customer" and self.precheck_fn
                   and str(ev.get("account_id") or "") == self.conn_id):
-                files = zc.quoted_file(self.conn_id, thread, md0) or zc.take_bare_files(self.conn_id, thread, nguoi)
+                files = (zc.quoted_file(self.conn_id, thread, md0) or zc.take_bare_files(self.conn_id, thread, nguoi)
+                         or (zc.asks_for_file(text)
+                             and zc.recent_group_files(self.conn_id, thread, str(ev.get("external_message_id") or "")))
+                         or [])
+        # Issue #2372: the group member this turn answers, and its entry in `_member_turns` once it is on its way.
+        member = str(ev.get("sender_id") or "") if nhom and not vao_nhom and not is_reaction else ""
+        member_turn = None
         try:
             if self.precheck_fn:
                 r = self.precheck_fn(text, meta)
@@ -1021,9 +1238,9 @@ class Transport:
                     if cau and not nhom:
                         await self._gui(thread, cau, "private")
                     return
-            if chi_file and nhom and not duoc_goi and self._che_do_nhom() != "always":
+            if chi_file and nhom and not duoc_goi and self._che_do_nhom(thread) != "always":
                 return  # file thả vào nhóm mà không ai gọi bot: không tải, không đưa qua bộ phán xử
-            if nhom and not duoc_goi and self._che_do_nhom() == "auto":
+            if nhom and not duoc_goi and self._che_do_nhom(thread) == "auto":
                 if pol and pol.get("mode") == "on":
                     # Bộ phán xử thay cửa từ khoá: tin hiển nhiên không đáng đã được ghi vết và bỏ ở `prepare`.
                     if pol.get("action") == "drop":
@@ -1038,6 +1255,19 @@ class Transport:
                     return
                 if zc._BOTS.get(self.conn_id) is not self:
                     return      # bot bị tắt lúc đang chờ: nút Tắt phải có tác dụng ngay
+            if member and not chi_file:
+                # Issue #2372: this message of `member` will be answered. Their photos being gathered ride along in it
+                # (remembered, `chatbot_runtime.gan_anh_cho`), so the gathered turn is dropped, not sent as well (issue
+                # #2072). Their earlier turn still being written is stale from now, and this one answers for both;
+                # other members' turns are untouched. A turn that reads files is never dropped (no `seq_cuoi`).
+                if not md0.get("photo_batch"):
+                    self._drop_photo_batch(thread, member)
+                seq = zc.group_turn_seq(self.conn_id, thread, member)
+                if not files:
+                    meta["seq_cuoi"] = seq
+                member_turn = {k: bool(meta.get(k)) for k in ("mentioned", "reply_to_bot")}
+                member_turn["called"] = member_turn["mentioned"] or member_turn["reply_to_bot"]
+                self._member_turns.setdefault((thread, member), []).append(member_turn)
             khoa = self._khoa.setdefault(thread, asyncio.Lock())
             async with khoa:
                 da_tai = []
@@ -1046,6 +1276,10 @@ class Transport:
                     text, da_tai, dung = await self._tai_file(files, text, meta, thread, chi_file)
                     if not dung:
                         return
+                    if nhom:
+                        # Issue #2094: once this turn has read them, a later call does not fetch them again from the
+                        # group's history. Marked only now, so a turn stopped earlier (precheck, takeover) uses none.
+                        zc.mark_files_given(self.conn_id, thread, files)
                 # Câu trả lời đã cũ (0.172.0, `zc.bo_do_gui`): lượt chat riêng này tới sau một lượt bị bỏ vì khách nhắn thêm.
                 cu = {}
                 if not nhom and md0.get("seq_cuoi") is not None:
@@ -1058,15 +1292,27 @@ class Transport:
                                                + " / ".join(cu["texts"]) + ". Hãy trả lời MỘT lần cho các tin này cùng tin mới "
                                                "bên dưới, đừng hỏi lại điều khách đã nói. Việc lượt trước đã làm bằng công cụ (ghi file, gửi tin, "
                                                "đặt lịch) là ĐÃ xong, đừng làm lại.]")
-                # "Đang soạn tin" while the reply is written. Private chat (0.413.0): from the start of the turn, after
-                # TYPING_DELAY so a quick silent turn shows nothing. Group: only once `chatbot_runtime` knows the turn
-                # will be answered (judge said reply, not taken over), with no delay: most group turns end in silence
-                # by design, and an indicator followed by nothing reads as a person who changed their mind.
+                elif member_turn is not None:
+                    cu = zc.lay_bo_do(self.conn_id, thread, sender=member)
+                    dropped = int(cu.get("n") or 0)
+                    if (meta.get("seq_cuoi") is not None and dropped < zc.MAX_BO_DO
+                            and zc.co_tin_moi(self.conn_id, thread, meta["seq_cuoi"], member)):
+                        # A newer message of this person is already waiting for the lock: it answers this one too,
+                        # so nothing is written for this one at all.
+                        zc.bo_do_gui(self.conn_id, thread, list(cu.get("texts") or []) + [text], dropped + 1, sender=member,
+                                     photos=list(cu.get("photos") or []) + _turn_photos(meta),
+                                     called=bool(cu.get("called") or member_turn["called"]))
+                        return
+                    meta["bo_do_n"] = dropped
+                    if cu:
+                        _apply_group_carry(meta, cu)
+                # Groups have a judge. In private chats only the finished answer tells
+                # us whether this is a real send, a reaction, or a silent handoff.
                 go = TypingHandle(self.conn_id, thread, loai)
-                if not nhom:
-                    go.start()
-                elif self.group_typing():
+                if nhom and self.group_typing():
                     meta["_on_compose"] = lambda: go.start(0)
+                if sticker_key:
+                    _STICKER_TURNS[sticker_key] = time.time()
                 try:
                     try:
                         out = await self.answer_fn(text, meta, None)
@@ -1074,7 +1320,9 @@ class Transport:
                         for f in da_tai:
                             f.unlink(missing_ok=True)
                         if cu:
-                            zc.bo_do_gui(self.conn_id, thread, cu["texts"], int(cu.get("n") or 0))
+                            zc.bo_do_gui(self.conn_id, thread, cu.get("texts") or [], int(cu.get("n") or 0),
+                                         sender=member if member_turn is not None else "", photos=cu.get("photos"),
+                                         called=bool(cu.get("called")))
                         raise
                     anh = []
                     receipt_row = int(out.get("_zalo_delivery_row_id") or 0) if isinstance(out, dict) else 0
@@ -1083,7 +1331,15 @@ class Transport:
                             # Soạn xong mà khách đã nhắn thêm: không gửi câu cũ, giữ chữ khách cho lượt kế tiếp (đang chờ khoá).
                             for f in da_tai:
                                 f.unlink(missing_ok=True)
-                            zc.bo_do_gui(self.conn_id, thread, list(cu.get("texts") or []) + [chu_khach], int(cu.get("n") or 0) + 1)
+                            if member_turn is not None:
+                                # Issue #2372: the same member wrote again; the photos this turn showed go along.
+                                zc.bo_do_gui(self.conn_id, thread, list(cu.get("texts") or []) + [chu_khach],
+                                             int(cu.get("n") or 0) + 1, sender=member,
+                                             photos=list(out.get("photos") or []) or _turn_photos(meta),
+                                             called=bool(cu.get("called") or member_turn["called"]))
+                            else:
+                                zc.bo_do_gui(self.conn_id, thread, list(cu.get("texts") or []) + [chu_khach],
+                                             int(cu.get("n") or 0) + 1)
                             self._set_delivery(receipt_row, "cancelled", reason="superseded")
                             return
                         if out.get("reaction") and zc._BOTS.get(self.conn_id) is self:
@@ -1098,6 +1354,8 @@ class Transport:
                     else:
                         cau = str(out or "").strip()
                     if (cau or anh) and zc._BOTS.get(self.conn_id) is self:
+                        if not nhom:
+                            go.start(0)
                         sent = None
                         if cau:
                             sent = await self._gui(thread, cau, loai, meta, receipt_row=receipt_row)
@@ -1121,6 +1379,13 @@ class Transport:
             self.last_error = f"{type(e).__name__}: {e}"[:300]
             print(f"[zalo-personal bot {self.conn_id}] lượt hỏng: {self.last_error}",
                   file=sys.stderr)
+        finally:
+            if member_turn is not None:
+                ds = [t for t in self._member_turns.get((thread, member)) or [] if t is not member_turn]
+                if ds:
+                    self._member_turns[(thread, member)] = ds
+                else:
+                    self._member_turns.pop((thread, member), None)
 
     async def _react(self, thread: str, chat_type: str, meta: dict, name: str) -> None:
         """Put the reaction the judge or the Agent chose on the customer's message (0.334.0). No target (a turn made
@@ -1179,6 +1444,8 @@ class Transport:
         # Remember BEFORE sending, like _gui: each image comes back in the read loop as the account's own message.
         zc.ghi_da_gui_anh(self.conn_id, thread, len(anh))
         ok, loi = await gui_anh({"id": self.conn_id}, thread, anh, chat_type)
+        if not ok and not send_uncertain(loi):
+            zc.forget_sent_images(self.conn_id, thread, len(anh))
         if not ok:
             self.last_error = localefmt.chu(f"Gửi ảnh Zalo lỗi: {loi}", f"Zalo image send failed: {loi}")[:300]
             print(f"[zalo-personal bot {self.conn_id}] {self.last_error}", file=sys.stderr)

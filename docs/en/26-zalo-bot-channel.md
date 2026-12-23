@@ -14,7 +14,7 @@ Javis touches Zalo in three places. Read this table once and you never have to g
 |---|---|---|---|
 | **The Zalo Bot channel** (this page) | Channels | A dedicated bot | **You** messaging Javis |
 | [Chatbot](25-chatbots.md) | Chatbot | A dedicated bot, under an Agent's name | **Customers** messaging Javis |
-| [Zalo Agent MCP](12-zalo-agent-mcp.md) | Connections | Your own Zalo account | Javis **acting on your behalf** |
+| [Zalo Agent MCP](12-zalo-agent-mcp.md) | Apps | Your own Zalo account | Javis **acting on your behalf** |
 
 The first two use the official API and are safe, but they only see what people send directly to the bot. The third signs into your real account so it can read conversations and message anyone, at the cost of the account possibly being restricted or locked.
 
@@ -48,9 +48,7 @@ The pairing code is there so you can be sure you are approving the right person 
 
 ### An empty Chat ID field means NOBODY is allowed
 
-Javis **deliberately differs from Telegram** here, so do not be surprised.
-
-In [Telegram](11-telegram.md), leaving the Chat ID field empty means anyone who finds the bot can use it, and the documentation has to warn you not to leave it empty. In Zalo, leaving it empty means **nobody is allowed yet**, and everyone who messages lands in a queue.
+Leaving it empty means **nobody is allowed yet**, and everyone who messages lands in a queue. Your [Telegram](11-telegram.md) bot works the same way since 2026-12-15 (before that, an empty Telegram list let anyone who found the bot use it).
 
 Without that, the very flow above would create a bot anyone could reach your brain through, during the window between enabling the bot and clicking Allow.
 
@@ -66,15 +64,15 @@ Results of background work and reminders set from Zalo **come back to that same 
 
 Hold the microphone in Zalo, speak, release. Javis turns that into text and acts exactly as if you had typed it.
 
-**A Groq API key is required**, which is where Javis borrows speech-to-text (the Whisper model). In the dashboard, go to the **Models** page, the **Groq (API)** section, paste the key from [console.groq.com](https://console.groq.com) and save. Without it, sending a voice message makes Javis state plainly that the key is needed rather than going silent. Once pasted it works immediately, with no need to restart the bot.
+**One ear is required** (the part that turns speech into text): a ChatGPT plan connected on the **Models** page, a Groq API key ([console.groq.com](https://console.groq.com), free tier), an OpenAI or a Gemini key pasted on the **Models** page, or the **Offline ear** installed on the **Tools** page. Without any, sending a voice message makes Javis state plainly that an ear is needed rather than going silent. Once one is there it works immediately, with no need to restart the bot.
 
-It is **the same key as the Telegram channel**: attach it once and both channels can listen.
+These are **the same ears as the Telegram channel**: set one up once and both channels can listen.
 
 A few things to know:
 
 - **Anything with an outside effect makes Javis confirm first.** Sending a message, publishing, booking a calendar slot, spending money, editing a file: Javis opens with a line "I heard: ..." then waits for your confirmation. Asking for figures, looking things up and summarising happen straight away.
 - **The audio file is not saved into the brain.** Once heard and transcribed, it is done.
-- If it cannot be transcribed, the file is too large, or Groq returns an error, the bot states the reason. There is no silent path.
+- If it cannot be transcribed, the file is too large, or every ear fails, the bot states the reason. There is no silent path.
 - **One risk specific to Zalo:** Zalo has not published the data shape of voice messages, so Javis may fail to find the audio file's URL in the message Zalo sends. In that case the bot says outright that it could not download the file, and the server logs a line `[zalo voice] could not find the voice file path in the payload` with a data sample. Sending that line to the developer gets it fixed quickly. Telegram has no such risk because its data shape is clearly published.
 
 ### Sending a file to the bot (PDF, Word, Excel, video)

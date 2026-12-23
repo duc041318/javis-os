@@ -5,7 +5,7 @@ Vì sao có file này. Tool gửi tin của MCP chỉ nhận CHỮ, trong khi ch
 đúng CLI đó bằng lệnh con nó đã có, với `HOME` trỏ vào thư mục phiên của kết nối Zalo đang đăng nhập (xem `zalo_login.py`): không
 viết lại giao thức, không bắt quét QR lần hai.
 
-Từ 0.83.0 CLI là bản riêng của Javis (github.com/blogminhquy/javis-zalo, thay cho zalo-agent-cli 1.6.2 của tác giả ngoài), cài
+Từ 0.83.0 CLI là bản riêng của Javis (git.javisos.com/javis-zalo, thay cho zalo-agent-cli 1.6.2 của tác giả ngoài), cài
 bằng tarball của tag phát hành. Chỉ zca-js bên dưới đi theo bản chính thức trên npm. Muốn lên bản CLI mới: ra tag mới ở repo đó rồi
 đổi CẢ BA chỗ ghim (catalog, `CLI_PACKAGE` ở đây, `_CLI_PACKAGE` ở zalo_login.py).
 
@@ -37,16 +37,17 @@ import uuid
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
 
+import npx_cache
 import winproc
 
 CONNECTOR_ID = "zalo"
-CLI_PACKAGE = "https://codeload.github.com/blogminhquy/javis-zalo/tar.gz/refs/tags/v1.14.0"  # ghim đúng bản mà connector Zalo đang chạy
+CLI_PACKAGE = "https://git.javisos.com/javis-zalo/archive/v1.16.0.tar.gz"  # ghim đúng bản mà connector Zalo đang chạy
 CLI_NAME = "javis-zalo"                   # tên gói trong package.json của bản ghim: thư mục trong node_modules
 DEFAULT_TIMEOUT = 120                     # tải file lên Zalo có thể lâu, nhưng không lâu vô hạn
 TIMEOUT_MARK = "giây chưa xong"          # đuôi câu báo hết giờ; `is_timeout` nhận ra câu đó
 AUTO_INSTALL = True                       # test tắt cờ này để không cài thật
 INSTALL_TIMEOUT = 300                     # giây cho một lần `npm install`
-INSTALL_RETRY = 1800                      # cài hỏng thì chờ chừng này giây mới thử lại (không cài lại ở mọi câu trả lời)
+INSTALL_RETRY = 6 * 3600                  # a failed install waits six hours: each try downloads the pinned archive again (2026-12-21)
 _INSTALL_MARK = ".javis-installed"        # ghi SAU KHI cài xong; cài dở (tắt máy giữa chừng) thì không có dấu này nên không dùng
 _install_state: dict = {"task": None, "failed_at": 0.0}
 _OLD_INSTALL_DIRS = ("zalo-agent-cli",)  # thư mục cài của gói cũ trong `tools/`, dọn sau khi cài xong bản mới
@@ -100,7 +101,7 @@ def check() -> Optional[str]:
         return ("Máy chạy Javis chưa có Node.js 20+ (lệnh npx) nên chưa dùng được tính năng này. "
                 "Cài tại nodejs.org rồi thử lại.")
     if not connections():
-        return ("Chưa đấu tài khoản Zalo nào. Vào trang Kết nối, chọn 'Zalo Agent MCP', "
+        return ("Chưa đấu tài khoản Zalo nào. Vào trang Ứng dụng, chọn 'Zalo Agent MCP', "
                 "quét QR bằng app Zalo rồi gọi lại tool này.")
     return None
 
@@ -387,6 +388,10 @@ async def run_cli(conn: dict, command: List[str], positionals: Optional[List[str
     if why:
         return False, None, why
     rc, out, err = await run(argv, home, timeout)
+    if rc not in (0, None) and "--prefer-offline" in argv and npx_cache.stale_metadata(err):
+        # npm trusted the package list cached in this Zalo home, which predates a dependency version the CLI now
+        # needs (ETARGET, #2273). Asking the registry once refreshes that cache for every later run.
+        rc, out, err = await run(npx_cache.online_args(argv), home, timeout)
     return interpret(rc, out, err)
 
 
@@ -452,7 +457,7 @@ async def send_files(conn_id: str, home: str, thread_id: str, files: List[Path],
             why = re.sub(r"^\s*Error:\s*", "", str(e)).strip() or type(e).__name__
             if _old_mcp(why):
                 return False, None, ("kết nối Zalo đang chạy bản javis-zalo cũ chưa có tool gửi file. Cập nhật Javis rồi "
-                                     "tắt-bật lại kết nối Zalo ở trang Kết nối (không phải quét QR lại).")
+                                     "tắt-bật lại kết nối Zalo ở trang Ứng dụng (không phải quét QR lại).")
             return False, None, why
         if not isinstance(data, dict) or not data.get("success"):
             return False, None, f"MCP Zalo trả kết quả lạ: {json.dumps(data, ensure_ascii=False)[:200]}"

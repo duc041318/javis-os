@@ -38,7 +38,7 @@ import httpx
 
 import localefmt
 import stt
-from bot_gateway import HangLuot, dong_vet, parse_chat_ids, ten_tool
+from bot_gateway import HangLuot, dong_vet, parse_chat_ids, ten_tool, trace_wanted
 
 API = "https://discord.com/api/v10"
 GATEWAY_QS = "/?v=10&encoding=json"
@@ -137,7 +137,7 @@ class DiscordBot(HangLuot):
     # ---- HTTP -------------------------------------------------------------------------
     def _headers(self) -> dict:
         return {"Authorization": f"Bot {self.token}",
-                "User-Agent": "DiscordBot (https://github.com/blogminhquy/javis-os, 1.0)"}
+                "User-Agent": "DiscordBot (https://git.javisos.com/javis-os, 1.0)"}
 
     async def _api(self, client, method, path, **kw):
         """One REST call. Returns (status, json-or-{}). A 429 waits the time Discord asks for
@@ -351,6 +351,9 @@ class DiscordBot(HangLuot):
             await self._send(client, chat, localefmt.chu(
                 "Bạn không có quyền dùng bot Javis này.", "You are not allowed to use this Javis bot."))
             return
+        self._reply_to[chat] = meta["message_id"] if meta["chat_type"] != "private" else None
+        if await self._refused(client, chat, meta):
+            return
         text = self._strip_mention(m.get("content"))
         # Discord owns "/" for registered slash commands, so "!stop", "!new"... stand in for the
         # bot commands the other channels type with a slash (same rule as Slack).
@@ -361,7 +364,6 @@ class DiscordBot(HangLuot):
             text = (text + "\n" + extra).strip() if extra else text
         if not text:
             return
-        self._reply_to[chat] = meta["message_id"] if meta["chat_type"] != "private" else None
         await self._dispatch(client, chat, text, meta)
 
     # ---- One turn ---------------------------------------------------------------------
@@ -402,7 +404,7 @@ class DiscordBot(HangLuot):
             reply = reply.get("text") or ""
         if silent and not str(reply or "").strip() and not files:
             return
-        if tools and not self.giau_trang_thai:
+        if tools and not self.giau_trang_thai and trace_wanted():
             # The tool trail, proof of what Javis touched, as a small line above the answer.
             reply = f"-# {dong_vet(tools, time.monotonic() - t0)}\n{reply}"
         if str(reply or "").strip() or not files:

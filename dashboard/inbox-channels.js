@@ -20,6 +20,10 @@
   // The chats of the picked nick or Page, one page at a time (owner, 2026-10-28: a nick with 289 chats drew them all).
   // The search asks the server, so it finds a chat on any page.
   var PAGE = 20, _page = 0, _total = 0, _qTimer = null;
+  // The account whose chats are loading: a repaint while they load (bots arriving, the account list reloading, the inbox's
+  // 5-second tick) must not ask again (owner, 2026-11-30: the list took long to load). Only the newest request (`_seq`)
+  // may draw, so a slow older answer never replaces a newer page. Picking the row again or saving a bot asks afresh.
+  var _loading = "", _seq = 0;
   var _treeQ = "";              // the search over the channel list on the left (owner, 2026-10-28)
   var _bots = null;             // [{id, name, enabled}] of the open brain
 
@@ -34,8 +38,21 @@
     body.addEventListener("change", onChange);
     body.addEventListener("input", onInput);
     paint();
+    if (_det) pushDetailStep();          // back on this tab with the right side still open
     loadBots();
     C.reloadAccounts().then(paint, paint);
+  }
+
+  // Phones (issue 2445): the right side replaces the list, so it gets a history entry. The system Back gesture closes
+  // it like the arrow does, instead of leaving the app. conversations.js keeps the entries (`C.backStep`).
+  function detailShown() { return !!(_body && document.body.contains(_body) && _body.querySelector(".kn-grid.det")); }
+  function pushDetailStep() {
+    if (C && C.backStep) C.backStep.mo("kn", function () { if (!detailShown()) return false; _det = false; paint(); return true; });
+  }
+  function closeDetail() {
+    _det = false;
+    paint();
+    if (C && C.backStep) C.backStep.dong("kn");
   }
 
   async function loadBots() {
@@ -149,12 +166,18 @@
           '<button type="button" class="s-btn-ghost kn-info" aria-haspopup="dialog"' + (a.loi ? ' title="' + esc(a.loi) + '"' : "") + '>' +
             ic("info") + ' ' + esc(t("ib.kn_info")) + (a.loi ? '<span class="kn-info-bad" aria-hidden="true"></span>' : "") + '</button>' +
         '</div></div>' +
+      // 2026-12-22: a pack's part for this nick or Page (page-slots.js), empty with no pack.
+      '<div class="kn-slot"></div>' +
       '<div class="kn-ch"><div class="kn-chh"><b>' + esc(t("ib.kn_chats")) + '</b>' +
         '<input type="search" class="kn-q" placeholder="' + esc(t("ib.kn_q")) + '" aria-label="' + esc(t("ib.kn_q")) + '"></div>' +
         '<div class="kn-list">' + chatRows(a) + '</div></div>';
+    var slot = box.querySelector(".kn-slot");
+    if (slot && window.JavisPageSlots) {
+      window.JavisPageSlots.fill("chatbot.channel_account", slot, { channel_account: a.account_key, name: a.label || "", channel: a.channel || "" });
+    }
     var q = box.querySelector(".kn-q");
     q.value = _chatQ;
-    if (_chatsFor !== a.account_key) loadChats(a.account_key, _page);
+    if (_chatsFor !== a.account_key && _loading !== a.account_key) loadChats(a.account_key, _page);
   }
 
   function chatRows(a) {
@@ -191,19 +214,28 @@
   }
 
   // One page of the account's chats. Page 0 also brings the count of every match, kept for the later pages.
+  // `brief=1`: only the rows and that count, not the inbox's filters and "needs you" numbers, which this list never shows.
   async function loadChats(key, page) {
-    var pg = Math.max(0, page || 0), q = _chatQ;
+    var pg = Math.max(0, page || 0), q = _chatQ, me = ++_seq;
     _chatsFor = "";
+    _loading = key;
     try {
-      var d = await C.api("/conversations?limit=" + PAGE + "&offset=" + pg * PAGE + "&account_ids=" + encodeURIComponent(key) +
+      var d = await C.api("/conversations?brief=1&limit=" + PAGE + "&offset=" + pg * PAGE + "&account_ids=" + encodeURIComponent(key) +
                           (q ? "&q=" + encodeURIComponent(q) : ""));
+      if (me !== _seq) return;
+      _loading = "";
       if (key !== _sel || q !== _chatQ) return;
       _chats = d.items || [];
       _page = pg;
       if (d.total != null) _total = d.total;
       else if (!pg) _total = _chats.length;
       _chatsFor = key;
-    } catch (e) { _chats = []; _chatsFor = key; }
+    } catch (e) {
+      if (me !== _seq) return;
+      _loading = "";
+      if (key !== _sel || q !== _chatQ) return;
+      _chats = []; _chatsFor = key;
+    }
     var l = _body && _body.querySelector(".kn-list");
     var a = acc(key);
     if (l && a) l.innerHTML = chatRows(a);
@@ -215,14 +247,14 @@
   function onClick(e) {
     var b = e.target.closest && e.target.closest("button");
     if (!b || !_body.contains(b)) return;
-    if (b.classList.contains("kn-row")) { _sel = b.dataset.k; _pend = null; _chatQ = ""; _page = 0; _det = true; paint(); return; }
+    if (b.classList.contains("kn-row")) { _sel = b.dataset.k; _pend = null; _chatQ = ""; _page = 0; _chatsFor = ""; _loading = ""; _det = true; paint(); pushDetailStep(); return; }
     if (b.classList.contains("kn-pg")) {
       loadChats(_sel, parseInt(b.dataset.pg, 10)).then(function () {
         var top = _body.querySelector(".kn-ch"); if (top && top.scrollIntoView) top.scrollIntoView({ block: "start" });
       });
       return;
     }
-    if (b.classList.contains("kn-back")) { _det = false; paint(); return; }
+    if (b.classList.contains("kn-back")) { closeDetail(); return; }
     if (b.classList.contains("kn-add")) return C.addAccount();
     if (b.classList.contains("kn-bulk")) return openBulk(b.dataset.ch);
     if (b.classList.contains("kn-cancel")) { _pend = null; paintPane(); return; }
@@ -292,6 +324,7 @@
 
   function after() {
     _chatsFor = "";
+    _loading = "";
     C.reloadAccounts().then(paint, paint);
   }
 
@@ -305,7 +338,7 @@
   }
 
   // The account card of the picked nick or Page in a popup: the same card the pane used to show above the chats, plus
-  // "Bot settings". A button on the card that leads elsewhere (view chats, Connections, edit) closes the popup first.
+  // "Bot settings". A button on the card that leads elsewhere (view chats, Apps, edit) closes the popup first.
   function openInfo(a, from) {
     var box = document.createElement("div");
     box.className = "ht-modal";

@@ -18,7 +18,7 @@
 > Running all three at once is fine, they do not collide.
 
 Javis connects a personal Zalo account through the MCP of
-[`javis-zalo`](https://github.com/blogminhquy/javis-zalo), Javis's own Zalo CLI. There is a single
+[`javis-zalo`](https://git.javisos.com/javis-zalo), Javis's own Zalo CLI. There is a single
 MCP process: sign in by QR, read or search conversations and send messages through its tools.
 
 > `javis-zalo` uses the unofficial Zalo API via `zca-js`. Zalo does not support this way
@@ -38,7 +38,7 @@ follows its official npm releases. Since 0.83.0 Javis runs this build instead of
 
 ## Connecting by QR
 
-1. Open **Connections** → find **Zalo Agent MCP** → click **Connect**.
+1. Open **Apps** → find **Zalo Agent MCP** → click **Connect**.
 2. Read the risk warning, type a memorable name if you want, then click **Show QR code**.
 3. In the Zalo app on your phone, open the QR scanner and scan the code on the dashboard.
 4. When the account card appears under **Connected**, the connection is ready.
@@ -47,7 +47,7 @@ follows its official npm releases. Since 0.83.0 Javis runs this build instead of
 
 The **Guide on GitHub** button in the Zalo card always opens this documentation page:
 
-<https://github.com/blogminhquy/javis-os/blob/main/docs/en/12-zalo-agent-mcp.md>
+<https://git.javisos.com/javis-os/blob/docs/en/12-zalo-agent-mcp.md>
 
 ## Importing old messages into the Inbox (since 0.174.0)
 
@@ -69,7 +69,7 @@ Right after you sign Zalo in to Javis, the Inbox only holds messages from the mo
 | `zalo_list_join_requests` | Who is waiting to join a group that requires approval | Read |
 | `zalo_review_join_requests` | Approve or reject people waiting to join | Dangerous |
 | `zalo_list_threads` | List the chats currently in the buffer | Read |
-| `zalo_search_threads` | Find a group or person by name | Read |
+| `zalo_search_threads` | Find a group or person by name. Each hit says how it matched (`exact` the whole name, `words` whole words, `partial` only part of a word) and `best` is the one chat safe to message; with no `best` Javis asks back (javis-zalo 1.15.0 and later) | Read |
 | `zalo_get_labels` | The tags (labels) the owner set on chats in the Zalo app, for one chat or all (javis-zalo 1.6.0 and later) | Read |
 | `zalo_view_media` | Download/open an image, audio or video on the server (the brain does not see it, see `zalo_read_images` below) | Read |
 | `zalo_mark_read` | Mark as handled up to a cursor | Write |
@@ -137,7 +137,7 @@ use Zalo do not carry them:
 - **Right after you scan the Zalo QR, Javis offers the pack** through the store's own consent
   screen: it lists every code file, with the "run now" switch on because you just connected
   Zalo yourself. Press Install and every tool is there.
-- **On a machine that connected Zalo earlier**, the Connections page shows a reminder with an
+- **On a machine that connected Zalo earlier**, the Apps page shows a reminder with an
   **Install companion pack** button. Javis never installs a code pack without asking.
 - The Zalo connection, the Inbox and the Zalo chatbot stay in the app and keep working without
   the pack. Without it you only miss the extra tools.
@@ -275,7 +275,7 @@ A new connection defaults to **Full power** so that `zalo_send_message` can be u
 - **Draft writes**: adds `zalo_mark_read`, still blocks sending.
 - **Full power**: allows sending (`zalo_send_message`, `zalo_send_image`) and the tools that tag people or create notes, reminders and polls.
 
-You change the level in the menu of the account chip on the **Connections** page. Background
+You change the level in the menu of the account chip on the **Apps** page. Background
 work running at a restricted level is still blocked from sending by the MCP Hub, even when the
 account is set to Full power.
 
@@ -305,6 +305,6 @@ want to check messages, ask Javis; MCP can use `zalo_get_messages` for buffered 
 
 ## References
 
-- [The `javis-zalo` repository](https://github.com/blogminhquy/javis-zalo)
+- [The `javis-zalo` repository](https://git.javisos.com/javis-zalo)
 - [zca-js](https://github.com/RFS-ADRENO/zca-js), the library that talks to Zalo underneath
 - [Connections and MCP permissions in Javis](09-connections-and-business-data.md)

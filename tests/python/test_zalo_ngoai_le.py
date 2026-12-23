@@ -74,9 +74,14 @@ def tin(thread, text, giay_truoc):
             "ts": int((time.time() - giay_truoc) * 1000), "threadType": 0}
 
 
-async def doc(*ds):
+async def doc(*ds, turns=0):
+    """Read the messages. `turns`: wait until the bot has run that many turns in all (at most 3 s), not a fixed 0.3 s:
+    the first turn after start also loads the plugins (about 0.3 s on a worker thread since 2026-12-14)."""
     KHO_TIN.extend(ds)
     await zc.doc_mot_lan(dict(CONN))
+    end = asyncio.get_running_loop().time() + 3.0
+    while len(LUOT) < turns and asyncio.get_running_loop().time() < end:
+        await asyncio.sleep(0.05)
     await asyncio.sleep(0.3)
 
 
@@ -99,7 +104,7 @@ async def chay():
     check("default wait is the channel's", zc.CHO_KHACH_IM == 5)
 
     # A parent and the mother write at the same time; the parent was quiet 6 s, the mother too.
-    await doc(tin("u_ph1", "Cho em hỏi lịch học", 6), tin("u_me", "Con ơi sửa giúp mẹ file này", 6))
+    await doc(tin("u_ph1", "Cho em hỏi lịch học", 6), tin("u_me", "Con ơi sửa giúp mẹ file này", 6), turns=1)
     check("the parent (default 5 s wait, quiet 6 s) is answered right after the read",
           [x["chat"] for x in LUOT] == ["u_ph1"], LUOT)
     check("the mother (own 10 s wait, quiet 6 s) is still waiting", ("zalo-1", "u_me") in zc._GOM)
@@ -111,12 +116,12 @@ async def chay():
     check("CANARY: the parent's turn runs at the bot's level (Read only)", by["u_ph1"]["muc"] == "suggest", by)
     check("CANARY: her turn runs at her exception's level (Full power)", by["u_me"]["muc"] == "full", by)
     check("her prompt states the level; the parent's does not",
-          "QUYỀN CỦA CUỘC CHAT NÀY" in by["u_me"]["prompt"] and "QUYỀN CỦA CUỘC CHAT NÀY" not in by["u_ph1"]["prompt"])
+          "THIS CHAT'S PERMISSION" in by["u_me"]["prompt"] and "THIS CHAT'S PERMISSION" not in by["u_ph1"]["prompt"])
     pm = by["u_me"]["prompt"]
     check("CANARY: the exception line comes AFTER the personal-Zalo 'stay silent on family matters' paragraph, "
           "so her messages are not dropped as family chat",
-          "Kênh này là Zalo CÁ NHÂN" in pm and pm.index("QUYỀN CỦA CUỘC CHAT NÀY") > pm.index("Kênh này là Zalo CÁ NHÂN")
-          and "đừng im chỉ vì đó là chuyện riêng" in pm, pm[-500:])
+          "Kênh này là Zalo CÁ NHÂN" in pm and pm.index("THIS CHAT'S PERMISSION") > pm.index("Kênh này là Zalo CÁ NHÂN")
+          and "do not stay silent only because a matter is private" in pm, pm[-500:])
     check("both got a reply in their own chat", sorted(g["threadId"] for g in GUI) == ["u_me", "u_ph1"], GUI)
     check("the bot record is still Read only", chatbot_store.get_bot(bid)["muc_quyen"] == "suggest")
 

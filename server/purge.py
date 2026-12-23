@@ -129,11 +129,14 @@ def _co(p: Path) -> int:
         return 0
 
 
-def plan_connection(cid: str) -> dict:
+def plan_connection(cid: str, leaving=()) -> dict:
     """Liệt kê ĐÚNG những gì `purge_connection` sẽ xoá, và không xoá gì cả.
 
     Hộp xác nhận trên giao diện vẽ từ chính kết quả này, để lời cảnh báo không bao giờ trôi
     lệch khỏi việc thật sự làm - hai thứ đó viết rời nhau là kiểu chắc chắn lệch sau vài tháng.
+
+    `leaving`: ids of other connections deleted in the same action, so the "last copy of this key" line also shows
+    when the only other holders are going too.
     """
     import mcp_catalog
     import mcp_client
@@ -152,7 +155,7 @@ def plan_connection(cid: str) -> dict:
                         "label": localefmt.chu("Kết nối và khoá đã lưu", "Connection and saved keys"), "n": 1}]
     # The last copy of a Google key: Google never shows it again, so this line says so right under the connection.
     try:
-        last_key = mcp_store.holds_last_key(cid)
+        last_key = mcp_store.holds_last_key(cid, leaving)
     except Exception:
         last_key = False
     if last_key:
@@ -164,6 +167,13 @@ def plan_connection(cid: str) -> dict:
                                           "bằng key này trước.",
                                           "Google shows this key only once. To keep it, connect another Google "
                                           "service with it first.")})
+    try:
+        import api_map
+        map_ops = api_map.operation_count(cid)
+    except Exception:
+        map_ops = None
+    if map_ops is not None:
+        muc.append({"kind": "api_map", "label": localefmt.chu("Bản đồ API đã lưu", "Saved API map"), "n": map_ops})
     if conn.get("secrets"):
         muc.append({"kind": "secrets", "label": localefmt.chu("Khoá hoặc mật khẩu đã mã hoá", "Encrypted keys or passwords"),
                     "n": len(conn.get("secrets") or {})})
@@ -271,6 +281,9 @@ async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool =
         ("registry", lambda: capability_registry.get_registry().drop_connection(cid)),
         # delete_connection tự lo connector-files/<cid>-* và cred dir; gọi SAU khi đã chụp.
         ("store", lambda: mcp_store.delete_connection(cid)),
+        # After the connection is gone: an import still reading the API's description checks that the connection
+        # exists before it writes (api_map.import_for_connection), so no map can be written after this.
+        ("api_map", lambda: _drop_api_map(cid)),
     ):
         try:
             viec()
@@ -293,6 +306,12 @@ async def purge_connection(cid: str, *, mode: str = "trash", purge_audit: bool =
         print(f"[purge] invalidate: {e}", file=sys.stderr)
 
     return bao_cao
+
+
+def _drop_api_map(cid: str) -> bool:
+    """The connection's saved API map (api_map.py). It holds no secret, but it is the connection's own data."""
+    import api_map
+    return api_map.delete(cid)
 
 
 def gc_trash(days: int = TRASH_DAYS) -> int:

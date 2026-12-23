@@ -1,0 +1,291 @@
+"""Owner web chat execution. Share SessionStore's WAL, writer and session lifetime."""
+import hashlib
+import json
+import time
+import uuid
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cloud_setup (
+ id TEXT PRIMARY KEY, scope TEXT NOT NULL, state TEXT NOT NULL,
+ created REAL NOT NULL, remote TEXT, nonce TEXT, sid TEXT REFERENCES sessions(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS cloud_claims (session_hash TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS cloud_recipes (id TEXT PRIMARY KEY, recipe TEXT NOT NULL, verified_at REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS cloud_bindings (
+ sid TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ binding_id TEXT UNIQUE NOT NULL, owner TEXT NOT NULL, brain TEXT NOT NULL,
+ revision INTEGER NOT NULL, locked_at REAL, full_name TEXT, repo_id INTEGER,
+ base_ref TEXT, base_sha TEXT, provider TEXT, model_id TEXT, account_ref TEXT,
+ env_ref TEXT, principal TEXT, target_preference TEXT, effective_target TEXT, github_id INTEGER,
+ reasoning TEXT
+);
+CREATE TABLE IF NOT EXISTS cloud_runs (
+ run_id TEXT PRIMARY KEY, binding_id TEXT NOT NULL REFERENCES cloud_bindings(binding_id) ON DELETE CASCADE,
+ owner TEXT NOT NULL, sid TEXT NOT NULL, request_id TEXT NOT NULL, turn_id TEXT NOT NULL,
+ remote_id TEXT, url TEXT, status TEXT NOT NULL, last_seq INTEGER NOT NULL DEFAULT 0,
+ head_sha TEXT, branch TEXT, pr INTEGER, ci TEXT, created_at REAL NOT NULL,
+ updated_at REAL NOT NULL, error TEXT, UNIQUE(owner,sid,request_id)
+);
+CREATE INDEX IF NOT EXISTS cloud_recent ON cloud_runs(binding_id, created_at);
+CREATE TABLE IF NOT EXISTS cloud_events (
+ run_id TEXT REFERENCES cloud_runs(run_id) ON DELETE CASCADE, seq INTEGER,
+ source TEXT NOT NULL, type TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(run_id,seq)
+);
+"""
+FIELDS = "full_name repo_id base_ref base_sha provider model_id account_ref env_ref principal target_preference effective_target github_id reasoning".split()
+ACTIVE = ("preparing", "submitted", "running")
+BUSY = ACTIVE + ("unknown", "needs_input")
+UPDATES = {"remote_id", "url", "head_sha", "branch", "pr", "ci", "status", "error"}
+
+
+class Conflict(Exception):
+    """Only stable codes, never provider diagnostics."""
+
+
+def remember_pool_sessions(c):
+    # Older versions only recorded pool IDs in runs, which cascade on chat deletion.
+    rows = c.execute("SELECT DISTINCT r.remote_id FROM cloud_runs r JOIN cloud_bindings b "
+                     "ON r.binding_id=b.binding_id WHERE r.remote_id IS NOT NULL "
+                     "AND b.provider='anthropic-cli' AND b.env_ref GLOB 'ccpool_*'")
+    c.executemany("INSERT OR IGNORE INTO cloud_claims VALUES(?)",
+                  ((hashlib.sha256(remote.encode()).hexdigest(),) for remote, in rows))
+
+
+def claimed(store, remote):
+    # Advisory only. accept() atomically claims the ID together with the first turn.
+    digest = hashlib.sha256(remote.encode()).hexdigest()
+    return bool(store._read("SELECT 1 FROM cloud_claims WHERE session_hash=?", (digest,)))
+
+
+def binding(store, sid):
+    if not sid:
+        return {}
+    rows = store._read("SELECT * FROM cloud_bindings WHERE sid=?", (sid,))
+    return dict(rows[0]) if rows else {}
+
+
+def locked(store, sid):
+    return bool(binding(store, sid).get("locked_at"))
+
+
+def blocks_local(store, sid):
+    row = binding(store, sid)
+    return bool(row.get("full_name") and (not row["locked_at"] or row["effective_target"] == "cloud"))
+
+
+def recover(store):
+    # Run once at server startup, never when a client reconnects.
+    def save(c):
+        # Codex without a setup step and without a thread: nothing was sent, so the chat is free again.
+        lost = c.execute("SELECT r.run_id,b.sid FROM cloud_runs r JOIN cloud_bindings b ON r.binding_id=b.binding_id "
+                         "WHERE r.status IN ('preparing','submitted','running') AND r.remote_id IS NULL "
+                         "AND b.env_ref='direct' AND b.effective_target='cloud'").fetchall()
+        for run_id, sid in lost:
+            c.execute("UPDATE cloud_runs SET status='failed',error='notStarted',updated_at=? WHERE run_id=?",
+                      (time.time(), run_id))
+            c.execute("UPDATE cloud_bindings SET locked_at=NULL,revision=revision+1 WHERE sid=?", (sid,))
+        c.execute("UPDATE cloud_runs SET status='unknown',updated_at=? "
+                  "WHERE status IN ('preparing','submitted','running')", (time.time(),))
+    store._write(save)
+
+
+class Execution:
+    def __init__(self, store, sid, brain, owner="owner"):
+        self.store, self.sid, self.brain, self.owner = store, sid, brain, owner
+
+    def get(self):
+        row = self.store.get_session(self.sid)
+        if (not row or row["brain"] != self.brain or row["channel"] != "web"
+                or self.owner != "owner" or self.store.session_user(self.sid) != self.owner):
+            raise Conflict("scope")
+        b = binding(self.store, self.sid)
+        if b and (b["owner"], b["brain"]) != (self.owner, self.brain):
+            raise Conflict("scope")
+        return b
+
+    def _check(self, c, revision):
+        session = c.execute("SELECT s.brain,s.channel,u.user_id FROM sessions s LEFT JOIN session_users u "
+                            "ON s.id=u.session_id WHERE s.id=?", (self.sid,)).fetchone()
+        if (not session or session["brain"] != self.brain or session["channel"] != "web"
+                or (session["user_id"] or "owner") != self.owner):
+            raise Conflict("scope")
+        row = c.execute("SELECT * FROM cloud_bindings WHERE sid=?", (self.sid,)).fetchone()
+        if (row["revision"] if row else 0) != revision:
+            raise Conflict("stale")
+        if row and (row["owner"], row["brain"]) != (self.owner, self.brain):
+            raise Conflict("scope")
+        return row
+
+    def select(self, pick, revision):
+        self.get()
+
+        def save(c):
+            row = self._check(c, revision)
+            if row and row["locked_at"]:
+                raise Conflict("locked")
+            if pick and pick.get("effective_target") not in ("cloud", "local"):
+                raise Conflict("preference")
+            if not row:
+                c.execute("INSERT INTO cloud_bindings(sid,binding_id,owner,brain,revision) VALUES(?,?,?,?,0)",
+                          (self.sid, uuid.uuid4().hex, self.owner, self.brain))
+            # Retain the revision on detach so a stale tab cannot resurrect its draft.
+            values = [(pick or {}).get(k) for k in FIELDS]
+            c.execute("UPDATE cloud_bindings SET revision=revision+1," + ",".join(k+"=?" for k in FIELDS)
+                      + " WHERE sid=?", (*values, self.sid))
+            return dict(self._check(c, revision+1))
+        return self.store._write(save)
+
+    def unlock(self, rid, refused=False):
+        """The first Cloud turn did nothing, so nothing ties the chat to Cloud yet. Let the owner fix
+        the access and send again, or pick Local, in the same chat.
+
+        An earlier turn that reached the thread may still be running there, so the chat then stays with it. `refused`
+        is the exception: the thread itself answered that it has no such project or branch."""
+        def save(c):
+            row = c.execute("SELECT * FROM cloud_bindings WHERE sid=? AND owner=?", (self.sid, self.owner)).fetchone()
+            if not row or not row["locked_at"] or row["effective_target"] != "cloud":
+                return False
+            earlier = not refused and c.execute(
+                "SELECT 1 FROM cloud_runs WHERE binding_id=? AND run_id<>? AND created_at>=? AND remote_id IS NOT NULL",
+                (row["binding_id"], rid, row["locked_at"])).fetchone()
+            run = c.execute("SELECT status FROM cloud_runs WHERE run_id=? AND binding_id=?",
+                            (rid, row["binding_id"])).fetchone()
+            if earlier or not run or run["status"] not in ("failed", "canceled"):
+                return False
+            c.execute("UPDATE cloud_bindings SET locked_at=NULL, revision=revision+1 WHERE sid=?", (self.sid,))
+            return True
+        return self.store._write(save)
+
+    def confirmed(self, remote):
+        """Did a turn of this provider thread certainly start? Until then it may not know the project yet."""
+        return bool(remote and self.store._read(
+            "SELECT 1 FROM cloud_runs r JOIN cloud_events e USING(run_id) WHERE r.sid=? AND r.remote_id=? "
+            "AND e.type='turn' LIMIT 1", (self.sid, remote)))
+
+    def answered(self, remote):
+        return bool(remote and self.store._read(
+            "SELECT 1 FROM cloud_runs WHERE sid=? AND remote_id=? AND status='completed' LIMIT 1", (self.sid, remote)))
+
+    def accept(self, pick, revision, request_id, *, prompt=None):
+        self.get()
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 64:
+            raise Conflict("request")
+
+        def save(c):
+            row = self._check(c, revision)
+            if not row or not row["full_name"] or any(row[k] != pick.get(k) for k in FIELDS):
+                raise Conflict("stale")
+            previous = c.execute("SELECT * FROM cloud_runs WHERE binding_id=? ORDER BY created_at DESC LIMIT 1",
+                                 (row["binding_id"],)).fetchone()
+            dup = c.execute("SELECT * FROM cloud_runs WHERE binding_id=? AND request_id=?",
+                            (row["binding_id"], request_id)).fetchone()
+            if dup:
+                return dict(dup, duplicate=True)
+            if not row["locked_at"]:
+                previous = None  # An unlocked chat starts a new provider thread (see `unlock`).
+            if previous and previous["status"] in BUSY:
+                # A lost connection or a pending question ends the CLI, not the thread. Codex refuses a second turn by
+                # itself while one is active, so the owner may always send the next message there.
+                resumable = row["provider"] == "openai-oauth" and (
+                    row["env_ref"] or "").startswith(("direct", "ui:")) and previous["remote_id"]
+                if previous["status"] in ACTIVE or not (row["effective_target"] == "local" or resumable):
+                    raise Conflict(previous["status"])
+            if previous and row["effective_target"] == "cloud" and not previous["remote_id"]:
+                # Only an explicit new request after a proven pre-submit failure may start a session.
+                if previous["status"] not in ("failed", "canceled") or not c.execute(
+                        "SELECT 1 FROM cloud_events WHERE run_id=? AND seq=? AND source='preflight'",
+                        (previous["run_id"], previous["last_seq"])).fetchone():
+                    raise Conflict("missing_session")
+            current = c.execute("SELECT s.*,p.pinned_reasoning FROM sessions s LEFT JOIN session_prefs p "
+                                "ON p.session_id=s.id WHERE s.id=?", (self.sid,)).fetchone()
+            if (not current or current["brain"] != self.brain or current["channel"] != "web"
+                    or (current["pinned_provider"] and current["pinned_provider"] != row["provider"])
+                    or (current["pinned_model"] and current["pinned_model"] != row["model_id"])
+                    or (current["pinned_reasoning"] or "") != (row["reasoning"] or "")):
+                raise Conflict("stale")
+            now = time.time()
+            if not row["locked_at"]:
+                env = row["env_ref"] or ""
+                if row["effective_target"] == "cloud" and env.startswith("ui:"):
+                    raise Conflict("stale")  # A draft of the removed setup step. The page selects again.
+                if row["provider"] == "anthropic-cli" and row["effective_target"] == "cloud" and env.startswith("env_"):
+                    # Keep only a digest after deletion so the same hosted session cannot leak into a new chat.
+                    remote = env.partition(":")[2]
+                    digest = hashlib.sha256(remote.encode()).hexdigest()
+                    if not remote or not c.execute("INSERT OR IGNORE INTO cloud_claims VALUES(?)", (digest,)).rowcount:
+                        raise Conflict("unverified")
+                c.execute("UPDATE sessions SET pinned_provider=?,pinned_model=? WHERE id=?",
+                          (row["provider"], row["model_id"], self.sid))
+                c.execute("UPDATE cloud_bindings SET locked_at=? WHERE sid=?", (now, self.sid))
+            rid = uuid.uuid4().hex
+            # The branch a thread already pushed stays on screen while the next turns run.
+            results = previous and row["env_ref"] == "direct"
+            kept = [previous and previous[k] for k in ("remote_id", "url")]
+            kept += [previous[k] if results else None for k in ("branch", "head_sha", "pr", "ci")]
+            c.execute("INSERT INTO cloud_runs(run_id,binding_id,owner,sid,request_id,turn_id,status,created_at,"
+                      "updated_at,remote_id,url,branch,head_sha,pr,ci) VALUES(?,?,?,?,?,?,'preparing',?,?,?,?,?,?,?,?)",
+                      (rid, row["binding_id"], self.owner, self.sid, request_id, uuid.uuid4().hex, now, now, *kept))
+            if row["effective_target"] == "cloud" and prompt is not None:
+                self.store._insert_message(c, self.sid, "user", prompt, now, client_msg_id=request_id)
+            return dict(c.execute("SELECT * FROM cloud_runs WHERE run_id=?", (rid,)).fetchone())
+        return self.store._write(save)
+
+    def reject_local(self, revision, request_id, original):
+        """Undo only the initial reservation when no folder was attached or message sent."""
+        def save(c):
+            row = self._check(c, revision)
+            if not row or row["effective_target"] != "local" or not row["locked_at"]:
+                raise Conflict("stale")
+            removed = c.execute("DELETE FROM cloud_runs WHERE binding_id=? AND request_id=? "
+                                "AND status='preparing' AND remote_id IS NULL AND last_seq=0",
+                                (row["binding_id"], request_id)).rowcount
+            if removed != 1:
+                raise Conflict("stale")
+            c.execute("UPDATE cloud_bindings SET locked_at=NULL, revision=revision+1 WHERE sid=?", (self.sid,))
+            c.execute("UPDATE sessions SET pinned_provider=?,pinned_model=? WHERE id=?",
+                      (original.get("pinned_provider"), original.get("pinned_model"), self.sid))
+        self.store._write(save)
+
+    def recent(self):
+        b = self.get()
+        rows = self.store._read("SELECT * FROM cloud_runs WHERE binding_id=? ORDER BY created_at DESC LIMIT 1",
+                                (b.get("binding_id"),))
+        return dict(rows[0]) if rows else {}
+
+    def record(self, rid, kind, payload, source="provider", **fields):
+        if not fields.keys() <= UPDATES:
+            raise Conflict("fields")
+        data = json.dumps(payload, ensure_ascii=False)
+        if len(data) > 65536:
+            raise Conflict("size")
+
+        self.get()
+
+        def save(c):
+            run = c.execute("SELECT * FROM cloud_runs WHERE sid=? AND owner=? AND run_id=?",
+                            (self.sid, self.owner, rid)).fetchone()
+            if not run or (run["remote_id"] and fields.get("remote_id", run["remote_id"]) != run["remote_id"]):
+                raise Conflict("scope")
+            if not run["remote_id"] and fields.get("remote_id"):
+                pool = c.execute("SELECT 1 FROM cloud_bindings WHERE binding_id=? "
+                                 "AND provider='anthropic-cli' AND env_ref GLOB 'ccpool_*'",
+                                 (run["binding_id"],)).fetchone()
+                if pool:
+                    digest = hashlib.sha256(fields["remote_id"].encode()).hexdigest()
+                    if not c.execute("INSERT OR IGNORE INTO cloud_claims VALUES(?)", (digest,)).rowcount:
+                        raise Conflict("sessionUsed")
+            seq = run["last_seq"]+1
+            values = dict(fields, updated_at=time.time(), last_seq=seq)
+            c.execute("UPDATE cloud_runs SET " + ",".join(k+"=?" for k in values) + " WHERE run_id=?",
+                      (*values.values(), rid))
+            c.execute("INSERT INTO cloud_events VALUES(?,?,?,?,?)", (rid, seq, source, kind, data))
+            c.execute("DELETE FROM cloud_events WHERE run_id=? AND seq<=? AND type<>'turn'", (rid, seq-256))
+            return dict(sid=self.sid, run_id=rid, seq=seq, source=source, type=kind, payload=payload)
+        return self.store._write(save)
+
+    def events(self, rid, after=0):
+        self.get()
+        rows = self.store._read("SELECT e.* FROM cloud_events e JOIN cloud_runs r USING(run_id) "
+                                "WHERE sid=? AND owner=? AND run_id=? AND seq>? ORDER BY seq LIMIT 64",
+                                (self.sid, self.owner, rid, after))
+        return [dict(r, sid=self.sid, payload=json.loads(r["payload"])) for r in rows]

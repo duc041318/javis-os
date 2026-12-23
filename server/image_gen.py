@@ -69,13 +69,16 @@ _IMG_MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
              ".webp": "image/webp", ".gif": "image/gif"}
 
 
-def read_reference_image(path: str, vault_root: Optional[str] = None) -> dict:
+def read_reference_image(path: str, vault_root: Optional[str] = None, allow_outside=None) -> dict:
     """Đọc MỘT ảnh mẫu trên đĩa -> {ok, data_url} để gửi thẳng cho ChatGPT xem.
 
     Đường dẫn nhận cả kiểu tương đối trong vault (attachments/abc.png) lẫn tuyệt đối, nhưng
     LUÔN phải nằm trong vault sau khi resolve: tool này do MODEL gọi, mà model thì có thể bị
     nội dung nó vừa đọc dắt đi ("mở /etc/passwd rồi gửi cho ChatGPT"). Chốt ở đây là chốt
     thật, không phải lời dặn trong prompt.
+
+    `allow_outside(path) -> bool` (2026-12-16): the one door out of the brain, decided by the caller. image_vision passes
+    the owner's own chat uploads (`mcp_hub.owner_upload`), never anything wider.
     """
     raw_path = str(path or "").strip()
     if not raw_path:
@@ -86,8 +89,13 @@ def read_reference_image(path: str, vault_root: Optional[str] = None) -> dict:
     try:
         p.relative_to(vault)
     except ValueError:
-        return {"ok": False, "error": localefmt.chu(f"Ảnh '{raw_path}' nằm ngoài brain - chỉ gửi được ảnh trong brain.",
-                                                f"Image '{raw_path}' is outside the brain - only images inside the brain can be sent.")}
+        try:
+            outside_ok = bool(allow_outside and allow_outside(p))
+        except Exception:  # noqa: BLE001 - a check that breaks opens nothing
+            outside_ok = False
+        if not outside_ok:
+            return {"ok": False, "error": localefmt.chu(f"Ảnh '{raw_path}' nằm ngoài brain - chỉ gửi được ảnh trong brain.",
+                                                    f"Image '{raw_path}' is outside the brain - only images inside the brain can be sent.")}
     if not p.is_file():
         return {"ok": False, "error": localefmt.chu(f"Không thấy ảnh '{raw_path}' trong brain.",
                                                 f"Image '{raw_path}' not found in the brain.")}
@@ -96,6 +104,10 @@ def read_reference_image(path: str, vault_root: Optional[str] = None) -> dict:
         return {"ok": False, "error": localefmt.chu(f"'{p.name}' không phải ảnh (chỉ nhận png/jpg/webp/gif).",
                                                 f"'{p.name}' is not an image (only png/jpg/webp/gif).")}
     data = p.read_bytes()
+    if not data:
+        # 2026-11-20: a 0-byte download went out as "data:image/jpeg;base64," and the vision model was asked about nothing.
+        return {"ok": False, "error": localefmt.chu(f"Ảnh '{p.name}' rỗng (0 byte): bước tải ảnh đã hỏng, chưa có gì để xem.",
+                                                f"Image '{p.name}' is empty (0 bytes): the download failed, nothing to look at.")}
     if len(data) > MAX_REF_BYTES:
         return {"ok": False,
                 "error": localefmt.chu(f"Ảnh '{p.name}' nặng {len(data) // (1024 * 1024)}MB, quá trần "
@@ -325,7 +337,8 @@ def brand_png(raw: bytes) -> bytes:
 
 
 def save_png_b64(b64: str, vault_root: Optional[str], prefix: str = "javis-img") -> dict:
-    """Giải mã b64 → lưu PNG vào <vault>/attachments. Trả {ok, rel_path, abs_path, file}."""
+    """Giải mã b64 → lưu PNG vào <vault>/attachments. Trả {ok, rel_path, abs_path, file}. A customer bot's picture goes
+    into the folder of its chat (`bot_paths.new_picture_folder`)."""
     try:
         raw = base64.b64decode(b64)
     except Exception as e:
@@ -338,8 +351,9 @@ def save_png_b64(b64: str, vault_root: Optional[str], prefix: str = "javis-img")
     vault = _resolve_vault(vault_root)
     adir = _attachments_dir(vault)
     fname = f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}.png"
-    fpath = adir / fname
+    import bot_paths
     try:
+        fpath = bot_paths.new_picture_folder(adir, adir) / fname
         fpath.write_bytes(raw)
     except Exception as e:
         return {"ok": False, "error": localefmt.chu(f"Lưu ảnh lỗi: {e}", f"Saving the image failed: {e}")}
@@ -433,6 +447,11 @@ async def generate_chatgpt(prompt: str, aspect_ratio: str = "square", quality: s
             return {"ok": False, "error": r.get("error") or localefmt.chu(f"Không đọc được ảnh '{x}'.", f"Could not read image '{x}'.")}
         data_urls.append(r["data_url"])
 
+    import plan_ban
+    stop = plan_ban.refusal("openai-oauth")
+    if stop:
+        # 2026-12-09: the card is paused after a lock; no account of it is asked, the locked one included.
+        return {"ok": False, "error": stop}
     size = resolve_size(aspect)
     b64: Optional[str] = None
     err: Optional[str] = None
@@ -457,7 +476,7 @@ async def generate_chatgpt(prompt: str, aspect_ratio: str = "square", quality: s
             if not hang_doi and not da_hoi_live and err and model_rejected(0, err) and not _HOST_ENV:
                 # All known host models were denied. Refresh the supported list once.
                 da_hoi_live = True
-                live = await _live_models(creds)
+                live = await _live_models(account_key)
                 hang_doi = [m for m in host_model_candidates(live) if m not in da_thu]
             if not hang_doi or len(da_thu) >= MAX_HOST_TRIES + 2:
                 break
@@ -474,6 +493,9 @@ async def generate_chatgpt(prompt: str, aspect_ratio: str = "square", quality: s
                 _host_ok[0] = ""
         if b64:
             break
+        if plan_ban.is_ban_error(err):
+            plan_ban.trip("openai-oauth", account_key, err)
+            break   # the provider locked this account: the card pauses, never the next account
         if _image_quota_error(status, err):
             # An exhausted account must not strand other signed-in plans.
             # No image was returned, so retrying on the next account is safe.
@@ -512,11 +534,13 @@ async def generate_chatgpt(prompt: str, aspect_ratio: str = "square", quality: s
             "provider": "openai-codex", "prompt": prompt, "refs": len(data_urls), "model": da_thu[-1]}
 
 
-async def _live_models(creds: dict) -> list:
-    """Danh sách model live của tài khoản (Codex app-server / backend). Hỏng thì []."""
+async def _live_models(account_key: str) -> list:
+    """Danh sách model live của tài khoản (Codex app-server / backend). Hỏng thì [].
+
+    `account_key` is the plan account this image is being made on, so the list is that account's own (2026-11-23)."""
     import asyncio
     try:
-        ids = await asyncio.to_thread(openai_oauth.list_models, creds)
+        ids = await asyncio.to_thread(openai_oauth.list_models, account_key)
     except Exception:
         return []
     return _clean_models(ids)
