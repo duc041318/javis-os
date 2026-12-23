@@ -13,7 +13,7 @@ Tài khoản DI TRÚ từ bot cũ giữ NGUYÊN id của bot (`bot_xxx`) làm id
 đang khoá tài khoản theo `f"{kenh}:{bot_id}"`, giữ id là mọi hội thoại cũ vẫn thuộc đúng tài
 khoản mà không phải sửa một dòng nào trong SQLite. Tài khoản tạo mới có id `acc_xxx`.
 
-Tài khoản của kênh `kind == "account"` (Zalo cá nhân) KHÔNG ở đây: chúng sống ở trang Kết nối
+Tài khoản của kênh `kind == "account"` (Zalo cá nhân) KHÔNG ở đây: chúng sống ở trang Ứng dụng
 (`mcp_store`) và module kênh tự liệt kê. Kho này chỉ giữ thứ có token.
 
 Nhưng từ 0.64.80 một bot gắn được vào Zalo cá nhân, và bot lưu tài khoản của nó bằng id. Nên
@@ -23,9 +23,8 @@ bot ghi cùng khoá về một cuộc). Không ghi gì xuống kho.
 """
 from __future__ import annotations
 
-import json
+import json_store
 import kept
-import os
 import threading
 import time
 import uuid
@@ -65,28 +64,15 @@ _TEXT = kept.Value(lambda: _read_text(), key=lambda: str(STORE_PATH), name="chan
 
 
 def _load() -> dict:
-    try:
-        text = _TEXT.get()
-        if text is None:
-            return {"version": 1, "accounts": []}
-        d = json.loads(text)
-    except Exception:
-        try:
-            STORE_PATH.rename(STORE_PATH.with_suffix(".json.hong"))
-        except Exception:
-            pass
-        _TEXT.drop()
-        return {"version": 1, "accounts": []}
+    # json_store: only text that is not JSON is moved aside; a read error (EMFILE...) keeps the file (#2512).
+    d = json_store.load(STORE_PATH, _TEXT.get, lambda: {"version": 1, "accounts": []}, drop=_TEXT.drop)
     if not isinstance(d, dict) or not isinstance(d.get("accounts"), list):
         return {"version": 1, "accounts": []}
     return d
 
 
 def _save(d: dict) -> None:
-    STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, STORE_PATH)
+    json_store.save(STORE_PATH, d)   # atomic; refuses the empty stand-in of a store that could not be read
     _TEXT.drop()
 
 
@@ -115,6 +101,14 @@ def _public(a: dict) -> dict:
     out["channel_label"] = s.nhan if s else str(a.get("channel") or "")
     out["logo"] = s.logo if s else ""
     out.setdefault("meta", {})
+    # A channel may keep provider details in meta that the page must not see: `PUBLIC_META` lists what may leave.
+    # Account settings the channel declares (`account_settings_spec`) are always kept: the form edits them.
+    m = channels.module(a.get("channel") or "")
+    keep = getattr(m, "PUBLIC_META", None)
+    if isinstance(keep, (tuple, list, set, frozenset)):
+        # `network` is the core's own record of the account's social network (see `covered_networks`).
+        keep = set(keep) | {str(x.get("key")) for x in channels._account_settings(m)} | {"network"}
+        out["meta"] = {k: v for k, v in (out["meta"] or {}).items() if k in keep}
     return out
 
 
@@ -124,44 +118,95 @@ def _public(a: dict) -> dict:
 def list_accounts(channel: str = "", brain: str = "") -> List[dict]:
     """`brain` rỗng = mọi brain (hành vi cũ, và là thứ mã nội bộ cần: poller phải thấy hết).
 
-    Có `brain` thì trả tài khoản của brain đó CỘNG tài khoản chưa gán brain nào. Tài khoản
-    chưa gán là bản ghi cũ mà lúc di trú không suy ra được chủ (không bot nào trực) - cho nó
-    hiện ở mọi brain, vì thà thấy thừa một thẻ còn hơn có một token tồn tại mà không màn hình
-    nào hiện ra, không ai xoá hay gắn lại được.
+    With `brain`, only the accounts that belong to that brain by `brain_owners` (#2452): the account's own brain, else
+    the brain of the bot serving it. An account nothing assigns (an old record whose owner the migration could not tell)
+    belongs to the default brain: it is listed there and under "All brains" only, so a token still always has a screen
+    where it can be deleted or given a bot.
     """
     k = str(channel or "").strip().lower()
     br = _clean_brain(brain)
+    owners = brain_owners() if br else {}
+    mine = _brain_matcher(br)
     out = []
     with _lock:
         for a in _load()["accounts"]:
             if k and a.get("channel") != k:
                 continue
-            # Same brain in any spelling ("brain" from the dashboard, an absolute path from older
-            # records), never a different one (#716). Unassigned accounts still show everywhere.
-            mine = _clean_brain(a.get("brain"))
-            if br and mine and mine != br and not brain_ident.same_brain(mine, br):
+            if br and not mine(owners.get(f"{a.get('channel')}:{a.get('id')}", _clean_brain(a.get("brain")))):
                 continue
             out.append(_public(a))
     return out
 
 
-def keys_of_other_brains(brain: str) -> List[str]:
-    """Conversation account keys ("<channel>:<id>") of the bot accounts assigned to a brain OTHER than `brain` (#1243).
+def brain_owners() -> Dict[str, str]:
+    """Account key ("<channel>:<id>") -> the brain its card and its customer chats belong to, "" when nothing names one.
 
-    The Conversations list of a brain leaves these out. It is a deny list on purpose, the same rule as `list_accounts`:
-    an account with no brain, a Zalo personal connection (not in this store, it belongs to no brain) and the chats of an
-    account deleted since stay visible everywhere, so moving a Page to another brain never makes a chat disappear from
-    every screen. Empty `brain` = no filter."""
+    #2452: the Chatbot pages of one brain showed another brain's personal Zalo, its bot name and its chats, because a
+    personal Zalo connection lives on the Apps page and has no brain of its own, and accounts with no brain showed in
+    every brain. Ownership is read from what is already stored, first match wins:
+      1. the account's own brain in this store (set when a bot takes it, or chosen when it was added);
+      2. the brain of the bot serving it now (`chatbot_store`), which is the only owner a personal Zalo connection has;
+      3. the brain of the last bot that wrote in its chats (the inbox's own account row), for an account since deleted
+         or left without a bot, so its history stays with the brain whose bot answered it.
+    Covers the accounts of this store, every account a bot serves and every account the inbox has chats of. A key with
+    "" belongs to the default brain (`in_brain`). Nothing is written."""
+    import chatbot_store            # imports this module: asked here, not at the top
+    import conversations
+    bot_brain, serving = chatbot_store.brains_of_bots()
+    own: Dict[str, str] = {}
+    with _lock:
+        for a in _load()["accounts"]:
+            own[f"{a.get('channel')}:{a.get('id')}"] = _clean_brain(a.get("brain"))
+    try:
+        last_bot = conversations.account_bots()
+    except Exception:       # noqa: BLE001 - an unreadable inbox has no chats to place
+        last_bot = {}
+    keys = set(own) | set(last_bot)
+    # A served id this store does not hold is a personal Zalo connection (see `get_account`), keyed like `_ao_cua`.
+    held = {k.partition(":")[2] for k in own}
+    keys |= {f"zalo_personal:{aid}" for aid in serving if aid not in held}
+    out = {}
+    for key in keys:
+        raw = key.partition(":")[2]
+        out[key] = _clean_brain(own.get(key) or serving.get(raw) or bot_brain.get(last_bot.get(key) or "", ""))
+    return out
+
+
+def _brain_matcher(brain: str):
+    """`owner -> bool`: does a record owned by `owner` belong to `brain`? An empty owner is the default brain's. The
+    open brain is resolved once, each owner once per matcher (a list asks this for every account)."""
+    br = _clean_brain(brain)
+    target = brain_ident.canonical(br) if br else ""
+    seen: Dict[str, bool] = {}
+
+    def match(owner: Any) -> bool:
+        if not br:
+            return True
+        o = _clean_brain(owner) or brain_ident.DEFAULT_ALIAS
+        if o not in seen:
+            seen[o] = o == br or (bool(target) and brain_ident.canonical(o) == target)
+        return seen[o]
+    return match
+
+
+def in_brain(owner: Any, brain: str) -> bool:
+    """True when a record owned by brain `owner` shows in the view of `brain`. Empty `brain` = every brain (the "All
+    brains" switch, internal callers). Empty `owner` = the default brain (#2452)."""
+    return _brain_matcher(brain)(owner)
+
+
+def keys_of_other_brains(brain: str) -> List[str]:
+    """Conversation account keys ("<channel>:<id>") that do NOT belong to `brain` (#1243, #2452).
+
+    The Conversations list, its counts, the Stats tab and the inbox tools of a brain leave these out. Ownership is
+    `brain_owners`: a personal Zalo connection belongs to the brain of the bot serving it, and an account nothing
+    assigns (old records, chats of an account deleted with no bot left) belongs to the default brain, so those chats
+    stay visible there and under "All brains" instead of in every brain. Empty `brain` = no filter."""
     br = _clean_brain(brain)
     if not br:
         return []
-    out = []
-    with _lock:
-        for a in _load()["accounts"]:
-            mine = _clean_brain(a.get("brain"))
-            if mine and mine != br and not brain_ident.same_brain(mine, br):
-                out.append(f"{a.get('channel')}:{a.get('id')}")
-    return out
+    mine = _brain_matcher(br)
+    return sorted(k for k, owner in brain_owners().items() if not mine(owner))
 
 
 def _ao_cua(conn_id: str, label: str = "") -> dict:
@@ -177,7 +222,7 @@ def _ao_cua(conn_id: str, label: str = "") -> dict:
 
 
 def tai_khoan_ao() -> List[dict]:
-    """Tài khoản Zalo cá nhân đang có ở trang Kết nối, dưới dạng tài khoản kênh để CHỌN cho bot."""
+    """Tài khoản Zalo cá nhân đang có ở trang Ứng dụng, dưới dạng tài khoản kênh để CHỌN cho bot."""
     try:
         import zalo_personal_channel
         return [_ao_cua(str(a["id"]), a.get("label") or "") for a in zalo_personal_channel.tai_khoan()]
@@ -391,12 +436,12 @@ def ensure_from_bot(bot: dict) -> Optional[str]:
         return bid
 
 
-def nhan_brain(account_id: str, brain: str) -> bool:
-    """Tài khoản CHƯA gán brain thì nhận brain này. Đã có chủ rồi thì không đụng.
+def nhan_brain(account_id: str, brain: str, take_over: bool = False) -> bool:
+    """Tài khoản CHƯA gán brain thì nhận brain này. Đã có chủ rồi thì không đụng, trừ khi `take_over`.
 
-    Gọi khi một bot nhận tài khoản: brain của bot chính là brain của tài khoản. Cố ý KHÔNG
-    ghi đè chủ cũ - đổi chủ là việc người dùng làm tay ở form sửa tài khoản, không phải thứ
-    xảy ra sau lưng chỉ vì gắn bot của brain khác vào.
+    Gọi khi một bot nhận tài khoản: brain của bot chính là brain của tài khoản. `take_over=True` chỉ dành cho kênh người
+    dùng VỪA tick vào bot (27/11/2026: form bot hiện kênh của mọi brain, tick kênh của brain khác là tự chuyển nó sang
+    brain của bot). Sửa bot mà không thêm kênh thì không bao giờ đổi chủ sau lưng.
     """
     br = _clean_brain(brain)
     if not account_id or not br:
@@ -404,7 +449,8 @@ def nhan_brain(account_id: str, brain: str) -> bool:
     with _lock:
         d = _load()
         for a in d["accounts"]:
-            if a.get("id") != account_id or _clean_brain(a.get("brain")):
+            cu = _clean_brain(a.get("brain"))
+            if a.get("id") != account_id or (cu and not take_over) or (cu and brain_ident.same_brain(cu, br)):
                 continue
             a["brain"] = br
             a["updated_at"] = _now()

@@ -24,7 +24,15 @@
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]; }); }
   function khongDau(s) { return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\u0111/g, "d").replace(/\u0110/g, "D").toLowerCase(); }
   function brain() { try { return window.JavisSessions ? window.JavisSessions.brain() : "brain"; } catch (e) { return "brain"; } }
-  async function api(url, opt) { var r = await fetch(url, opt); return r.json(); }
+  async function api(url, opt) { var r = await fetch(url, opt || (wantFresh ? { cache: "no-store" } : undefined)); return r.json(); }
+  // 2026-11-28: the list load on Retry asks the server for a NEW copy. fetch-gop.js joins every read of one key to ONE
+  // request, so a Retry without it waits behind the very read that hung. The flag is on only while taiDanhSach runs up
+  // to its first await, which is when both its reads leave.
+  var wantFresh = false;
+  function loadListFresh() {
+    wantFresh = true;
+    try { return taiDanhSach(); } finally { wantFresh = false; }
+  }
   function fd(o) { var f = new FormData(); Object.keys(o).forEach(function (k) { f.append(k, o[k]); }); return f; }
 
   function avatar(a, size, state) { return window.JavisAvatar ? window.JavisAvatar.html(a, size, state) : ic("bot"); }
@@ -117,12 +125,19 @@
   // `can` (0.175.0, chỉ trợ lý): hàm báo mục nào đang CHỜ BẠN (có việc cần người duyệt hay trả lời). Những mục đó lên
   // một khối riêng đứng TRÊN CẢ khối ghim: chủ repo 16/10/2026 thấy thứ tự "không phù hợp chút nào", việc đang đợi mình
   // nằm lẫn giữa danh sách theo giờ chat. Mỗi mục vẫn chỉ hiện một lần.
-  function gomNhom(ds, nhomLoc, nhomTrong, can) {
+  // `isRunning` (2026-12-02, assistants only): the ones with a chat turn being answered right now (blue ring; a
+  // background job does not count, 2026-12-03) get a "Running" block right under Javis Core, above "needs you", so whoever is busy is never down the
+  // list while the owner chats.
+  function gomNhom(ds, nhomLoc, nhomTrong, can, isUnread, isRunning) {
     var ra = [];
     // Javis Core (0.185.0): its own first block, above "needs you" and the pinned ones, with no heading (the row
     // carries the System badge).
     var he = (ds || []).filter(function (x) { return x.system; });
     if (he.length) { ra.push({ he: true, nhom: "", items: he }); ds = (ds || []).filter(function (x) { return !x.system; }); }
+    if (typeof isRunning === "function") {
+      var busy = (ds || []).filter(function (x) { return isRunning(x); });
+      if (busy.length) { ra.push({ running: true, nhom: "", items: busy }); ds = (ds || []).filter(function (x) { return !isRunning(x); }); }
+    }
     if (typeof can === "function") {
       var cho = (ds || []).filter(function (x) { return can(x); });
       if (cho.length) { ra.push({ can: true, nhom: "", items: cho }); ds = (ds || []).filter(function (x) { return !can(x); }); }
@@ -130,6 +145,14 @@
     var ghim = (ds || []).filter(function (x) { return x.pinned; });
     var thuong = (ds || []).filter(function (x) { return !x.pinned; });
     if (ghim.length) ra.push({ ghim: true, nhom: "", items: ghim });
+    // Unread rows (2026-11-27): a block under the pinned ones, out of their group, so the dot is never folded away.
+    if (typeof isUnread === "function") {
+      var unreadRows = thuong.filter(function (x) { return isUnread(x); });
+      if (unreadRows.length) {
+        ra.push({ unread: true, nhom: "", items: unreadRows });
+        thuong = thuong.filter(function (x) { return !isUnread(x); });
+      }
+    }
     if (nhomLoc) {
       if (thuong.length) ra.push({ ghim: false, nhom: nhomLoc, items: thuong, theoNhom: false, tieuDe: ra.length > 0 });
       return ra;
@@ -309,14 +332,21 @@
   // vài chục trợ lý, vẽ hết một lượt là một cột cuộn dài dằng dặc mà chín phần mười số hàng
   // chẳng ai nhìn tới.
   var TRANG = 20;
+  // A confirm() answered faster than this was answered by the browser, not by a person (see doiAuto). Measured on
+  // the clock that never steps back, so a time sync while the question is open does not read as "at once".
+  var CONFIRM_SHOWN_MS = 100;
+  function steadyNow() { var p = window.performance; return p && p.now ? p.now() : Date.now(); }
   var S = { loai: "agent", q: "", nhom: "", thu: docThu(), agents: [], workflows: [], chon: { agent: null, workflow: null },
             el: null, tienDo: {}, sessionCuaPhien: {}, tabPhai: "lichsu",
             // T0 nhóm chat team: trạng thái Cộng hưởng theo slug, và các dòng đang chờ server trả lời.
             rs: {}, rsSaving: {}, packSaving: {},
+            // 2026-12-22: reads of that state asked so far, the one on screen, and switches just saved (takeResonance).
+            rsAsked: 0, rsShown: 0, rsKept: {},
             // Huy hiệu việc theo slug (Đang làm, Cần bạn), tách khỏi công tắc Auto: Auto tắt vẫn có thể có việc Đang làm.
             jc: {},
             // 0.205.0: unread count, newest message time and mute per partner (GET /agents/unread).
-            un: {},
+            // 2026-11-27: unWf, the same count per workflow (the `workflows` part of that answer).
+            un: {}, unWf: {},
             // Tab cột phải NHỚ RIÊNG theo loại. Trợ lý mở ở Lịch sử (chốt 16/09, xem TAB_PHAI);
             // quy trình mở ở Cài đặt vì nút Chạy nằm ở đó (chủ dự án chốt 17/09). Dùng chung
             // một ô nhớ thì vừa xem xong hội thoại của một trợ lý, sang quy trình là Lịch sử
@@ -328,7 +358,15 @@
   // 2026-11-05: the last chat each partner opened in, by brain and channel. It lives outside S (S is rebuilt on every
   // visit), so coming back to a partner opens its chat at once, from app.js's chat cache, while the server confirms
   // it is still the newest one. It is a hint only: the server's answer always wins.
+  // 2026-12-21: also kept in this browser across reloads (LAST_CHAT_KEY). After a reload the first click on each
+  // partner used to wait for two answers in a row (which chat is newest, then its messages) with nothing on screen,
+  // and a server slow at that moment left the chat unopened; now it paints the kept copy of that chat at once.
+  var LAST_CHAT_KEY = "javis_ws_last_chat", LAST_CHAT_MAX = 300;
   var _phienGanNhat = {};
+  try {
+    var keptLast = JSON.parse(localStorage.getItem(LAST_CHAT_KEY) || "{}");
+    if (keptLast && typeof keptLast === "object" && !Array.isArray(keptLast)) _phienGanNhat = keptLast;
+  } catch (e) {}
   function khoaGanNhat(item) { return brain() + "|" + kenh(item); }
 
   function danhSach() { return S.loai === "agent" ? S.agents : S.workflows; }
@@ -344,10 +382,14 @@
   function luuViTri(id) {
     var item = dangChon();
     if (!id || !item) return;
-    try { localStorage.setItem(VI_TRI_KEY, JSON.stringify({
-      brain: brain(), kind: S.loai, slug: item.slug, sessionId: id,
-      mainSessionId: _phienTruoc,
-    })); } catch (e) {}
+    try {
+      // Signed out since this page loaded (chat-cache.js, "Leaving"): no chat id is stored from then on.
+      if (typeof window !== "undefined" && window.JavisChatCache && window.JavisChatCache.left && window.JavisChatCache.left()) return;
+      localStorage.setItem(VI_TRI_KEY, JSON.stringify({
+        brain: brain(), kind: S.loai, slug: item.slug, sessionId: id,
+        mainSessionId: _phienTruoc,
+      }));
+    } catch (e) {}
   }
   function cacBuoc(item) { return (item && item.steps) || []; }
   // Khổ màn hình mà cột trái là NGĂN KÉO (xem khối .wspage trong console.css) - phải khớp số
@@ -377,10 +419,31 @@
   // Đọc trạng thái Cộng hưởng RIÊNG, sau khi danh sách đã hiện: chậm hay lỗi không làm cột trái trống (review cuối T0,
   // Important 2). Bỏ kết quả của brain cũ hay của lần dựng trang cũ.
   async function loadResonance() {
-    var round = lanDung, b0 = brain();
+    var round = lanDung, b0 = brain(), seq = ++S.rsAsked;
     var j = await api("/resonance/agents?brain=" + encodeURIComponent(b0)).catch(function () { return null; });
     if (round !== lanDung || b0 !== brain()) return false;
-    S.rs = resonanceMap(j, S.rs);
+    return takeResonance(seq, j);
+  }
+  // 2026-12-22: several of these reads can be out at once (one per change, one per page build), and they do not
+  // always come back in the order they left. Two rules keep an old answer from undoing what the page shows:
+  // an answer older than the one on screen is dropped, and a switch the server has just confirmed (`S.rsKept`,
+  // see afterToggle) is put back over any answer that was asked no later than that confirmation. The read that the
+  // save itself starts counts as "no later": it can be answered from a copy taken before the save. The server raises
+  // `config_version` on every change of an assistant, so a read holding a higher one than the save answered has seen
+  // something newer than that save, and is believed.
+  function readIsNewer(read, saved) {
+    return !!saved.agent_key && read.agent_key === saved.agent_key && Number(read.config_version) > Number(saved.config_version);
+  }
+  function takeResonance(seq, j) {
+    if (seq < S.rsShown) return false;
+    var next = resonanceMap(j, S.rs);
+    if (next === S.rs) return true;   // the read failed: the copy on screen stays
+    Object.keys(S.rsKept).forEach(function (slug) {
+      var kept = S.rsKept[slug];
+      if (seq > kept.asked) delete S.rsKept[slug];
+      else if (next[slug] && !readIsNewer(next[slug], kept.row)) next[slug] = Object.assign({}, next[slug], kept.row);
+    });
+    S.rsShown = seq; S.rs = next;
     return true;
   }
   // Huy hiệu việc trên thẻ trợ lý (0.142.0): GET /agents/jobs/counts, một request cho cả brain. Đọc hỏng thì giữ bản cũ;
@@ -406,52 +469,105 @@
   // 0.205.0 (owner, 17/10/2026): a private partner chat behaves like a messenger thread. The list re-sorts by the newest
   // message (yours, the partner's, or a background result), each row shows its unread count, and notifications can be
   // muted per partner. One request for the whole brain; a burst of events reads it once (same rule as loadJobCounts).
+  //
+  // 2026-11-27 (owner: "lịch sử hội thoại của agent có dấu chấm đỏ, nhưng agent đấy lại không có ... người dùng sẽ không
+  // biết là cái dấu đấy ẩn trong lịch sử hội thoại của agent nào"): the count is built by the server from the red dots
+  // of the history rows themselves (each chat's own read mark), so a partner shows a count exactly while some chat of
+  // its history shows a dot. Opening a partner no longer marks the partner read: opening a chat reads that chat
+  // (sessions-ui.js), its dot goes, and the count follows. Workflows get the same count. The chats running or open on
+  // screen are left out, as in the history column (unreadSkipQuery).
   var _unDang = false, _unLai = false, _henUn = null;
+  function unreadSkip() {
+    try { return (window.JavisChatSide && window.JavisChatSide.unreadSkipQuery && window.JavisChatSide.unreadSkipQuery()) || ""; }
+    catch (e) { return ""; }
+  }
   async function loadUnread() {
     var round = lanDung, b0 = brain();
     if (_unDang) { _unLai = true; return false; }
     _unDang = true;
     var d = null;
-    try { d = await api("/agents/unread?brain=" + encodeURIComponent(b0)); } catch (e) { d = null; } finally { _unDang = false; }
+    try { d = await api("/agents/unread?brain=" + encodeURIComponent(b0) + unreadSkip()); } catch (e) { d = null; } finally { _unDang = false; }
     if (_unLai) { _unLai = false; setTimeout(henUnread, 0); }
     if (round !== lanDung || b0 !== brain() || !d || !d.ok) return false;
     S.un = d.agents || {};
+    S.unWf = d.workflows || {};
     S.unBrain = b0;
     S.agents.forEach(function (a) {
       var u = S.un[a.slug];
       if (u && Number(u.last_at) > Number(a.last_chat_at || 0)) a.last_chat_at = Number(u.last_at);
     });
     S.agents = sapXep(S.agents, "last_chat_at");
-    var cur = S.loai === "agent" ? dangChon() : null;
-    if (cur && dangXemCongSu(cur.slug) && S.un[cur.slug] && S.un[cur.slug].n) daDoc(cur.slug);
     return true;
   }
   function henUnread() {
-    if (!active || S.loai !== "agent") return;
+    if (!active) return;
     if (_henUn) clearTimeout(_henUn);
     _henUn = setTimeout(function () {
       _henUn = null;
-      if (active && S.loai === "agent") loadUnread().then(function (ok) { if (ok && active && S.loai === "agent") veDanhSach(); });
+      if (active) loadUnread().then(function (ok) { if (ok && active) { if (S.el) drawTabUnread(S.el); veDanhSach(); } });
     }, 800);
   }
-  // The partner whose chat is on screen right now: its messages count as read.
-  function dangXemCongSu(slug) {
-    var c = S.loai === "agent" ? dangChon() : null;
-    return active && !!c && c.slug === slug && !(typeof document !== "undefined" && document.hidden);
+  // A red dot on the tab (Partners / Workflows) that holds an unread chat, and on the filter button when the filter or
+  // the search hides one: a dot anywhere on this page always leads to the row that has it (2026-11-27).
+  function tabDotHtml() {
+    var label = esc(t("sess.unread"));
+    return '<span class="cs-proj-unread ws-tab-unread" role="img" title="' + label + '" aria-label="' + label + '" hidden></span>';
   }
-  // Performance (2026-11-05): opening a partner whose count is known to be zero skips the POST, and with it the
-  // agent_read broadcast that made every open tab, this one included, fetch the unread counts again.
-  function coTinChuaDoc(slug) {
-    if (S.unBrain !== brain()) return true;   // counts not loaded for this brain yet: mark it read to be safe
-    var u = S.un[slug];
-    return !!(u && Number(u.n) > 0);
+  function drawTabUnread(el) {
+    if (!el) return;
+    el.querySelectorAll("[data-loai]").forEach(function (b) {
+      var dot = b.querySelector(".ws-tab-unread");
+      if (dot) dot.hidden = !hasUnread(b.dataset.loai);
+    });
   }
-  function daDoc(slug) {
-    if (S.un[slug]) S.un[slug].n = 0;
-    api("/agents/opened", { method: "POST", body: fd({ brain: brain(), slug: slug }) }).catch(function () {});
+  // 2026-11-28 (owner: "khung lịch sử hội thoại cũng hiện dấu chấm đỏ luôn, là lịch sử với công việc ấy"): the red dot of
+  // the partner row also shows on the right column tabs. History: another chat of this partner has unread replies (the
+  // chat on screen is left out by the server). Jobs: a job of this partner waits for you or failed ("need").
+  function rtabDotHtml(tab) {
+    var label = esc(t(tab === "viec" ? "ws.rtab_jobs_need" : "sess.unread"));
+    return '<span class="cs-proj-unread ws-rtab-dot" data-rtab-dot="' + tab + '" role="img" title="' + label +
+      '" aria-label="' + label + '" hidden></span>';
+  }
+  function rtabDots(x) {
+    var laAgent = S.loai === "agent", AJ = typeof window !== "undefined" ? window.JavisAgentJobs : null;
+    return {
+      lichsu: !!x && chuaDoc(x.slug) > 0,
+      viec: !!x && laAgent && !!(S.jc && AJ && AJ.statusOf) && AJ.statusOf(S.jc[x.slug]) === "need"
+    };
+  }
+  function drawRtabDots(el) {
+    if (!el) return;
+    var on = rtabDots(dangChon());
+    el.querySelectorAll("[data-rtab-dot]").forEach(function (d) { d.hidden = !on[d.getAttribute("data-rtab-dot")]; });
+  }
+  function unreadHidden() {
+    if (!S.q && !S.nhom) return false;
+    var hien = {};
+    loc(danhSach(), S.q, S.nhom, S.loai === "agent", S.rs).forEach(function (x) { hien[x.slug] = 1; });
+    return danhSach().some(function (x) { return !hien[x.slug] && chuaDoc(x.slug) > 0; });
+  }
+  function drawFilterUnread(el) {
+    var cur = el && el.querySelector("#wsGroup .cs-proj-cur");
+    if (!cur) return;
+    var dot = cur.querySelector(".ws-filter-unread"), can = unreadHidden();
+    if (can && !dot) {
+      var label = esc(t("ws.unread_hidden"));
+      cur.insertAdjacentHTML("beforeend", '<span class="cs-proj-unread ws-filter-unread" role="img" title="' + label +
+        '" aria-label="' + label + '"></span>');
+    } else if (!can && dot) dot.parentNode.removeChild(dot);
   }
   function tatDen(u) { var m = Number((u && u.muted_until) || 0); return m === -1 || m > Date.now() / 1000 ? m : 0; }
-  function chuaDoc(slug) { var u = S.un[slug]; return u && !dangXemCongSu(slug) ? Number(u.n) || 0 : 0; }
+  // Unread replies of one row. The chat open on screen is already left out by the server (unreadSkip), so the partner
+  // on screen still shows a count while ANOTHER chat of its history has a dot.
+  function chuaDoc(slug, loai) {
+    var u = ((loai || S.loai) === "workflow" ? S.unWf : S.un)[slug];
+    return u ? Number(u.n) || 0 : 0;
+  }
+  // Is anything unread in the agent list (or the workflow list)? Lights the dot on its tab.
+  function hasUnread(loai) {
+    var m = loai === "workflow" ? S.unWf : S.un, ds = loai === "workflow" ? S.workflows : S.agents;
+    return (ds || []).some(function (x) { var u = m && m[x.slug]; return !!(u && Number(u.n) > 0); });
+  }
   // The bell-off mark of a muted partner, in the row's corner cluster next to the time.
   function tinHtml(x) {
     return tatDen(S.un[x.slug]) ? '<span class="tm-muted" title="' + esc(t("ws.muted")) + '" aria-label="' + esc(t("ws.muted")) +
@@ -460,9 +576,10 @@
   // 2026-11-18 (owner: "đặt số tin chưa đọc sang bên trái đè lên cạnh dưới trái của avatar để tiết kiệm không gian"): the
   // unread pill (grey while muted) sits on the avatar's bottom left corner, on phone and desktop alike. The time keeps the
   // corner cluster to itself, and the collapsed avatar strip (where the cluster hides) still shows who has new messages.
-  function soTinHtml(x) {
-    var n = chuaDoc(x.slug);
-    return n ? '<span class="notification-badge tm-unread ws-av-unread' + (tatDen(S.un[x.slug]) ? " is-muted" : "") + '" title="' +
+  function soTinHtml(x, loai) {
+    var n = chuaDoc(x.slug, loai);
+    var tat = (loai || S.loai) === "workflow" ? 0 : tatDen(S.un[x.slug]);
+    return n ? '<span class="notification-badge tm-unread ws-av-unread' + (tat ? " is-muted" : "") + '" title="' +
       esc(t("ws.unread_n", { n: n })) + '">' + (n > 99 ? "99+" : String(n)) + "</span>" : "";
   }
   async function datTat(item, choice) {
@@ -493,20 +610,48 @@
     if (!RA || !row || S.rsSaving[slug]) return false;
     // Turning Auto on gives full access (2026-11-14), so it is confirmed like turning off with open goals.
     var question = wantOn ? (RA.onConfirmText ? RA.onConfirmText(row) : "") : RA.offConfirmText(row);
-    if (question && !window.confirm(question)) { veDanhSach(); return false; }
+    var askedAt = steadyNow();
+    if (question && !window.confirm(question)) {
+      // 2026-12-22: a browser that no longer shows this page's dialogs answers "no" by itself, at once. Nobody
+      // answers a question that fast, so this says why nothing changed. Before, the switch just stayed put.
+      if (steadyNow() - askedAt < CONFIRM_SHOWN_MS) S.tagNote = { loi: true, msg: t("resonance.t0_confirm_blocked") };
+      drawAutoState();
+      return false;
+    }
     S.rsSaving[slug] = true; veDanhSach();
+    var round = lanDung, b0 = brain();
     RA.toggleAgent(slug, wantOn).then(function (result) {
-      afterToggle(slug, result);
-      if (active) veTrai();
+      // The rows of another brain, or of a later build of this page, are not what this answer speaks of.
+      afterToggle(slug, result, round === lanDung && b0 === brain());
+      if (!active) return;
+      veTrai();
+      if (S.loai === "agent") veAuto(dangChon());
     });
     return true;
   }
   // Một lượt bật, tắt vừa có kết quả: gỡ cờ "đang lưu" của ĐÚNG trợ lý đó (lượt khác đang chờ vẫn khoá), kể cả khi
   // người dùng đã rời trang; lỗi thì giữ lý do dưới thanh lọc, thành công thì gỡ câu báo lỗi cũ (review cuối T0).
-  function afterToggle(slug, result) {
+  // 2026-12-22: the save answers with the assistant as it now is, and the switch shows that at once. Before, the
+  // card was redrawn from the copy read earlier and only changed when the whole list had been read again: late
+  // on a slow server, and never when that read failed, although the save had gone through.
+  function afterToggle(slug, result, sameList) {
     delete S.rsSaving[slug];
+    var saved = sameList === false ? null : savedAutoState(result);
+    if (saved && S.rs[slug]) {
+      S.rs[slug] = Object.assign({}, S.rs[slug], saved);
+      // Kept over older reads only when something was saved: a refusal changed nothing a read could have missed.
+      if (result.ok) S.rsKept[slug] = { asked: S.rsAsked, row: saved };
+    }
     S.tagNote = result && result.ok ? null
       : { loi: true, msg: t("resonance.t0_failed", { error: (result && result.error) || "" }) };
+  }
+  // What one save tells about the assistant, as fields of its `S.rs` row; null when it tells nothing (the request
+  // never arrived). An accepted save that names no assistant is a turn-off of one that was never registered.
+  function savedAutoState(result) {
+    var a = result && result.agent;
+    if (a) return { registered: true, agent_key: a.agent_key, enabled: !!a.enabled, status: a.status || "unregistered",
+                    config_version: a.config_version };
+    return result && result.ok ? { enabled: false } : null;
   }
   // The Auto state of the brain just arrived: the cards, and the line under the filter bar that asks about a whole
   // pack (it appears and goes with that state, so it is redrawn with the cards).
@@ -538,11 +683,116 @@
     // them (listSoon), not once each.
     loadResonance().then(function (ok) { if (ok && active && S.loai === "agent") { if (S.el) veThanhNhom(S.el); listSoon(); veAuto(dangChon()); } });
     loadJobCounts().then(function (ok) { if (ok && active && S.loai === "agent") listSoon(); });
-    loadUnread().then(function (ok) { if (ok && active && S.loai === "agent") listSoon(); });
+    loadUnread().then(function (ok) { if (ok && active) { if (S.el) drawTabUnread(S.el); listSoon(); } });
+    loadAcc();
     S.agents = sapXep(r[0].agents, "last_chat_at");
     S.workflows = sapXep(r[1].workflows.filter(function (w) { return w.status === "active"; }), "last_run_at");
     daTai = true;
     return true;
+  }
+
+  // ---------- what accounts made (server/account_agents.py, 2026-12-22) ----------
+  // A partner or workflow an account writes is a draft outside the brain: nothing of the owner's runs it until the
+  // owner reads it here and taps "Duyệt". What an account deletes waits here too, to be put back. Nothing: no section.
+  var ACC = { pending: [], trash: [], busy: "", open: null, err: "" };
+  async function loadAcc() {
+    var b0 = brain(), r = null;
+    try { r = await api("/account-items?brain=" + encodeURIComponent(b0)); } catch (e) { return; }
+    if (b0 !== brain() || !r || r.ok === false) return;
+    ACC.pending = r.pending || []; ACC.trash = r.trash || [];
+    drawAcc();
+  }
+  function accRow(x, i, kind) {
+    var sub = kind === "p"
+      ? t(x.update ? "wsacc.sub_update" : "wsacc.sub_new", { ai: x.account || t("wsacc.someone") })
+      : t("wsacc.sub_deleted", { ai: x.account || t("wsacc.someone") });
+    return '<div class="ws-acc-row"><span class="ws-acc-ic">' + ic(x.what === "workflow" ? "workflow" : "bot") + '</span>' +
+      '<div class="ws-acc-tx"><b>' + esc(x.name || x.slug) + '</b><small>' + esc(sub) + '</small></div>' +
+      '<button type="button" class="ws-acc-btn' + (kind === "p" ? " pri" : "") + '" data-acc="' + kind + i + '"' +
+      (ACC.busy ? " disabled" : "") + '>' + esc(t(kind === "p" ? "wsacc.approve" : "wsacc.restore")) + '</button></div>';
+  }
+  function drawAcc() {
+    var host = S.el && S.el.querySelector("#wsAcc");
+    if (!host) return;
+    if (!ACC.pending.length && !ACC.trash.length) { host.hidden = true; host.innerHTML = ""; return; }
+    host.hidden = false;
+    host.innerHTML = '<div class="ws-acc-h"><span>' + esc(t("wsacc.title")) + '</span>' + infoBtn() + '</div>' +
+      infoBody(esc(t("wsacc.info"))) +
+      ACC.pending.map(function (x, i) { return accRow(x, i, "p"); }).join("") +
+      ACC.trash.map(function (x, i) { return accRow(x, i, "t"); }).join("");
+    host.onclick = onAccClick;
+  }
+  function onAccClick(e) {
+    var b = e.target.closest("button[data-acc]");
+    if (!b || b.disabled) return;
+    var kind = b.dataset.acc.charAt(0), i = +b.dataset.acc.slice(1);
+    if (kind === "p" && ACC.pending[i]) return openApprove(ACC.pending[i]);
+    if (kind === "t" && ACC.trash[i]) return restoreAcc(ACC.trash[i]);
+  }
+  async function postAcc(url, body) {
+    try {
+      var r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      var d = await r.json().catch(function () { return {}; });
+      return { ok: r.ok && d.ok !== false, error: d.error || "" };
+    } catch (e) { return { ok: false, error: "" }; }
+  }
+  function toastAcc(msg, bad) { try { if (window.JavisToast) window.JavisToast(msg, bad); } catch (e) {} }
+  async function restoreAcc(x) {
+    ACC.busy = "t"; drawAcc();
+    var r = await postAcc("/account-items/restore", { brain: brain(), id: x.id });
+    ACC.busy = "";
+    toastAcc(r.ok ? t("wsacc.restored") : (r.error || t("wsacc.err")), !r.ok);
+    await loadAcc();
+    if (r.ok) loadListFresh();
+  }
+  // The draft to read, in a popup: centered on a wide screen, a sheet from the bottom on a phone (.ws-acc-pop).
+  function closeApprove() {
+    var p = document.getElementById("wsAccPop");
+    if (p) p.remove();
+    ACC.open = null; ACC.err = "";
+  }
+  function openApprove(x) {
+    closeApprove();
+    ACC.open = x;
+    var wrap = document.createElement("div");
+    wrap.id = "wsAccPop";
+    wrap.className = "ws-acc-bg";
+    wrap.innerHTML = '<div class="ws-acc-pop" role="dialog" aria-modal="true" aria-labelledby="wsAccPopT">' +
+      '<div class="ws-acc-pop-h"><b id="wsAccPopT">' + esc(x.name || x.slug) + '</b>' +
+      '<button type="button" class="ws-acc-x" data-accx="1" aria-label="' + esc(t("wsacc.close")) + '">' + ic("x") + '</button></div>' +
+      '<small class="ws-acc-who">' + esc(t(x.update ? "wsacc.sub_update" : "wsacc.sub_new", { ai: x.account || t("wsacc.someone") })) + '</small>' +
+      '<pre class="ws-acc-text">' + esc(x.text || "") + '</pre>' +
+      '<div class="ws-acc-err" role="alert"></div>' +
+      '<div class="ws-acc-pair"><button type="button" class="ws-acc-btn" data-accx="1">' + esc(t("wsacc.later")) + '</button>' +
+      '<button type="button" class="ws-acc-btn pri" data-accok="1">' + esc(t("wsacc.approve")) + '</button></div></div>';
+    document.body.appendChild(wrap);
+    wrap.addEventListener("click", function (e) {
+      if (e.target === wrap || e.target.closest("[data-accx]")) return closeApprove();
+      if (e.target.closest("[data-accok]")) approveAcc(wrap);
+    });
+    wrap.addEventListener("keydown", function (e) { if (e.key === "Escape") closeApprove(); });
+    var ok = wrap.querySelector("[data-accok]");
+    if (ok) ok.focus();
+  }
+  async function approveAcc(wrap) {
+    var x = ACC.open;
+    if (!x || ACC.busy) return;
+    ACC.busy = "p";
+    var btn = wrap.querySelector("[data-accok]");
+    if (btn) btn.disabled = true;
+    var r = await postAcc("/account-items/approve", { brain: brain(), what: x.what, slug: x.slug, hash: x.hash });
+    ACC.busy = "";
+    if (!r.ok) {
+      var box = wrap.querySelector(".ws-acc-err");
+      if (box) box.textContent = r.error || t("wsacc.err");
+      if (btn) btn.disabled = false;
+      loadAcc();
+      return;
+    }
+    closeApprove();
+    toastAcc(t("wsacc.approved"));
+    await loadAcc();
+    loadListFresh();
   }
 
   // A small "Loading..." line with a spinner (.pg-loading in console.css), shared look with the Teams page.
@@ -571,8 +821,8 @@
     el.innerHTML =
       '<div class="wspage" id="wsPage">' +
         '<aside class="ws-left" id="wsLeft">' +
-          '<div class="ws-seg"><button type="button" data-loai="agent">' + ic("bot") + ' ' + esc(t("ws.tab_agent")) + '</button>' +
-          '<button type="button" data-loai="workflow">' + ic("workflow") + ' ' + esc(t("ws.tab_workflow")) + '</button></div>' +
+          '<div class="ws-seg"><button type="button" data-loai="agent">' + ic("bot") + ' ' + esc(t("ws.tab_agent")) + tabDotHtml() + '</button>' +
+          '<button type="button" data-loai="workflow">' + ic("workflow") + ' ' + esc(t("ws.tab_workflow")) + tabDotHtml() + '</button></div>' +
           // Ô tìm KHÔNG mở sẵn (chủ repo yêu cầu): cột trái chỉ rộng 210-260px, một ô nhập
           // nằm đó suốt ngày ăn mất một dòng mà chín trên mười lần người dùng không gõ gì.
           // Bấm nút kính lúp mới bung ra, gõ xong xoá hết rồi rời đi là nó tự thu lại.
@@ -594,6 +844,8 @@
           '</div>' +
           // 2026-11-09 (owner): "Đang tải" while the list is on its way, instead of an empty column people took for
           // a frozen page. veDanhSach replaces it with the list (or the empty-state text once loaded).
+          // 2026-12-22: partners and workflows that accounts wrote (drafts to approve) or deleted (to restore).
+          '<div class="ws-acc" id="wsAcc" hidden></div>' +
           '<div class="ws-list" id="wsList">' + dangTaiHtml("ws.loading_list") + '</div>' +
           '<div class="ws-resize ws-resize-left" data-resize="left" role="separator" aria-orientation="vertical" tabindex="0" ' +
             'aria-label="' + esc(t("ws.resize_list")) + '" title="' + esc(t("ws.resize_hint")) + '"></div>' +
@@ -604,13 +856,24 @@
         '<div class="ws-main">' +
           '<div class="ws-bar">' +
             '<button type="button" class="ws-ico" id="wsLeftBtn" title="' + esc(t("ws.toggle_list")) + '">' + ic("panel-left") + '</button>' +
-            '<button type="button" class="ws-btn" id="wsFiles">' + ic("paperclip") + ' <span class="ws-files-lbl">' + esc(nhanNutTaiLieu()) + '</span></button>' +
+            // 2026-11-26 (owner): on a phone the button is the paperclip alone, so the label also lives in title/aria-label.
+            '<button type="button" class="ws-btn" id="wsFiles" title="' + esc(nhanNutTaiLieu()) + '" aria-label="' + esc(nhanNutTaiLieu()) + '">' +
+              ic("paperclip") + ' <span class="ws-files-lbl">' + esc(nhanNutTaiLieu()) + '</span></button>' +
             '<button type="button" class="ws-btn" id="wsNewChat">' + esc(t("sess.new_chat")) + '</button>' +
+            // 2026-11-30: the project this chat with the assistant is in (sessions-ui.js renderProjChip draws it, the
+            // chip alone since the paperclip is already here). Empty, and hidden, for a chat in no project.
+            '<span class="proj-chip-host ws-proj-host" data-proj-only></span>' +
             // Bộ icon chưa đóng gói "panel-right" (xem icons.manifest.json) và thêm icon mới
             // phải chạy gen_icons tải mạng - lật gương panel-left bằng CSS rẻ hơn mà cùng nghĩa.
             '<button type="button" class="ws-ico lat" id="wsRightBtn" title="' + esc(t("ws.toggle_panel")) + '">' + ic("panel-left") + '</button>' +
           '</div>' +
-          '<div class="ws-id" id="wsIdentity">' + dangTaiHtml("ws.loading_chat") + '</div>' +
+          // 2026-11-30 (owner: "cái mục lục để cao lên trùng dòng với tên của agent"): the name row also holds a slot
+          // that this file never rewrites, where chat-marks.js puts its "≡ n/m" outline button on a phone, instead of
+          // leaving it over the first message. #wsIdentity is redrawn whole on every open, so the slot sits beside it.
+          '<div class="ws-idrow">' +
+            '<div class="ws-id" id="wsIdentity">' + dangTaiHtml("ws.loading_chat") + '</div>' +
+            '<span class="ws-marks-host"></span>' +
+          '</div>' +
           // Màn khởi đầu: danh sách rỗng thì không có phiên nào để mở, ô nhập bị khoá, nên
           // chỗ khung chat là hai nút tạo. Nằm TRƯỚC #wsSlot trong DOM cho thuận mắt, còn
           // khung chat thì ẩn đi bằng lớp .onboard-on (xem console.css).
@@ -627,10 +890,15 @@
             'aria-label="' + esc(t("ws.resize_panel")) + '" title="' + esc(t("ws.resize_hint")) + '"></div>' +
           // Hai tab của cột phải: Cài đặt | Thư mục. Dùng lại đúng lớp .cside-tabs/.cside-pane
           // của cột trái trang Trò chuyện - cùng một kiểu tab, không đẻ bộ lớp thứ hai.
+          // 2026-11-28 (owner): on a narrow screen a tab that is not chosen shows only its icon (console.css), so the
+          // label sits in a span that CSS can hide, and the name stays in aria-label and title.
           '<div class="cside-tabs ws-rtabs">' +
-            '<button type="button" class="cside-tab" data-rtab="lichsu">' + ic("history") + ' ' + esc(t("ws.tab_history")) + '</button>' +
-            '<button type="button" class="cside-tab" data-rtab="viec">' + ic("list-todo") + ' ' + esc(t("ws.tab_jobs")) + '</button>' +
-            '<button type="button" class="cside-tab" data-rtab="cai">' + ic("settings") + ' ' + esc(t("ws.tab_settings")) + '</button>' +
+            '<button type="button" class="cside-tab" data-rtab="lichsu" title="' + esc(t("ws.tab_history")) + '" aria-label="' + esc(t("ws.tab_history")) + '">' +
+              ic("history") + ' <span class="ws-rtab-lbl">' + esc(t("ws.tab_history")) + '</span>' + rtabDotHtml("lichsu") + '</button>' +
+            '<button type="button" class="cside-tab" data-rtab="viec" title="' + esc(t("ws.tab_jobs")) + '" aria-label="' + esc(t("ws.tab_jobs")) + '">' +
+              ic("list-todo") + ' <span class="ws-rtab-lbl">' + esc(t("ws.tab_jobs")) + '</span>' + rtabDotHtml("viec") + '</button>' +
+            '<button type="button" class="cside-tab" data-rtab="cai" title="' + esc(t("ws.tab_settings")) + '" aria-label="' + esc(t("ws.tab_settings")) + '">' +
+              ic("settings") + ' <span class="ws-rtab-lbl">' + esc(t("ws.tab_settings")) + '</span></button>' +
           '</div>' +
           '<div class="cside-pane ws-rpane" data-rpane="cai" id="wsRightSet"></div>' +
           '<div class="cside-pane ws-rpane" data-rpane="lichsu" id="wsRightHistory"></div>' +
@@ -691,8 +959,49 @@
     S.tabPhai = S.tabCua[S.loai] || S.tabPhai;
     chonTabPhai(S.tabPhai);
     nhoPhienTruoc();
-    var lanNay = lanDung;
-    taiDanhSach().then(function (moi) { if (moi === false || lanNay !== lanDung) return; if (pendingCommand) { var cmd = pendingCommand; pendingCommand = null; selectCommand(cmd); } else { chonSan(); veTrai(); chonMacDinh(); } }).catch(function () { if (lanNay !== lanDung) return; if (pendingCommand) { pendingCommand.resolve(false); pendingCommand = null; } veLoi(t("ws.err_list")); });
+    loadFirstList(lanDung);
+  }
+  // 2026-11-28 (owner, screenshot: back on this page after the Teams page, stuck on "Loading the conversation…" and
+  // the send button did nothing): send opens only once the list is in AND a chat is open (ready). The list load of a
+  // drawing had no time limit and a stale answer (the brain changed mid-load) was dropped without a word, so a read
+  // that never came back left the page locked for good while app.js skipped every send (canSend() false).
+  // Now: past LIST_WAIT_MS the error and its Retry show (Retry asks for a FRESH copy, see lamLai); a stale answer on
+  // a drawing that still owns the page loads again; a load that lands after a Retry already drew stays out.
+  var LIST_WAIT_MS = 16000;
+  var drawnFor = 0;   // the drawing (lanDung) whose list has been drawn and its chat opened
+  function loadFirstList(lanNay, attempt, fresh) {
+    attempt = attempt || 0;
+    var isCurrent = function () { return active && lanNay === lanDung && drawnFor !== lanNay; };
+    var slow;
+    var slowCheck = function () {
+      if (!isCurrent()) return;
+      if (reconnecting()) { slow = setTimeout(slowCheck, OPEN_RECHECK_MS); return; }
+      showListError(t("ws.err_list_slow"));
+    };
+    slow = setTimeout(slowCheck, LIST_WAIT_MS);
+    return (fresh ? loadListFresh() : taiDanhSach()).then(function (moi) {
+      clearTimeout(slow);
+      if (!isCurrent()) return;
+      if (moi === false) {
+        if (attempt < 2) return loadFirstList(lanNay, attempt + 1, true);
+        throw new Error("list");
+      }
+      drawnFor = lanNay;
+      clearOpenError();
+      if (pendingCommand) { var cmd = pendingCommand; pendingCommand = null; selectCommand(cmd); }
+      else { chonSan(); veTrai(); chonMacDinh(); }
+    }).catch(function () {
+      clearTimeout(slow);
+      if (!isCurrent()) return;
+      if (pendingCommand) { pendingCommand.resolve(false); pendingCommand = null; }
+      showListError(t("ws.err_list"));
+    });
+  }
+  // The list error replaces the "Loading…" line (a spinner beside an error reads as "still trying").
+  function showListError(msg) {
+    var el = S.el && S.el.querySelector("#wsIdentity");
+    if (el) el.innerHTML = "";
+    veLoi(msg);
   }
   async function selectCommand(cmd) {
     S.loai = cmd.kind; S.chon[cmd.kind] = cmd.slug; S.q = ""; S.nhom = "";
@@ -772,6 +1081,7 @@
     el.querySelectorAll("[data-rpane]").forEach(function (p) { p.classList.toggle("on", p.dataset.rpane === S.tabPhai); });
     var jb = el.querySelector('[data-rtab="viec"]');
     if (jb) jb.hidden = S.loai !== "agent";
+    drawRtabDots(el);
     // Bản cũ mượn cây thư mục ở đây; trả lại phòng khi một phiên trước còn giữ nó.
     traCayThuMuc();
     if (S.tabPhai === "viec") ganCongViec(dangChon());
@@ -1049,7 +1359,10 @@
   function veTrai() {
     var el = S.el; if (!el) return;
     el.querySelectorAll("[data-loai]").forEach(function (b) { b.classList.toggle("on", b.dataset.loai === S.loai); });
+    drawTabUnread(el);
     var lbl = el.querySelector(".ws-files-lbl"); if (lbl) lbl.textContent = nhanNutTaiLieu();
+    var filesBtn = el.querySelector("#wsFiles");
+    if (filesBtn) { filesBtn.title = nhanNutTaiLieu(); filesBtn.setAttribute("aria-label", nhanNutTaiLieu()); }
     if (S.loai === "agent") {
       // Tag không có "tag trống": tag tồn tại khi có agent mang nó. Tag đang lọc vừa bị đổi tên hay
       // xoá (ở tab khác, sau F5) thì về "Tất cả agent".
@@ -1094,6 +1407,8 @@
     var laTag = S.loai === "agent";
     var ds = loc(danhSach(), S.q, S.nhom, laTag, S.rs), chon = S.chon[S.loai];
     var host = el.querySelector("#wsList");
+    drawFilterUnread(el);
+    drawRtabDots(el);
     var trong = (S.q || S.nhom || laTag) ? [] : docNhomTrong();
     // Not loaded yet (a tab switch or a toggle before the first list arrived): still loading, not "nothing here".
     if (!daTai && !ds.length) { anTheMini(); host.__wsHtml = null; host.innerHTML = dangTaiHtml("ws.loading_list"); return; }
@@ -1109,11 +1424,19 @@
     // một khối ghim và một khối còn lại, mỗi agent đúng một lần dù mang bao nhiêu tag.
     var html = "", daVe = 0, tong = 0;
     var can = laTag && S.jc ? function (x) { var c = S.jc[x.slug]; return !!(c && c.needs_you); } : null;
-    gomNhom(ds, laTag ? (S.nhom || "*") : S.nhom, trong, can).forEach(function (n) {
+    // 2026-11-27: unread rows form their own block right under the pinned ones, as in the history column ("Chưa đọc"),
+    // so a row with a dot is never on a later page or inside a folded group.
+    var isUnread = function (x) { return chuaDoc(x.slug) > 0; };
+    var AJ = typeof window !== "undefined" ? window.JavisAgentJobs : null;
+    var isRunning = laTag && S.jc && AJ && AJ.statusOf
+      ? function (x) { return AJ.statusOf(S.jc[x.slug]) === "run"; } : null;
+    gomNhom(ds, laTag ? (S.nhom || "*") : S.nhom, trong, can, isUnread, isRunning).forEach(function (n) {
       var thu = n.theoNhom && daThu(n.nhom);
       if (n.he) { /* no heading: the System badge on the row says it */ }
+      else if (n.running) html += '<div class="ws-glabel ws-glabel-run">' + esc(t("ws.grp_running")) + '</div>';
       else if (n.can) html += '<div class="ws-glabel ws-glabel-need">' + esc(t("ws.grp_needs")) + '</div>';
       else if (n.ghim) html += '<div class="ws-glabel">' + esc(t("ws.grp_pinned")) + '</div>';
+      else if (n.unread) html += '<div class="ws-glabel">' + esc(t("sess.unread")) + '</div>';
       else if (n.theoNhom) html += nhomHtml(n.nhom, n.items.length, thu);
       else if (n.tieuDe) html += '<div class="ws-glabel">' + esc(t("ws.grp_rest")) + '</div>';
       if (thu) return;
@@ -1143,7 +1466,7 @@
       var lai = S.el && S.el.querySelector("#wsList"); if (lai) lai.scrollTop = cuon;
     };
     noiDanhSach(host);
-    if (laTag) watchCardTags(host);
+    if (laTag) watchCardSub(host);
   }
   // Hàng tiêu đề của MỘT nhóm: nút thu gọn/mở (tên + số người) và nút "..." quản lý.
   // Hai nút ngang hàng trong một khối, không lồng nhau (button trong button là HTML sai).
@@ -1156,72 +1479,46 @@
         '" aria-label="' + esc(t("ws.group_manage")) + '">' + ic("ellipsis-vertical") + '</button>' +
       '</div>';
   }
-  // Chip tag của một agent: tối đa 3 chip, còn lại gộp "+n" (đủ tên ở title). Chip xuống dòng trong
-  // cột (CSS .ws-tags), không đẩy cột ra ngang. Tên tag do người dùng gõ nên luôn qua esc().
-  var CHIP_TOI_DA = 3;
-  // `max` caps the chips for a tighter spot (the card's one-line sub row uses CARD_TAG_MAX).
-  function chipTagHtml(x, max) {
-    var tg = tagsCua(x);
-    if (!tg.length) return "";
-    var cap = max > 0 ? max : CHIP_TOI_DA;
-    var hien = tg.slice(0, cap), du = tg.length - hien.length;
-    return '<span class="ws-tags" aria-label="' + esc(t("ws.tags_aria")) + '">' +
-      // title = tên đầy đủ: tag cũ dài (dữ liệu trước 0.100.0 không cắt, R1) bị CSS cắt chữ thì vẫn đọc được.
-      hien.map(function (g) { return '<span class="ws-tag" title="' + esc(g) + '">' + esc(g) + '</span>'; }).join("") +
-      (du > 0 ? '<span class="ws-tag ws-tag-more" title="' + esc(tg.slice(cap).join(", ")) + '">' +
-        esc(t("ws.tag_more", { n: du })) + '</span>' : "") + '</span>';
-  }
-  // 2026-11-08 (owner: "chữ Hệ thống nên cho xuống dòng bên dưới, bên trái, cạnh avatar", "tên của các agent nên gắn với
-  // tag của nó ở dưới dòng đó"): an assistant card's second line, under the name and right beside the avatar, carries
-  // the System badge (Javis Core) and the assistant's tags, on the same row as the time and Auto switch in the right
-  // corner. One line only: two chips, the rest folded into "+n" (every name in its title), each chip cuts its own text.
-  var CARD_TAG_MAX = 2;
-  function cardSubInner(x, he, max) {
-    return (he ? '<span class="ws-sys">' + esc(t("ws.system_badge")) + '</span>' : "") + chipTagHtml(x, max);
-  }
+  // 2026-11-08: an assistant card's second line, under the name and right beside the avatar, carries the System badge
+  // (Javis Core), on the same row as the time and Auto switch in the right corner.
+  // 2026-12-21: the card no longer draws tag chips. They repeated what the card already shows, so tags now live only in
+  // the "Tất cả cộng sự" filter (one row per tag), the card's tooltip and its (i) panel.
+  var CORE_BADGE_MIN = 44;   // px: the System badge cut to its first letters (CSS min-width 2.6em plus its padding)
   function cardSubHtml(x, he) {
-    var inner = cardSubInner(x, he, CARD_TAG_MAX);
-    return inner ? '<span class="ws-item-sub">' + inner + '</span>' : "";
+    return he ? '<span class="ws-item-sub"><span class="ws-sys">' + esc(t("ws.system_badge")) + '</span></span>' : "";
   }
   // The room on that line ends where the time / Auto corner starts, and the corner's width moves with the time, the
-  // unread pill and the column width. So after each draw, and when the column is resized, a row keeps as many WHOLE
-  // chips as fit (up to CHIP_TOI_DA) and folds the rest into "+n"; the first chip always stays and cuts its own text
-  // only when it alone is too long. With no layout (a hidden page, tests) the CSS fallback keeps 104px clear instead.
-  function fitCardTags(host) {
+  // unread pill and the column width. So after each draw, and when the column is resized, the badge line is capped at
+  // that room: a narrow column cuts the badge (CSS ellipsis) instead of the badge running under the time (2026-11-30).
+  // With no layout (a hidden page, tests) the CSS fallback keeps 104px clear instead.
+  function fitCardSub(host) {
     if (!host || !host.querySelectorAll) return;
-    S.tagFitW = host.clientWidth;   // the column width this fitting was done for (see watchCardTags)
+    S.subFitW = host.clientWidth;   // the column width this fitting was done for (see watchCardSub)
     host.querySelectorAll(".ws-item-sub").forEach(function (sub) {
       var wrap = sub.closest ? sub.closest(".ws-item-wrap") : null;
-      var btn = wrap && wrap.querySelector("[data-slug]"), end = wrap && wrap.querySelector(".ws-item-end");
-      var x = btn && danhSach().find(function (m) { return m.slug === btn.dataset.slug; });
-      var tg = x ? tagsCua(x) : [];
-      if (!tg.length || !end || !sub.getBoundingClientRect) return;
+      var end = wrap && wrap.querySelector(".ws-item-end");
+      if (!end || !sub.getBoundingClientRect) return;
       var room = Math.floor(end.getBoundingClientRect().left - sub.getBoundingClientRect().left - 8);
       if (!(room > 0) || !sub.clientWidth) return;
       sub.style.paddingRight = "0"; sub.style.maxWidth = room + "px";
-      var he = wrap.classList.contains("he");
-      sub.classList.add("measure");    // chips do not shrink while measuring: a cut chip must count as "does not fit"
-      for (var k = Math.min(tg.length, CHIP_TOI_DA); k >= 1; k--) {
-        sub.innerHTML = cardSubInner(x, he, k);
-        var box = sub.querySelector(".ws-tags");
-        if (k === 1 || !box || box.scrollWidth <= box.clientWidth + 1) break;
-      }
-      sub.classList.remove("measure");
+      // Too little room even for the cut badge ("S..."): the time wins, the badge steps aside. The card's accent edge
+      // still marks Javis Core.
+      sub.style.visibility = room < CORE_BADGE_MIN ? "hidden" : "";
     });
   }
-  function watchCardTags(host) {
-    fitCardTags(host);
-    if (typeof ResizeObserver === "undefined" || S.tagRoHost === host) return;
-    if (S.tagRo) S.tagRo.disconnect();
-    S.tagRoHost = host;
+  function watchCardSub(host) {
+    fitCardSub(host);
+    if (typeof ResizeObserver === "undefined" || S.subRoHost === host) return;
+    if (S.subRo) S.subRo.disconnect();
+    S.subRoHost = host;
     // A ResizeObserver reports once right after observe(), with the size the fitting above was just done for: fit
     // again only when the column really has another width (it measured every card a second time on each draw).
-    S.tagRo = new ResizeObserver(function () {
+    S.subRo = new ResizeObserver(function () {
       var w = host.clientWidth;
-      if (typeof w === "number" && w > 0 && w === S.tagFitW) return;
-      fitCardTags(host);
+      if (typeof w === "number" && w > 0 && w === S.subFitW) return;
+      fitCardSub(host);
     });
-    S.tagRo.observe(host);
+    S.subRo.observe(host);
   }
   // HTML của MỘT hàng. Tách khỏi veDanhSach để chỗ kia chỉ còn lo nhóm - phân trang, và để
   // test dựng được một hàng mà không cần cả trang.
@@ -1260,7 +1557,8 @@
     // 0.175.0 (chủ repo 16/10/2026: "nhiều thông tin, ghim bàn tay, nút Auto quá to che hết"): mỗi thẻ còn HAI dòng chữ
     // (tên + giờ, vai trò) và một dòng trạng thái CHỈ khi có chuyện: "Cần bạn n", "Đang làm n" bằng chữ (thay biểu tượng bàn
     // tay dễ nhầm với dấu ghim) và nhãn Auto nhỏ khi Auto đang bật. Dấu ghim không vẽ: thẻ ghim đã nằm dưới tiêu đề "Đã ghim".
-    // 2026-11-08: tags are back on the card, as the one-line row under the name (cardSubHtml), with the System badge.
+    // 2026-12-21: tags are off the card again (see cardSubHtml); the tooltip and the (i) panel still list them.
+    // 2026-12-03: the status line keeps only "Cần bạn n"; a running job shows as the blue ring, not as words.
     var laAgent = S.loai === "agent";
     var he = laAgent && !!x.system;   // Javis Core: no Auto switch, no "..." menu (the server refuses those anyway)
     var tg = laAgent ? tagsCua(x) : [];
@@ -1269,18 +1567,18 @@
     // 0.190.0: the Auto switch and the time sit in the corner cluster (.ws-item-end), so only a badge needs a third line.
     var coTt = !!bd;
     // 0.191.1: the job state as one dot on the avatar of the avatar strip (data-st, colours in console.css).
+    var nTin = chuaDoc(x.slug, laAgent ? "agent" : "workflow");
     var jst = laAgent && S.jc && window.JavisAgentJobs && window.JavisAgentJobs.statusOf
-      ? window.JavisAgentJobs.statusOf(S.jc[x.slug]) : "";
+      ? window.JavisAgentJobs.statusOf(S.jc[x.slug], nTin) : "";
     var title = laAgent ? [x.name, x.role || ""].concat(tg.length ? [t("ws.tags_aria") + ": " + tg.join(", ")] : [])
       .filter(Boolean).join("\n") : "";
-    var nTin = laAgent ? chuaDoc(x.slug) : 0;
     var info = laAgent ? agentInfoHtml(x, tg) : "";
     return '<div class="ws-item-wrap' + (x.pinned ? " ghim" : "") + (he ? " he" : "") + (coTt ? " co-tt" : "") + (nTin ? " has-unread" : "") +
       (laAgent ? " has-end" : "") + (info ? " has-info" : "") + '"' + (jst ? ' data-st="' + jst + '"' : "") + '>' +
       '<button type="button" class="ws-item' + (x.slug === chon ? " on" : "") + '" aria-pressed="' + (x.slug === chon) + '" data-slug="' + esc(x.slug) + '"' +
         (title ? ' title="' + esc(title) + '"' : "") + '>' +
-      '<span class="ws-item-ic">' + (laAgent ? avatar(x, 40) + soTinHtml(x)
-        : (chay ? ic("loader", { cls: "ic-spin", title: t("ws.running") }) : ic("workflow"))) + '</span>' +
+      '<span class="ws-item-ic">' + (laAgent ? avatar(x, 40) + soTinHtml(x, "agent")
+        : (chay ? ic("loader", { cls: "ic-spin", title: t("ws.running") }) : ic("workflow")) + soTinHtml(x, "workflow")) + '</span>' +
       '<span class="ws-item-text"><span class="ws-item-top"><strong>' + esc(x.name) + '</strong></span>' +
       (laAgent ? cardSubHtml(x, he) : "") +
       (phu ? '<small>' + esc(phu) + '</small>' : "") +
@@ -1696,6 +1994,8 @@
   async function moPhien(item, moiHan, sidChiDinh) {
     var ticket = ++opening;
     chatReady(false); veGiua(item);
+    // The reads below belong to this open, not to the chat that is leaving the screen (fetch-gop.js endMoment).
+    try { if (window.JavisFetchGop && window.JavisFetchGop.endMoment) window.JavisFetchGop.endMoment("chat"); } catch (e) {}
     if (!item) return false;
     var still = function () { return active && ticket === opening && conDangXem(item); };
     // 2026-11-08 (customer report: "chỉ bấm vào chat là không được"): the chat box stays locked until this open ends,
@@ -1718,29 +2018,51 @@
       // New conversation: the old chat leaves the screen at once instead of after the server answers.
       if (moiHan && window.JavisSessions && window.JavisSessions.blank) window.JavisSessions.blank();
       var b = encodeURIComponent(brain()), ch = kenh(item), id = sidChiDinh || null;
+      // 2026-11-05: open the remembered chat right away, in parallel with asking which chat it should be. Before, the
+      // chat waited for that answer and then for its own messages: two round trips in a row on every click.
+      // 2026-12-21: with the remembered chat already on its way to the screen, a failed answer keeps that chat instead
+      // of ending the open. Before, one failed read here wiped the chat just drawn and showed the error, although the
+      // chat itself was readable. Javis Core takes the same path now (its remembered chat is its default one).
+      var moSom = null, nho = null;
+      var openEarly = function () {
+        if (moSom) return;
+        nho = _phienGanNhat[khoaGanNhat(item)] || null;
+        if (!nho || !window.JavisSessions) { nho = null; return; }
+        S.sessionCuaPhien[nho] = item.slug;
+        moSom = window.JavisSessions.open(nho, still);
+      };
+      var coreDefault = false;
       if (!id && !moiHan && item.system) {
         // Javis Core: open the brain's default chat, the one reports land in (the server makes it when missing).
-        var c = await api("/javis-core/session", { method: "POST", body: fd({ brain: brain() }),
-                                                   signal: abortAfter(CORE_SESSION_WAIT_MS) });
+        // The request leaves before the early open: it is a write, and a write drops the batched answers on their way.
+        var asked = api("/javis-core/session", { method: "POST", body: fd({ brain: brain() }),
+                                                 signal: abortAfter(CORE_SESSION_WAIT_MS) });
+        openEarly();
+        var c = null;
+        try { c = await asked; } catch (e) { if (!moSom) throw e; }
         if (!still()) return false;
-        id = c && c.id;
+        id = (c && c.id) || (moSom && !c ? nho : null);
+        coreDefault = !!(c && c.id);
       }
-      var moSom = null, nho = null;
       if (!id && !moiHan) {
-        // 2026-11-05: open the remembered chat right away, in parallel with asking which chat is newest. Before, the
-        // chat waited for this answer and then for its own messages: two round trips in a row on every click.
-        nho = !item.system ? _phienGanNhat[khoaGanNhat(item)] : null;
-        if (nho && window.JavisSessions) {
-          S.sessionCuaPhien[nho] = item.slug;
-          moSom = window.JavisSessions.open(nho, still);
-        }
-        var r = await api("/sessions?brain=" + b + "&channel=" + encodeURIComponent(ch) + "&limit=1");
+        // Sent before the early open, like the Core request above: sent after it, this read joined the chat's recorded
+        // reads under THIS partner's channel, and quick clicks left one such read per partner in the next batch.
+        var newest = api("/sessions?brain=" + b + "&channel=" + encodeURIComponent(ch) + "&limit=1");
+        openEarly();
+        var r = null;
+        try { r = await newest; }
+        catch (e) { if (!moSom) throw e; }
         if (!still()) return false;
-        if (r.sessions && r.sessions[0]) id = r.sessions[0].id;
+        if (r && r.sessions && r.sessions[0]) id = r.sessions[0].id;
+        else if (moSom && !(r && Array.isArray(r.sessions))) id = nho;
       }
       var phienMoiTao = !id;
       if (!id) {
-        var n = await api("/sessions/new", { method: "POST", body: fd({ brain: brain(), channel: ch }) });
+        // 2026-11-30 (owner: one assistant working on several projects): the project picked in this assistant's
+        // history column. The chat is born in it, so its first turn already has the project's instructions, documents
+        // and GitHub repos. The server ignores a project that is gone.
+        var pid = (window.JavisProjects && window.JavisProjects.forChannel) ? window.JavisProjects.forChannel(ch) : "";
+        var n = await api("/sessions/new", { method: "POST", body: fd({ brain: brain(), channel: ch, project_id: pid || "" }) });
         if (!still()) return false;
         // Câu lỗi của server (vd "channel phải là agent:<slug>...") là chữ cho NHẬT KÝ, không
         // phải chữ cho màn hình: nó nói về khuôn dữ liệu bên trong, không nói người dùng phải
@@ -1755,11 +2077,13 @@
       else if (window.JavisSessions) await window.JavisSessions.open(id, still, phienMoiTao ? { empty: true } : undefined);
       if (!still()) return false;
       if (!window.JavisSessions || window.JavisSessions.current() !== id) throw new Error(t("ws.err_session"));
-      if (!item.system) _phienGanNhat[khoaGanNhat(item)] = id;
+      // Javis Core remembers its default chat only, never one picked from its history or opened from the inbox.
+      if (!item.system || coreDefault) rememberChat(khoaGanNhat(item), id);
       chatReady(true);
       clearOpenError();
       luuViTri(id);
-      if (S.loai === "agent" && coTinChuaDoc(item.slug)) daDoc(item.slug);   // 0.205.0: opening the chat reads it
+      // 2026-11-27: opening the chat reads THAT chat only (sessions-ui.js marks it; the `session_read` that comes back
+      // recounts). The whole partner is no longer marked read here, which left dots on its other chats unexplained.
       if (S.loai === "workflow") veBuoc(item, tienDoHienTai(item));
       else ganCongHuong(item, id);
       return true;
@@ -1769,6 +2093,17 @@
     } finally {
       clearTimeout(slow);
     }
+  }
+  // The chat a partner opened in, newest last, so the oldest fall out first once there are more than LAST_CHAT_MAX.
+  function rememberChat(key, id) {
+    delete _phienGanNhat[key];
+    _phienGanNhat[key] = id;
+    try {
+      var keys = Object.keys(_phienGanNhat);
+      keys.slice(0, Math.max(0, keys.length - LAST_CHAT_MAX)).forEach(function (k) { delete _phienGanNhat[k]; });
+      if (typeof window !== "undefined" && window.JavisChatCache && window.JavisChatCache.left && window.JavisChatCache.left()) return;   // signed out: see luuViTri
+      localStorage.setItem(LAST_CHAT_KEY, JSON.stringify(_phienGanNhat));
+    } catch (e) {}
   }
   // 16 s: a batched read may wait ANSWER_WAIT_MS (4 s) before going to the server on its own, and the open makes a few
   // reads in a row. 12 s showed the error on opens that were only slow, never stuck (#1213).
@@ -1810,8 +2145,14 @@
   // cũ chỉ gọi moPhien(null): nó xoá câu lỗi, thay bằng lời mời chọn một cộng sự ở một cột
   // trái không có gì, và không tải lại thứ vừa hỏng. Chủ dự án gặp đúng màn này (15/09).
   async function lamLai() {
-    try { await taiDanhSach(); } catch (e) { if (active) { veGiua(dangChon()); veLoi(t("ws.err_list")); } return; }
-    if (!active) return;
+    var lanNay = lanDung, moi;
+    try { moi = await loadListFresh(); } catch (e) { moi = null; }
+    if (!active || lanNay !== lanDung) return;
+    if (!moi) { veGiua(dangChon()); veLoi(t("ws.err_list")); return; }
+    drawnFor = lanNay;
+    clearOpenError();
+    // A partner asked for from a link (openCommand) while the list hung still opens, not the default one.
+    if (pendingCommand) { var cmd = pendingCommand; pendingCommand = null; selectCommand(cmd); return; }
     chonSan(); veTrai(); chonMacDinh();
   }
   // `nhac` = câu thay cho lời mời chọn mục, dùng khi danh sách rỗng (chưa có gì để chọn cả).
@@ -1948,8 +2289,8 @@
     var anh = b.querySelector(".ws-item-ic");
     var x = (S.agents || []).filter(function (a) { return a.slug === b.dataset.slug; })[0];
     var tt = S.loai === "agent" && x && S.jc && window.JavisAgentJobs && window.JavisAgentJobs.statusText
-      ? window.JavisAgentJobs.statusText(S.jc[x.slug]) : "";
-    var st = tt ? window.JavisAgentJobs.statusOf(S.jc[x.slug]) : "";
+      ? window.JavisAgentJobs.statusText(S.jc[x.slug], chuaDoc(x.slug)) : "";
+    var st = tt ? window.JavisAgentJobs.statusOf(S.jc[x.slug], chuaDoc(x.slug)) : "";
     window.JavisColResize.miniTip.show(b, { ava: anh ? anh.innerHTML : "", name: ten ? ten.textContent : "",
       time: gio ? gio.textContent : "", sub: phu ? phu.textContent : (x && x.role) || "", stText: tt, st: st });
   }
@@ -2061,6 +2402,7 @@
       // model. Being the system assistant only drops Export and Delete; its Auto stays on (veAuto).
       host.innerHTML = '<div class="ws-form" id="wsAgentForm"></div><div class="ws-auto-block" id="wsAuto"></div>' +
         (item.system ? "" : '<div class="ws-acts"><button type="button" class="ws-btn" id="wsExport">' + esc(t("studio.export")) + '</button>' +
+        '<button type="button" class="ws-btn" id="wsDup">' + esc(t("ws.duplicate")) + '</button>' +
         '<button type="button" class="ws-btn danger" id="wsDel">' + esc(t("common.delete")) + '</button></div>');
       // MƯỢN chính trình sửa agent của Studio (studio.js), không dựng bản thứ hai: chọn model,
       // chọn skill, nhóm... đã nằm ở đó, chép lại là hai bản trôi lệch nhau ngay lần sửa đầu.
@@ -2071,6 +2413,16 @@
       veAuto(item);
       if (!item.system) {
         host.querySelector("#wsExport").onclick = function () { window.JavisStudio && window.JavisStudio.exportItem("agent", item.slug); };
+        // 2026-12-21: one press makes a copy (same role, skills, documents, model, settings; no chats) and opens it.
+        host.querySelector("#wsDup").onclick = async function () {
+          var nut = this; nut.disabled = true;
+          try {
+            var r = await api("/agents/duplicate", { method: "POST", body: fd({ slug: item.slug, brain: brain() }) });
+            if (r && r.ok && r.slug) { S.chon.agent = r.slug; await taiDanhSach(); chonSan(); veTrai(); chonMacDinh(); }
+            else alert((r && r.error) || t("ws.duplicate_fail"));
+          } catch (e) { alert(t("ws.duplicate_fail")); }
+          finally { nut.disabled = false; }
+        };
         host.querySelector("#wsDel").onclick = async function () {
           if (!confirm(t("studio.del_ag", { ten: item.name }))) return;
           await api("/agents/delete", { method: "POST", body: fd({ slug: item.slug, brain: brain() }) });
@@ -2275,13 +2627,14 @@
       var ag = S.agents.filter(function (a) { return a.slug === S.sessionCuaPhien[sid]; })[0];
       if (ag) {
         ag.last_chat_at = Date.now() / 1000;
-        // 0.205.0: the partner just written to moves to the top, and its chat stays read while it is on screen.
+        // 0.205.0: the partner just written to moves to the top.
         S.agents = sapXep(S.agents, "last_chat_at");
-        if (dangXemCongSu(ag.slug)) daDoc(ag.slug);
         if (active) veDanhSach();
         if (ag.system) docLaiTenCore(ag);   // a new name saved in chat shows at once
       }
-    } else if (sid && S.loai === "agent") henUnread();
+    }
+    // A finished turn can leave a dot on a chat that is not on screen (2026-11-27: on any partner or workflow).
+    if (sid) henUnread();
     if (!sid || !S.tienDo[sid] || S.tienDo[sid].trang_thai !== "dang") return;
     apDung(S.tienDo[sid], { type: "stopped" });
     if (S.loai === "workflow") veDanhSach();
@@ -2332,11 +2685,34 @@
     if (inp) inp.placeholder = t("bar.input_ph");
   }
 
-  window.JavisWorkspace = { gioNgan: gioNgan, render: render, roi: roi, openCommand: openCommand, openTab: openTab, onTurnDone: onTurnDone, canSend: function () { return !active || ready; }, dungKhiChuaCoTuDien: function () { return dungKhiChuaCoTuDien; }, onChatState: onChatState, chayQuyTrinh: chayQuyTrinh, onWfEvent: onWfEvent, sapXep: sapXep, loc: loc, tienDoMoi: tienDoMoi, apDung: apDung, phanTram: phanTram,
+  // 2026-11-27: how an assistant's memory reaches its prompt (server/agent_recall.py), drawn in its Learned tab
+  // (sessions-ui.js). Here, in the lazy partners group, to keep the start-up code small. Nothing for a small memory,
+  // one line when it is searched as needed, a warning line when the always-loaded rules no longer fit.
+  window.JavisMemStrip = function (m) {
+    if (!m || (m.mode !== "recall" && m.mode !== "docs")) return "";
+    var JI = window.JavisInfo;
+    var nf = function (x) { return Number(x || 0).toLocaleString(); };
+    var line = m.mode === "recall"
+      ? t("ags.mem_recall", { kb: nf(Math.round((m.chars || 0) / 102.4) / 10), n: nf(m.passages) })
+      : t("ags.mem_docs", { n: nf(m.passages) });
+    return '<div class="pd-mem">' +
+      '<div class="pd-mem-row">' + ic("search") + '<span class="pd-mem-txt">' + esc(line) + "</span>" +
+        (JI ? JI.btn(t("info.more")) : "") + "</div>" +
+      (JI ? JI.body(esc(t("ags.mem_info", { core: nf(m.core_max), e: nf(m.enriched), n: nf(m.passages),
+                                           u: nf(m.used) }))) : "") +
+      (m.overflow > 0 ? '<div class="pd-mem-row pd-mem-warn">' + ic("triangle-alert") + "<span>" +
+        esc(t("ags.mem_overflow", { x: nf(m.overflow) })) + "</span></div>" : "") +
+      "</div>";
+  };
+
+  window.JavisWorkspace = { gioNgan: gioNgan,
+    // The partner whose chat is open here (2026-11-24): the pin bar above the chat names its answers after it.
+    currentName: function () { var x = active ? dangChon() : null; return x ? String(x.name || x.slug || "") : ""; },
+    render: render, roi: roi, openCommand: openCommand, openTab: openTab, onTurnDone: onTurnDone, canSend: function () { return !active || ready; }, dungKhiChuaCoTuDien: function () { return dungKhiChuaCoTuDien; }, onChatState: onChatState, chayQuyTrinh: chayQuyTrinh, onWfEvent: onWfEvent, sapXep: sapXep, loc: loc, tienDoMoi: tienDoMoi, apDung: apDung, phanTram: phanTram,
     dangChay: dangChay, tabPhai: chonTabPhai, gomNhom: gomNhom, nhomHtml: nhomHtml, chonNhom: chonNhom, state: function () { return S; },
     tagsCua: tagsCua, tagCap: tagCap, laKhoa: laKhoa, demTag: demTag, coTag: coTag, khoaTag: khoaTag,
-    dongChonTag: dongChonTag, chipTagHtml: chipTagHtml, TAG_NONE: TAG_NONE, TAG_AUTO: TAG_AUTO, laLocGia: laLocGia, autoBat: autoBat, autoBlocked: autoBlocked,
-    resonanceMap: resonanceMap, afterToggle: afterToggle, tinHtml: tinHtml, soTinHtml: soTinHtml, tatDen: tatDen };
+    dongChonTag: dongChonTag, TAG_NONE: TAG_NONE, TAG_AUTO: TAG_AUTO, laLocGia: laLocGia, autoBat: autoBat, autoBlocked: autoBlocked,
+    resonanceMap: resonanceMap, afterToggle: afterToggle, takeResonance: takeResonance, loadResonance: loadResonance, setAuto: doiAuto, tinHtml: tinHtml, soTinHtml: soTinHtml, tatDen: tatDen };
   // Sidebar lịch sử mở phiên trực tiếp qua JavisSessions.open, ngoài đường moPhien ở trên.
   // Ghi lại sau khi nó mở xong để lần dựng trang sau vẫn ở đúng cuộc đã chọn.
   window.addEventListener("javis:sessions-changed", function () {
@@ -2357,13 +2733,26 @@
   ["javis:team-event", "javis:sessions-changed", "javis:agent-jobs-changed"].forEach(function (ev) {
     window.addEventListener(ev, function (e) { if (!laDoiPhien(e)) henDemViec(); });
   });
+  // 2026-12-02: a chat turn starting or ending changes who wears the blue ring and sits in the "Running" block (the
+  // server counts live chat turns as `chatting`). The event also fires on every step of a turn, so only a change in the
+  // set of running chats recounts. When one ends, a second read a little later catches a turn the server was still
+  // closing at the first one.
+  var _runningKey = "";
+  window.addEventListener("javis:chat-turn", function () {
+    var R = window.JavisRunning, k = R ? Array.from(R).sort().join(",") : "";
+    if (k === _runningKey) return;
+    var ended = k.split(",").filter(Boolean).length < _runningKey.split(",").filter(Boolean).length;
+    _runningKey = k;
+    henDemViec();
+    if (ended) setTimeout(henDemViec, 3000);
+  });
   // 0.205.0: a message landed somewhere, or another tab read or muted a partner: read the unread counts again.
-  ["javis:sessions-changed", "javis:agent-read"].forEach(function (ev) {
+  // 2026-11-27: a chat read (here or in another tab), marked unread, or an answer saved anywhere moves them too. A plain
+  // chat switch still does not: the chat it opens, if unread, is marked read and its `session_read` recounts.
+  ["javis:sessions-changed", "javis:agent-read", "javis:session-read", "javis:chat-activity"].forEach(function (ev) {
     window.addEventListener(ev, function (e) { if (!laDoiPhien(e)) henUnread(); });
   });
   if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("visibilitychange", function () {
-    if (document.hidden || !active || S.loai !== "agent") return;
-    var c = dangChon();
-    if (c && S.un[c.slug] && S.un[c.slug].n) { daDoc(c.slug); veDanhSach(); }
+    if (!document.hidden && active) henUnread();
   });
 })();

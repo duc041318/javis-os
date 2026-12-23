@@ -1,0 +1,365 @@
+{
+ "version": 1,
+ "context_methods": {
+  "accounts": [],
+  "call_tool": [
+   "name",
+   "args="
+  ],
+  "call_tool_sync": [
+   "name",
+   "args=",
+   "timeout="
+  ],
+  "channel_accounts": [],
+  "connection_audit": [
+   "user_ids=",
+   "since=",
+   "limit="
+  ],
+  "create_invite": [
+   "account_id",
+   "reset=",
+   "deliver="
+  ],
+  "hand_over": [
+   "account_id",
+   "to=",
+   "kinds="
+  ],
+  "invite_status": [
+   "account_id"
+  ],
+  "linked_chats": [
+   "account_id"
+  ],
+  "notify_account": [
+   "account_id",
+   "title",
+   "text",
+   "level="
+  ],
+  "on_unload": [
+   "fn"
+  ],
+  "own_sub_brains": [],
+  "owned_items": [
+   "account_id"
+  ],
+  "register_channel_holder": [
+   "holder"
+  ],
+  "register_event_handler": [
+   "name",
+   "handler",
+   "schema=",
+   "min_mode=",
+   "description=",
+   "ai=",
+   "idempotent="
+  ],
+  "register_hook": [
+   "event",
+   "callback"
+  ],
+  "register_http": [
+   "path",
+   "handler",
+   "methods=",
+   "public=",
+   "no_cookie="
+  ],
+  "register_page_slot": [
+   "slot",
+   "script"
+  ],
+  "register_permission_provider": [
+   "provider",
+   "kinds="
+  ],
+  "register_share_source": [
+   "kinds",
+   "list_items",
+   "revoke"
+  ],
+  "register_tool": [
+   "name",
+   "description",
+   "handler",
+   "schema=",
+   "parameters=",
+   "min_mode=",
+   "check_fn=",
+   "emoji=",
+   "visible_fn=",
+   "op_modes=",
+   "op_key=",
+   "description_en="
+  ],
+  "register_webhook_handler": [
+   "name",
+   "handler",
+   "min_mode=",
+   "description=",
+   "schema=",
+   "ai=",
+   "idempotent="
+  ],
+  "register_well_known": [
+   "name",
+   "handler"
+  ],
+  "revoke_invites": [
+   "account_id"
+  ],
+  "set_temporary_password": [
+   "account_id",
+   "password"
+  ],
+  "usage_for": [
+   "user_ids=",
+   "days="
+  ]
+ },
+ "context_attributes": [
+  "api_version",
+  "data_dir",
+  "dir",
+  "slug",
+  "source",
+  "state_dir",
+  "vault_root"
+ ],
+ "manifest_keys": [
+  "requires_api",
+  "menu",
+  "strings"
+ ],
+ "menu_keys": [
+  "label",
+  "icon",
+  "group",
+  "page",
+  "unlocks"
+ ],
+ "menu_unlocks": [
+  "staff"
+ ],
+ "tool_levels": [
+  "readonly",
+  "safe",
+  "full"
+ ],
+ "access": {
+  "question_version": 1,
+  "question_keys": [
+   "need",
+   "user_id",
+   "version",
+   "via"
+  ],
+  "classes": [
+   "owner",
+   "admin",
+   "member",
+   "plugin",
+   "public"
+  ],
+  "allowed": [
+   "principal",
+   "need",
+   "**about"
+  ],
+  "connection_question_keys": [
+   "connection",
+   "kind",
+   "level"
+  ],
+  "connection_levels": [
+   "readonly",
+   "safe",
+   "full"
+  ],
+  "brain_question_keys": [
+   "brain",
+   "brain_kind",
+   "kind",
+   "sub_brain_of"
+  ],
+  "brain_write_question_keys": [
+   "brain",
+   "brain_kind",
+   "kind",
+   "sub_brain_of"
+  ],
+  "model_question_keys": [
+   "kind",
+   "model",
+   "provider"
+  ],
+  "channel_question_keys": [
+   "channel",
+   "kind"
+  ],
+  "declared_kinds": [
+   "inbox",
+   "background",
+   "share",
+   "spend",
+   "agent",
+   "channel_account"
+  ],
+  "inbox_question_keys": [
+   "channel_account",
+   "kind",
+   "level"
+  ],
+  "inbox_levels": [
+   "view",
+   "reply"
+  ],
+  "background_question_keys": [
+   "kind",
+   "level"
+  ],
+  "background_levels": [
+   "reminder",
+   "loop"
+  ],
+  "share_question_keys": [
+   "kind",
+   "what"
+  ],
+  "share_whats": [
+   "link",
+   "export"
+  ],
+  "spend_question_keys": [
+   "kind"
+  ],
+  "agent_question_keys": [
+   "action",
+   "brain",
+   "brain_kind",
+   "item",
+   "kind",
+   "what"
+  ],
+  "agent_whats": [
+   "agent",
+   "workflow"
+  ],
+  "agent_actions": [
+   "use",
+   "edit",
+   "delete",
+   "share"
+  ],
+  "channel_account_question_keys": [
+   "action",
+   "channel_account",
+   "kind"
+  ],
+  "channel_account_actions": [
+   "manage"
+  ]
+ },
+ "principal_fields": [
+  "user_id",
+  "via",
+  "acting_as"
+ ],
+ "accounts": {
+  "listed": [],
+  "get": [
+   "user_id"
+  ],
+  "create": [
+   "user_id",
+   "name=",
+   "password=",
+   "must_change="
+  ],
+  "rename": [
+   "user_id",
+   "name"
+  ],
+  "set_password": [
+   "user_id",
+   "password",
+   "must_change="
+  ],
+  "set_status": [
+   "user_id",
+   "status"
+  ],
+  "remove": [
+   "user_id"
+  ],
+  "set_temporary_password": [
+   "user_id",
+   "password"
+  ],
+  "must_change_password": [
+   "user_id"
+  ]
+ },
+ "own_sub_brains": {
+  "create": [
+   "user_id",
+   "parent",
+   "name=",
+   "brains_dir="
+  ],
+  "find": [
+   "user_id",
+   "parent=",
+   "brains_dir="
+  ],
+  "release": [
+   "root"
+  ],
+  "release_account": [
+   "user_id",
+   "brains_dir="
+  ],
+  "owner_of": [
+   "root"
+  ],
+  "transfer": [
+   "folder",
+   "to_user",
+   "brains_dir=",
+   "expected_from=",
+   "by="
+  ]
+ },
+ "activity": {
+  "audit_keys": [
+   "ts",
+   "user_id",
+   "connection",
+   "connector",
+   "label",
+   "tool",
+   "level",
+   "kind",
+   "ok",
+   "args_keys"
+  ],
+  "usage_keys": [
+   "turns",
+   "tokens_in",
+   "tokens_out",
+   "cost_usd",
+   "estimated",
+   "plan_turns",
+   "unpriced_turns"
+  ],
+  "usage_account_keys": [
+   "days",
+   "total",
+   "last_used"
+  ]
+ }
+}

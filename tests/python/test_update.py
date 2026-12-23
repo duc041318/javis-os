@@ -103,7 +103,7 @@ from fastapi.responses import JSONResponse  # noqa: E402
 import datetime as _dtmod  # noqa: E402
 _recent_iso = _dtmod.datetime.now().isoformat(timespec="seconds")
 us.write_state({"phase": "pulling", "started_at": _recent_iso})
-_r = asyncio.run(main.do_update())
+_r = asyncio.run(main._update_core())
 check("update đang chạy (started_at gần đây) → 409", isinstance(_r, JSONResponse) and _r.status_code == 409)
 us.write_state({"phase": "idle"})  # dọn để không kẹt
 check("có hàm _git_head", callable(getattr(main, "_git_head", None)))
@@ -120,7 +120,7 @@ async def _wt_no():
 main._deploy_mode = lambda: "docker"
 main._watchtower_reachable = _wt_no
 us.write_state({"phase": "restarting", "started_at": "2000-01-01T00:00:00"})
-_rs = asyncio.run(main.do_update())
+_rs = asyncio.run(main._update_core())
 check("phase cũ kẹt (started_at rất cũ) → KHÔNG 409, cho chạy lại (docker→400)",
       isinstance(_rs, JSONResponse) and _rs.status_code == 400)
 main._deploy_mode = _om
@@ -135,7 +135,7 @@ async def _wt_false():
 main._deploy_mode = lambda: "docker"
 main._watchtower_reachable = _wt_false
 us.write_state({"phase": "idle"})
-_rd = asyncio.run(main.do_update())
+_rd = asyncio.run(main._update_core())
 check("docker no-watchtower → 400", isinstance(_rd, JSONResponse) and _rd.status_code == 400)
 check("early-return nhả claim → phase idle (không kẹt preparing)", us.read_state().get("phase") == "idle")
 main._deploy_mode = _orig_mode
@@ -165,32 +165,32 @@ main._read_version = lambda: "0.65.26"
 main._docker_image_published = _img
 main._watchtower_update = _fake_wu
 _old_src = os.environ.get("JAVIS_IMAGE_SOURCE")
-os.environ["JAVIS_IMAGE_SOURCE"] = "ghcr.io/blogminhquy/javis-os"   # official image (stamped by the release workflow)
+os.environ["JAVIS_IMAGE_SOURCE"] = "git.javisos.com/javis-os"   # official image (stamped by the release workflow)
 try:
     us.write_state({"phase": "idle"})
-    _ri = asyncio.run(main.do_update())
+    _ri = asyncio.run(main._update_core())
     _body = json.loads(_ri.body) if isinstance(_ri, JSONResponse) else {}
     check("image chưa lên → báo chờ đóng gói, không gọi Watchtower",
           isinstance(_ri, JSONResponse) and _ri.status_code == 409 and _body.get("retry") is True
           and "đang đóng gói" in _body.get("error", "") and _asked == ["0.65.27"])
     check("image chưa lên → nhả claim, bấm lại được ngay", us.read_state().get("phase") == "idle")
     _published["v"] = True
-    _ok = asyncio.run(main.do_update())
+    _ok = asyncio.run(main._update_core())
     check("image đã lên → gọi Watchtower, phase restarting",
           isinstance(_ok, dict) and _ok.get("ok") is True and us.read_state().get("phase") == "restarting")
     _published["v"] = None
     us.write_state({"phase": "idle"})
-    _ok2 = asyncio.run(main.do_update())
+    _ok2 = asyncio.run(main._update_core())
     check("không hỏi được GHCR → không chặn oan, vẫn gọi Watchtower", isinstance(_ok2, dict) and _ok2.get("ok") is True)
     # 0.267.0 (a user's VPS stuck on 0.206.0): an image built on a PC and loaded onto the VPS is in no registry.
     os.environ["JAVIS_IMAGE_SOURCE"] = ""
     _triggered.clear()
     us.write_state({"phase": "idle"})
-    _sb = asyncio.run(main.do_update())
+    _sb = asyncio.run(main._update_core())
     _sbb = json.loads(_sb.body) if isinstance(_sb, JSONResponse) else {}
     check("self-built image → says pulling cannot update it, names the official image, never calls Watchtower",
           isinstance(_sb, JSONResponse) and _sb.status_code == 400 and _sbb.get("self_built") is True
-          and "ghcr.io/blogminhquy/javis-os:latest" in _sbb.get("error", "") and _triggered == []
+          and "git.javisos.com/javis-os:latest" in _sbb.get("error", "") and _triggered == []
           and _sbb.get("manual") == "docker compose up -d --pull always")
     check("self-built image → releases the claim", us.read_state().get("phase") == "idle")
 finally:
@@ -241,6 +241,43 @@ try:
 finally:
     main._watchtower_post = _saved_post
     us.write_state({"phase": "idle", "result": None, "error": None})
+
+# --- #2514: a Docker container that boots on the version the update started from = the update did not take ---
+_dnt = us.docker_update_did_not_take
+_rs = {"phase": "restarting", "old_version": "0.632.2", "target_version": "0.749.2", "result": None}
+check("docker boot on the old version while restarting toward a newer one -> did not take", _dnt(_rs, "0.632.2"))
+check("docker boot on the target -> took", not _dnt(_rs, "0.749.2"))
+check("docker boot on a version past the old one but short of the target -> took", not _dnt(_rs, "0.700.0"))
+check("no update running -> nothing to say", not _dnt({**_rs, "phase": "idle"}, "0.632.2"))
+check("result already written -> left alone", not _dnt({**_rs, "result": "error"}, "0.632.2"))
+check("no target recorded -> left alone", not _dnt({**_rs, "target_version": None}, "0.632.2"))
+check("junk state -> no crash", not _dnt(None, "0.632.2") and not _dnt({}, "0.632.2"))
+_saved_mode, _saved_ver = main._deploy_mode, main._read_version
+try:
+    main._read_version = lambda: "0.632.2"
+    main._deploy_mode = lambda: "native"
+    us.write_state(dict(_rs, started_at=_started, error=None))
+    check("native boot: the git updater owns the outcome, boot writes nothing",
+          main._note_docker_update_not_taken() is False and us.read_state().get("phase") == "restarting")
+    main._deploy_mode = lambda: "docker"
+    check("docker boot on the old version: writes the outcome", main._note_docker_update_not_taken() is True)
+    _st = us.read_state()
+    check("docker boot on the old version: idle + error naming both versions and the logs to read",
+          _st.get("phase") == "idle" and _st.get("result") == "error" and "0.749.2" in (_st.get("error") or "")
+          and "0.632.2" in _st["error"] and "javis-watchtower" in _st["error"] and "javis-guard" in _st["error"]
+          and _st.get("phase") not in main._UPDATE_ACTIVE)
+    main._read_version = lambda: "0.749.2"
+    us.write_state(dict(_rs, started_at=_started, error=None))
+    check("docker boot on the new version: nothing written",
+          main._note_docker_update_not_taken() is False and us.read_state().get("phase") == "restarting")
+finally:
+    main._deploy_mode, main._read_version = _saved_mode, _saved_ver
+    us.write_state({"phase": "idle", "result": None, "error": None})
+_boot_src = main._start_scheduler.__code__.co_names
+check("the startup sequence calls the Docker boot check", "_note_docker_update_not_taken" in _boot_src)
+_cs_js = (main.DASHBOARD_PATH / "console-settings.js").read_text(encoding="utf-8")
+check("the Updates page does not send a Docker owner to update.log",
+      'root.dataset.updateMode === "docker" ? "" : " " + window.t("cs.upd_see")' in _cs_js)
 
 # --- updater.py --dry-run (không thực thi git/pip) ---
 import subprocess as _sp  # noqa: E402
@@ -361,14 +398,16 @@ check("/notifications có release tự động", any(
 ))
 _index_text = (main.DASHBOARD_PATH / "index.html").read_text(encoding="utf-8")
 _noti_js = (main.DASHBOARD_PATH / "notifications.js").read_text(encoding="utf-8")
+# 2026-11-29: bell-panel.js draws the bell's list (one list with a filter).
+_panel_js = (main.DASHBOARD_PATH / "bell-panel.js").read_text(encoding="utf-8")
 _mobile_js = (main.DASHBOARD_PATH / "mobile-chat.js").read_text(encoding="utf-8")
 check("navbar có nút chuông và panel thông báo",
       'id="notificationTrigger"' in _index_text and 'id="notificationPanel"' in _index_text)
 check("frontend ghi nhớ đã đọc", "javis.notifications.read" in _noti_js)
-check("hộp thư giới hạn 5 tin và có tải thêm",
-      "PAGE_SIZE = 5" in _noti_js and "notificationLoadMore" in _noti_js)
-check("release không render toàn bộ body trong card",
-      'kind !== "update" && item.body' in _noti_js)
+check("hộp thư mỗi lần 20 tin và có tải thêm",
+      "PAGE_SIZE = 20" in _panel_js and "notificationLoadMore" in _panel_js)
+check("tin tức chỉ hiện tóm tắt, không render toàn bộ body trong thẻ",
+      'var sub = news ? (it.summary || "")' in _panel_js and "it.body" not in _panel_js)
 check("nút chuông được dời lên header mobile", "origNotificationParent" in _mobile_js)
 
 print()

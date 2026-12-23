@@ -4,7 +4,7 @@
 
 This guide walks through every click, for people doing it the first time. The first setup takes about 20 minutes, mostly setting up the app on Meta's site. Each extra Page later is a few clicks.
 
-> **Connect once, use it for three jobs:** the bot answers messages, replies to comments, and Javis posts to the Page (when you ask or automatically on a schedule). Everything in Javis happens in one place: the **Facebook Messenger** card on the **Connections** page. Once connected, the Page is already in the channel list on the Chatbot page; there is nothing to add anywhere else.
+> **Connect once, use it for three jobs:** the bot answers messages, replies to comments, and Javis posts to the Page (when you ask or automatically on a schedule). Everything in Javis happens in one place: the **Facebook Messenger** card on the **Apps** page. Once connected, the Page is already in the channel list on the Chatbot page; there is nothing to add anywhere else.
 
 Before you start you need:
 
@@ -73,6 +73,12 @@ Go to **developers.facebook.com, My Apps, your app, Use cases**.
   - `pages_manage_posts`: publish posts, photos and videos, edit and delete posts
 - If a box asks about "affecting other use cases", click **Add**.
 
+**1.3. Add the insights and Instagram permissions (to read likes, comments, shares and saves)**
+
+- Still under **Manage everything on your Page**, **Customize**: click **Add** for `read_insights` (post and Page numbers).
+- Click **Add use case**, pick the Instagram one (**Manage messaging & content on Instagram**), **Save**, then **Customize** and **Add** all 4 permissions: `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments`, `instagram_manage_insights`.
+- No Instagram? Skip this step and click **Messenger only** while logging in (Part 3).
+
 Done right: every permission shows **Ready for testing**. A missing one shows up at login as an "Invalid Scopes" error naming it.
 
 ---
@@ -81,7 +87,7 @@ Done right: every permission shows **Ready for testing**. A missing one shows up
 
 **2.1. Take the two addresses from Javis**
 
-- Open Javis through its HTTPS domain, go to **Connections**, card **Facebook Messenger**, click **Connect**.
+- Open Javis through its HTTPS domain, go to **Apps**, card **Facebook Messenger**, click **Connect**.
 - The form shows two rows, each with a **Copy** button:
   - **Redirect address**, shaped like `https://<your-javis-domain>/messenger/oauth/callback`
   - **Privacy policy link**, shaped like `https://<your-javis-domain>/messenger/privacy`
@@ -164,7 +170,20 @@ Meta's documentation says an app serving only your own Pages needs no review. If
 - `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`
 - `pages_manage_metadata`
 
-Open "App Review", **Request permissions**, describe the use and record the demo video Meta asks for. Meanwhile customers' messages still reach the inbox, and you can answer them from Meta Business Suite.
+Open "App Review", **Request permissions**, describe the use and record the demo video Meta asks for. Meanwhile the bot may **not receive ordinary customers' messages at all**: Meta only delivers messages from people with a role on the app or Page, and what the Page itself sends. Customers can still message the Page; answer them from Meta Business Suite. When the Page writes to 3 or more people in 24 hours and none of their messages arrive, Javis shows a warning on the bot card of the Chatbot page; it goes away once an ordinary customer's message arrives.
+
+**Template for `pages_messaging`** (replace the Page name):
+
+> *How will this app use pages_messaging?* We use this permission only on our own Facebook Page, "<Page name>". When a customer sends the Page a message, our self-hosted assistant (Javis) receives it through the Messenger webhook, shows it in our team inbox and replies within the 24-hour standard messaging window, either automatically with answers about our products, prices and opening hours, or through a staff member who reviews the conversation. We never message people who have not written to the Page first, and we do not send promotional messages outside the 24-hour window.
+
+Demo video (1-2 minutes, screen recording, no voice needed):
+
+1. Open the Page in Messenger with an account that has **no role** on the app and send a question.
+2. Switch to Javis and open the **Inbox**: the customer's message is there.
+3. The bot answers (or a staff member replies from the Inbox).
+4. Back in the customer's Messenger: the answer arrived.
+
+Add **Business Verification** if Meta asks for it. Once approved, the permission shows "Advanced Access" and every customer's messages reach Javis, with no need to reconnect.
 
 ---
 
@@ -216,7 +235,7 @@ Then go back to the Messenger card and click **Check** on that Page.
 | What you see | Why | Fix |
 |---|---|---|
 | Facebook says "URL blocked" at login | The redirect address is not in Facebook Login | Do Part 2.2, character for character |
-| Facebook says "Invalid Scopes" with a permission name | The app has not added that permission | Do Part 1, add every permission, log in again |
+| Facebook says "Invalid Scopes" with a permission name | The app has not added that permission | Do Part 1, add every permission, log in again. Instagram or `read_insights` not added yet: click **Messenger only** |
 | Javis says "The App ID or App secret is wrong" | A typo, or the secret of another app | Copy both again from App settings, Basic |
 | Javis says the account manages no Page | No Page was ticked at login | Log in with Facebook again, click Edit settings, tick the right Pages |
 | Connected, but customers write and the bot stays silent | No bot attached, or the app is still in development mode | Do Parts 4 and 5 |

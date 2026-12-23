@@ -17,8 +17,8 @@ Xem docs/dev/2026-08-bot-chuyen-trach-spec.md.
 from __future__ import annotations
 
 import json
+import json_store
 import kept
-import os
 import re
 import threading
 import time
@@ -58,13 +58,21 @@ _SLUG_CAM = re.compile(r"[/\\\x00-\x1f\x7f]")           # tách đường dẫn 
 # Zalo Bot group ids carry a "zgr-" prefix (e.g. "zgr-72749471121efb40a20f", #875, 0.379.0).
 # Without it here "Allow this group" returned OK while the id was silently dropped.
 # A WeChat follower is an OpenID: "o" then 27 letters, digits, "-" or "_" (e.g. "o6_bmjrPTlm6_2sgVt7hMZOPfL2M").
-_CHAT_ID_RE = re.compile(r"^(-?\d{1,20}|(?:zgr-)?[0-9a-fA-F]{8,40}|[CGDUW][A-Z0-9]{6,20}|o[0-9A-Za-z_-]{20,40})$")
+# A Pancake chat (Store pack javis.pancake-chat, #2256) is "<page id>_<customer id>": a Facebook page is digits
+# ("1234567890_24987361234567890"); other networks put a prefix from Pancake's page id table before the page
+# ("ttm_<page>_<base64 with + / =>" for TikTok). Only those prefixes pass, so a pasted name like "shop_ha_noi" does not,
+# and ".." never does, so an id can never climb out of a folder if one is ever used in a path.
+_PANCAKE_PREFIX = "waba|igo|tlb|ttm|tts|spo|lzd|pzl|web|ggl|th|wa|zl|tl|ln|yt|tt|tk|ml|ab|bk|em"
+_CHAT_ID_RE = re.compile(r"^(-?\d{1,20}|(?:zgr-)?[0-9a-fA-F]{8,40}|[CGDUW][A-Z0-9]{6,20}|o[0-9A-Za-z_-]{20,40}"
+                         r"|\d{5,25}_\d{5,25}"
+                         r"|(?!.*\.\.)(?:" + _PANCAKE_PREFIX + r")_[0-9A-Za-z.-][0-9A-Za-z_.-]{0,79}_[0-9A-Za-z+/=_.-]{6,110})$")
 
 # Kênh nhắn tin của bot. Trường này có từ 0.20.0 nhưng ghim cứng "telegram"; 0.26.5 cho nó
 # thành lựa chọn thật; 0.61.0 đọc từ SỔ ĐĂNG KÝ KÊNH (`channels`) thay vì chép ở đây: kênh nào
 # có lớp vận chuyển (kind "bot") thì gắn được bot. Thêm kênh = thêm một module ở server/channels.
 #
-# Ba tên dưới giữ nguyên cho chỗ gọi cũ (main.py, test). Chúng là ẢNH của sổ lúc nạp module.
+# Ba tên dưới giữ nguyên cho chỗ gọi cũ (main.py, test). Chúng là ẢNH của sổ lúc nạp module, nên không dùng để KIỂM một
+# kênh: a Store pack can add a channel while Javis runs (#1633), so `_clean_kenh` asks the live registry.
 KENH = channels.bot_ids()
 # Mặc định vẫn là Telegram: bản ghi bot trước 0.26.5 không có trường `channel` và đều là bot
 # Telegram, nên rơi về Telegram là đọc đúng dữ liệu cũ, không phải ưu ái kênh nào.
@@ -233,20 +241,9 @@ _TEXT = kept.Value(lambda: _read_text(), key=lambda: str(STORE_PATH), name="chat
 
 
 def _load() -> dict:
-    try:
-        text = _TEXT.get()
-        if text is None:
-            return {"version": 1, "bots": []}
-        d = json.loads(text)
-    except Exception:
-        # File hỏng (sửa tay, đĩa đầy giữa chừng): KHÔNG xoá, đổi tên để còn cứu, rồi bắt đầu lại.
-        # Mất danh sách bot đã đau, mất luôn bản gốc để dò thì không cứu được nữa.
-        try:
-            STORE_PATH.rename(STORE_PATH.with_suffix(".json.hong"))
-        except Exception:
-            pass
-        _TEXT.drop()
-        return {"version": 1, "bots": []}
+    # A broken file (hand edit, full disk mid-write) is moved aside, never deleted, so it can still be rescued.
+    # A read error (EMFILE...) is not a broken file: json_store keeps it and hands back the last good copy (#2505).
+    d = json_store.load(STORE_PATH, _TEXT.get, lambda: {"version": 1, "bots": []}, drop=_TEXT.drop)
     if not isinstance(d, dict) or not isinstance(d.get("bots"), list):
         return {"version": 1, "bots": []}
     if _di_tru(d):
@@ -275,10 +272,7 @@ def _di_tru(d: dict) -> bool:
 
 
 def _save(d: dict) -> None:
-    STORE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = STORE_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, STORE_PATH)   # ghi nguyên tử: mất điện giữa chừng không để lại file cụt
+    json_store.save(STORE_PATH, d)   # atomic: a power cut mid-write leaves no truncated file
     _TEXT.drop()
 
 
@@ -335,7 +329,7 @@ def _clean_kenh(v: Any) -> str:
     chuyển bằng chuỗi này, và một chuỗi không có trong bảng nghĩa là bot không bao giờ bật
     được, với thông báo lỗi chẳng nói lên điều gì."""
     s = str(v or "").strip().lower()
-    return s if s in KENH else KENH_DEFAULT
+    return s if s in channels.bot_ids() else KENH_DEFAULT
 
 
 def _clean_ngon_ngu(v: Any) -> str:
@@ -391,28 +385,66 @@ def clean_nhuong_tay(v: Any) -> Optional[int]:
     return n if 0 <= n <= NHUONG_TAY_TOI_DA else None
 
 
+# Minutes between two owner bells for one chat when the bot leaves hard messages to the owner (issue #1838). Unset =
+# `chatbot_runtime.BAO_CHU_BELL_GAP_S` (10 minutes); 0 = ring for every escalation. Messages inside the gap are never
+# dropped: they ring together once when it ends.
+BELL_GAP_MAX = 240
+
+
+def clean_bell_gap(v: Any) -> Optional[int]:
+    """A valid bell gap in minutes (0 to `BELL_GAP_MAX`), or None when unset or unreadable."""
+    if v is None or isinstance(v, bool) or str(v).strip() == "":
+        return None
+    try:
+        n = int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+    return n if 0 <= n <= BELL_GAP_MAX else None
+
+
 # Per-chat exceptions (0.172.0): ONE private chat gets its own permission level and wait time. Asked by the owner of a
 # personal Zalo nick on 2026-10-14: the bot that answers ~90 parents at "read only" must also help the owner's mother edit
 # her Word/Excel files. Raising the whole bot would hand those tools to every stranger who messages the nick; the risk
 # text for "full" itself says to give it only to people you fully trust. An exception names exactly that chat.
-# Private chats only: in a group "the person writing" is anyone in the group.
+# Groups too since 2026-12-05 (`chat_type: "group"` on the entry, absent = private): a family or team group the owner
+# picks gets its own level the same way. In a group "the person writing" is anyone in it, so raising a group hands the
+# level to every member, and the form says exactly that before it saves. A group has no wait of its own (the quiet wait
+# is a private-chat setting), so `cho_giay` is dropped there.
 NGOAI_LE_TOI_DA = 20
 CHO_GIAY_TOI_DA = 60
 _HANG_MUC = {m: i for i, m in enumerate(MUC_QUYEN)}     # suggest < read_docs < auto < full
+# The raw chat types a channel puts in a group turn's meta (Telegram sends "supergroup" and "channel" as they are).
+GROUP_CHAT_TYPES = frozenset({"group", "supergroup", "channel"})
+
+
+def exception_kind(e: Any) -> str:
+    """What a saved exception names: "group" or "private" (an entry without `chat_type` is a private chat)."""
+    return "group" if isinstance(e, dict) and e.get("chat_type") == "group" else "private"
+
+
+def turn_kind(meta: Optional[dict]) -> str:
+    """What a turn's chat is: "private", "group", or "" when its meta does not say (then no exception applies)."""
+    ct = str((meta or {}).get("chat_type") or "").strip().lower()
+    return "private" if ct == "private" else "group" if ct in GROUP_CHAT_TYPES else ""
+
+
+# Longest platform id an exception keeps. 64 was too short for a Pancake TikTok chat (about 80 chars, #2256).
+CHAT_ID_MAX = 200
 
 
 def _clean_ma(v: Any) -> str:
-    """A platform id (chat or channel account): trimmed, no whitespace, at most 64 chars; "" when unusable."""
+    """A platform id (chat or channel account): trimmed, no whitespace, at most CHAT_ID_MAX chars; "" when unusable."""
     s = str(v or "").strip()
-    return s if s and len(s) <= 64 and not any(c.isspace() for c in s) else ""
+    return s if s and len(s) <= CHAT_ID_MAX and not any(c.isspace() for c in s) else ""
 
 
 def parse_ngoai_le(v: Any) -> tuple[Optional[list], str]:
     """Validate the exception list (JSON text or list). Returns (list, "") or (None, reason).
 
-    Each entry: {"account_id": the channel account the chat lives on, "chat_id": private chat id on that account,
+    Each entry: {"account_id": the channel account the chat lives on, "chat_id": the chat id on that account,
     "ten": label for the owner, "muc_quyen": a level, "cho_giay": seconds the bot waits for that chat to finish
-    typing (personal Zalo only), or None for the channel default}.
+    typing, or None for the channel default}. A group entry also carries `"chat_type": "group"` and never a wait;
+    a private one carries no `chat_type`, so records saved before groups read the same.
 
     An entry is scoped to ONE channel account (review of #653): one bot can hold many accounts across channels,
     and a raw id saved for a personal-Zalo chat must never raise a chat that happens to carry the same string on the
@@ -440,14 +472,15 @@ def parse_ngoai_le(v: Any) -> tuple[Optional[list], str]:
         if not aid:
             return None, localefmt.chu(f"Ngoại lệ {cid} thiếu tài khoản kênh: chọn cuộc chat từ danh sách.",
                                        f"Exception {cid} has no channel account: pick the chat from the list.")
-        if (aid, cid) in seen:
+        kind = exception_kind(x)
+        if (aid, kind, cid) in seen:
             return None, localefmt.chu(f"Cuộc chat {cid} có hai ngoại lệ.", f"Chat {cid} has two exceptions.")
         muc = _clean_muc(x.get("muc_quyen"))
         if not muc:
             return None, localefmt.chu(f"Mức quyền của ngoại lệ {cid} không hợp lệ.",
                                        f"The permission level of exception {cid} is not valid.")
         cho = x.get("cho_giay")
-        if cho in (None, ""):
+        if cho in (None, "") or kind == "group":
             cho = None
         else:
             try:
@@ -457,9 +490,12 @@ def parse_ngoai_le(v: Any) -> tuple[Optional[list], str]:
             if not 0 <= cho <= CHO_GIAY_TOI_DA:
                 return None, localefmt.chu(f"Thời gian chờ của ngoại lệ {cid} phải từ 0 đến {CHO_GIAY_TOI_DA} giây.",
                                            f"The wait of exception {cid} must be 0 to {CHO_GIAY_TOI_DA} seconds.")
-        seen.add((aid, cid))
-        out.append({"account_id": aid, "chat_id": cid, "ten": " ".join(str(x.get("ten") or "").split())[:60],
-                    "muc_quyen": muc, "cho_giay": cho})
+        seen.add((aid, kind, cid))
+        e = {"account_id": aid, "chat_id": cid, "ten": " ".join(str(x.get("ten") or "").split())[:60],
+             "muc_quyen": muc, "cho_giay": cho}
+        if kind == "group":
+            e["chat_type"] = "group"
+        out.append(e)
     return out, ""
 
 
@@ -472,26 +508,43 @@ def can_xac_nhan_ngoai_le(moi: list, cu: Any, xac_nhan: Any) -> bool:
     asks."""
     if xac_nhan:
         return False
-    truoc = {(e.get("account_id"), e.get("chat_id")): e.get("muc_quyen") for e in (cu or []) if isinstance(e, dict)}
+    truoc = {(e.get("account_id"), exception_kind(e), e.get("chat_id")): e.get("muc_quyen")
+             for e in (cu or []) if isinstance(e, dict)}
     return any(e["muc_quyen"] in MUC_NANG
-               and _HANG_MUC[e["muc_quyen"]] > _HANG_MUC.get(truoc.get((e["account_id"], e["chat_id"])), -1)
+               and _HANG_MUC[e["muc_quyen"]] > _HANG_MUC.get(
+                   truoc.get((e["account_id"], exception_kind(e), e["chat_id"])), -1)
                for e in moi or [])
 
 
 def ngoai_le_cua(cfg: dict, meta: Optional[dict]) -> Optional[dict]:
-    """The exception that applies to this turn, or None. Private chats only, and only on the channel account the
-    exception names: both `chat_id` and `account_id` of the turn must match exactly."""
+    """The exception that applies to this turn, or None. Only on the channel account the exception names, and only
+    for the kind of chat it names: `chat_id`, `account_id` and private-or-group of the turn must all match, so a group
+    exception never raises a private chat that happens to carry the same id, nor the reverse. A turn whose meta does
+    not say what kind of chat it is gets none."""
     m = meta or {}
-    if str(m.get("chat_type") or "") != "private":
+    kind = turn_kind(m)
+    if not kind:
         return None
     cid = str(m.get("chat_id") or "").strip()
     aid = str(m.get("account_id") or "").strip()
     if not cid or not aid:
         return None
     for e in (cfg or {}).get("ngoai_le") or []:
-        if isinstance(e, dict) and e.get("chat_id") == cid and e.get("account_id") == aid:
+        if (isinstance(e, dict) and e.get("chat_id") == cid and e.get("account_id") == aid
+                and exception_kind(e) == kind):
             return e
     return None
+
+
+def raised_somewhere(cfg: dict, chat_type: str, chat_id: str) -> bool:
+    """Some exception of the bot RAISES this chat (on any of its accounts). For switching a chat off where the
+    account is not known: a raised exception lets the bot in by itself, so only `blocked` keeps it out."""
+    kind = "group" if str(chat_type or "") in GROUP_CHAT_TYPES else "private"
+    cid = str(chat_id or "").strip()
+    own = _HANG_MUC.get((cfg or {}).get("muc_quyen"), len(MUC_QUYEN))
+    return any(isinstance(e, dict) and e.get("chat_id") == cid and exception_kind(e) == kind
+               and _HANG_MUC.get(e.get("muc_quyen"), -1) > own
+               for e in (cfg or {}).get("ngoai_le") or [])
 
 
 def ngoai_le_nang(cfg: dict) -> bool:
@@ -515,9 +568,131 @@ def ap_ngoai_le(cfg: dict, meta: Optional[dict]) -> dict:
     return dict(cfg, muc_quyen=e["muc_quyen"], _ngoai_le=dict(e), _muc_bot=cfg.get("muc_quyen"))
 
 
+def drop_staff_request_store() -> bool:
+    """Delete the store of the removed staff contact feature (`staff_requests.sqlite3`, 2026-11-26 to 2026-11-28). It
+    held customers' questions and staff answers that nothing reads any more, so it goes rather than staying on disk
+    for good. True when a file was removed."""
+    gone = False
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        p = STATE_DIR / f"staff_requests.sqlite3{suffix}"
+        try:
+            p.unlink()
+            gone = True
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[chatbot_store] staff request store not removed: {type(e).__name__}: {e}", flush=True)
+    return gone
+
+
 def clean_bat(v: Any) -> bool:
     """Công tắc bật/tắt gửi từ form ("1", "true", "on", True...)."""
     return v is True or str(v if v is not None else "").strip().lower() in ("1", "true", "yes", "on")
+
+
+DEFAULT_QUIET_WAIT_S = 5      # seconds a customer must be quiet in a private chat before the bot answers
+QUIET_WAIT_MAX_S = 60
+
+
+def clean_quiet_wait(v: Any):
+    """Seconds to wait for a customer to finish typing in a private chat (issue #1873). None = not set (default 5)."""
+    if v is None or isinstance(v, bool) or str(v).strip() == "":
+        return None
+    try:
+        n = float(str(v).strip())
+    except ValueError:
+        return None
+    if n != int(n) or not 0 <= n <= QUIET_WAIT_MAX_S:
+        return None
+    return int(n)
+
+
+def quiet_wait_of(cfg: dict, meta: Optional[dict], default: float = DEFAULT_QUIET_WAIT_S) -> float:
+    """Seconds this private chat must be quiet before the bot answers: the chat's own exception (`cho_giay`), else the
+    bot's `quiet_wait_s`, else `default`. Not a private chat (a group, a comment under a post): 0, answer at once."""
+    m = meta or {}
+    if str(m.get("chat_type") or "") != "private" or m.get("comment"):
+        return 0.0
+    e = ngoai_le_cua(cfg or {}, m)
+    if e and e.get("cho_giay") is not None:
+        return float(e["cho_giay"])
+    own = (cfg or {}).get("quiet_wait_s")
+    return float(own) if own is not None else float(default)
+
+
+# Random reply time (2026-12-04): a customer bot that answers every message after the same few seconds reads as a
+# machine, to the customer and to the platform's spam checks. The bot waits a random number of seconds in this range
+# before it sends, counted from the moment it starts answering (after the quiet wait above), so the time it spends
+# composing counts too: a slow reply is sent as soon as it is ready, never held longer. Unset = 3 to 10 seconds; 0 to 0
+# = answer at once.
+DEFAULT_REPLY_DELAY_S = (3, 10)
+REPLY_DELAY_MAX_S = 60
+# Channels where nobody chats on a platform: the internal API answers a caller's HTTP request, which only gets slower.
+NO_REPLY_DELAY_CHANNELS = ("api",)
+
+
+def clean_reply_delay(v: Any) -> Optional[List[int]]:
+    """[min, max] whole seconds (0 to REPLY_DELAY_MAX_S, min <= max), or None when unset or unreadable.
+
+    Accepts what the form sends ("3-10"), a list ([3, 10]) or its JSON text, and one number ("5": always 5 seconds)."""
+    if v is None or isinstance(v, bool):
+        return None
+    if isinstance(v, str):
+        t = v.strip()
+        if not t:
+            return None
+        if t.startswith("["):
+            try:
+                v = json.loads(t)
+            except ValueError:
+                return None
+        else:
+            m = re.fullmatch(r"(\d+(?:\.\d+)?)(?:\s*[-,;]\s*(\d+(?:\.\d+)?))?", t)
+            if not m:
+                return None
+            v = [x for x in m.groups() if x is not None]
+    elif isinstance(v, (int, float)):
+        v = [v]
+    if not isinstance(v, (list, tuple)) or not 1 <= len(v) <= 2:
+        return None
+    out = []
+    for x in v:
+        if isinstance(x, bool):
+            return None
+        try:
+            n = float(str(x).strip())
+        except ValueError:
+            return None
+        # Range first: NaN and infinity fail it, so int() never sees them (it raises on both).
+        if not 0 <= n <= REPLY_DELAY_MAX_S or n != int(n):
+            return None
+        out.append(int(n))
+    lo, hi = out[0], out[-1]
+    return [lo, hi] if lo <= hi else None
+
+
+def reply_delay_of(cfg: dict, channel: str = "") -> tuple:
+    """(min, max) seconds this bot waits before it sends a reply on `channel`: its own setting, else the default.
+    (0, 0) on a channel without a chat platform (`NO_REPLY_DELAY_CHANNELS`)."""
+    if str(channel or "") in NO_REPLY_DELAY_CHANNELS:
+        return (0, 0)
+    own = clean_reply_delay((cfg or {}).get("reply_delay_s"))
+    return tuple(own) if own else DEFAULT_REPLY_DELAY_S
+
+
+def clean_escalate_private(v: Any):
+    """"Hard question in a private chat: stay quiet and tell me" (issue #1864). None = the owner never set it, so the
+    bot keeps the old rule (on only in "Tự đánh giá", `reply_when == "auto"`); otherwise True/False from the form."""
+    if v is None or str(v).strip() == "":
+        return None
+    return clean_bat(v)
+
+
+def quota_fallback_on(bot: dict) -> bool:
+    """Issue #1996: when the bot's model is out of quota, answer on the next model of the Models page's order. Off unless
+    the owner switched it on for this bot: another model may cost more or answer in another tone. The bot keeps its
+    Agent and its access level; a turn that already ran a tool is never answered a second time."""
+    return bool((bot or {}).get("quota_fallback"))
 
 
 def group_typing_on(cfg: dict) -> bool:
@@ -575,9 +750,12 @@ def skips_by_label(bot: dict, labels: Any) -> str:
 
 
 def parse_gio_truc(v: Any) -> tuple[Optional[dict], str]:
-    """Validate an active-hours value. Returns ({} for all day | {"tu", "den"}, "") or (None, error).
+    """Validate daily hours or seven calendar-day windows (Monday first). {} means all day.
+    wait_minutes is opt-in for off-duty private messages. Both options live inside gio_truc.
 
-    Accepts a dict, a JSON string (what the dashboard form sends) or "08:00-02:00"."""
+    Accepts a dict, a JSON string (what the dashboard form sends) or "08:00-02:00". `tz` (owner, 2026-12-14) is the IANA
+    timezone the hours are read in, for a bot whose customers live elsewhere; absent or empty = the system timezone in
+    Settings, so a bot left on the default follows the owner when they change it there."""
     if isinstance(v, str):
         s = v.strip()
         if s.startswith("{"):
@@ -594,28 +772,65 @@ def parse_gio_truc(v: Any) -> tuple[Optional[dict], str]:
         return {}, ""
     if not isinstance(v, dict):
         return None, localefmt.chu("Giờ trực không đọc được", "Active hours could not be read")
-    tu_raw, den_raw = str(v.get("tu") or "").strip(), str(v.get("den") or "").strip()
-    if not tu_raw and not den_raw:
-        return {}, ""
-    tu, den = _hhmm(tu_raw), _hhmm(den_raw)
-    if not tu or not den:
-        return None, localefmt.chu("Giờ trực cần đủ giờ bắt đầu và giờ kết thúc dạng HH:MM, vd 08:00 và 02:00",
-                                   "Active hours need a start and an end time as HH:MM, e.g. 08:00 and 02:00")
-    if tu == den:
-        return None, localefmt.chu("Giờ bắt đầu và giờ kết thúc trùng nhau. Để trống cả hai nếu bot trực cả ngày",
-                                   "Start and end are the same. Leave both empty for a bot that answers all day")
-    return {"tu": tu, "den": den}, ""
+    if "week" in v:
+        week = v["week"]
+        invalid = localefmt.chu("Cần đủ 7 ngày, mỗi ngày một khung giờ hoặc cả ngày",
+                                "Set a window or all day for each of the seven days")
+        if not isinstance(week, list) or len(week) != 7 or v.get("tu") or v.get("den"):
+            return None, invalid
+        out = {"week": []}
+        for day in week:
+            if not isinstance(day, dict) or set(day) - {"tu", "den"}:
+                return None, invalid
+            window, err = parse_gio_truc(day)
+            if err:
+                return None, err
+            out["week"].append(window)
+    else:
+        tu_raw, den_raw = str(v.get("tu") or "").strip(), str(v.get("den") or "").strip()
+        if not tu_raw and not den_raw:
+            return {}, ""
+        tu, den = _hhmm(tu_raw), _hhmm(den_raw)
+        if not tu or not den:
+            return None, localefmt.chu("Giờ trực cần đủ giờ bắt đầu và giờ kết thúc dạng HH:MM, vd 08:00 và 02:00",
+                                       "Active hours need a start and an end time as HH:MM, e.g. 08:00 and 02:00")
+        if tu == den:
+            return None, localefmt.chu("Giờ bắt đầu và giờ kết thúc trùng nhau. Để trống cả hai nếu bot trực cả ngày",
+                                       "Start and end are the same. Leave both empty for a bot that answers all day")
+        out = {"tu": tu, "den": den}
+    wait = str(v.get("wait_minutes", 0)).strip()
+    if wait and (not re.fullmatch(r"[0-9]{1,4}", wait) or int(wait) > 1440):
+        return None, localefmt.chu("Thời gian chờ phải từ 0 đến 1440 phút", "Wait time must be 0 to 1440 minutes")
+    if wait and int(wait):
+        out["wait_minutes"] = int(wait)
+    tz_raw = str(v.get("tz") or "").strip()
+    if tz_raw:
+        zone = localefmt.valid_tz(tz_raw)
+        if not zone:
+            return None, localefmt.chu(f"Múi giờ {tz_raw} không có trong máy chủ", f"Timezone {tz_raw} is unknown to this server")
+        out["tz"] = zone
+    return out, ""
 
 
 def trong_gio_truc(gio: Any, luc=None) -> bool:
-    """Is `luc` (a datetime, default now in the configured timezone) inside the active hours `gio`?
+    """Is `luc` (a datetime, default now) inside the active hours `gio`, read in the bot's own timezone?
 
     No hours, or a stored value that no longer parses, means all day: that is how every bot behaved before
-    this field existed, and a broken record must not silence a bot the owner believes is running."""
+    this field existed, and a broken record must not silence a bot the owner believes is running. Hours without
+    a `tz` are read in the system timezone (Settings), as before that field existed."""
     g, loi = parse_gio_truc(gio)
     if loi or not g:
         return True
+    zone = localefmt.tz_of(g.get("tz") or "")
     luc = luc or localefmt.now()
+    if luc.tzinfo is not None:
+        luc = luc.astimezone(zone)
+    if "week" in g:
+        # Each civil day owns both sides of its overnight range. Monday 17:15–07:45
+        # includes Monday morning even if Sunday was set to all day.
+        g = g["week"][luc.weekday()]
+        if not g:
+            return True
     phut = luc.hour * 60 + luc.minute
     tu = int(g["tu"][:2]) * 60 + int(g["tu"][3:])
     den = int(g["den"][:2]) * 60 + int(g["den"][3:])
@@ -667,11 +882,14 @@ def _public(b: dict) -> dict:
     # Chats the owner switched the bot off in (Chatbot v5), even though the audience would let it answer there.
     out["blocked"] = _clean_groups(out.get("blocked"))
     # Zalo labels to stay out of (0.281.0). A record from before has none: the bot answers every chat as before.
+    out["pancake_only_labels"] = clean_skip_labels(out.get("pancake_only_labels"))
     out["skip_labels"] = clean_skip_labels(out.get("skip_labels"))
     # Giờ trực (0.130.0). Thiếu khoá = bản ghi cũ = cả ngày; giá trị hỏng cũng đọc là cả ngày (xem `trong_gio_truc`).
     out["gio_truc"] = parse_gio_truc(out.get("gio_truc"))[0] or {}
     # Per-chat exceptions (0.172.0). Missing key = old record = none; a broken value also reads as none (narrowest).
     out["ngoai_le"] = parse_ngoai_le(out.get("ngoai_le"))[0] or []
+    # The staff contact ("Người phụ trách", 2026-11-26) was removed on 2026-11-28: an old record's key is dropped here.
+    out.pop("staff_contact", None)
     # Bộ phán xử hội thoại nhóm (0.65.0). Thiếu khoá = bản ghi cũ = tắt; có khoá mà hỏng = phía hẹp nhất.
     import chatbot_reply_policy
     out["reply_policy"] = chatbot_reply_policy.normalize_config(out.get("reply_policy"))
@@ -687,27 +905,31 @@ def chat_allowed(bot: dict, chat_type: str, chat_id: str, account_id: str = "") 
     """May the bot answer in this chat at all (Chatbot v5)? The same rule the live turn applies before mentions and
     active hours (`chatbot_runtime._ly_do_im_co_ban`): a blocked chat never; a private chat when the audience is not
     "chon", the person is chosen, or the owner RAISED the chat with its own exception on that channel account
-    (`account_id`, the raw id); a group when the audience is "all" or the group is chosen."""
+    (`account_id`, the raw id); a group when the audience is "all", the group is chosen, or the owner raised it with
+    its own exception on that account (2026-12-05)."""
     if not bot or _in_list(bot.get("blocked"), chat_id):
         return False
     aud = bot.get("audience") if bot.get("audience") in AUDIENCE else (AUDIENCE_DEFAULT if "audience" not in bot
                                                                           else AUDIENCE_HEP_NHAT)
-    if str(chat_type or "private") != "group":
-        if aud != "chon" or _in_list(bot.get("people"), chat_id):
-            return True
-        if account_id:
-            cfg = ap_ngoai_le(bot, {"chat_type": "private", "chat_id": str(chat_id), "account_id": str(account_id)})
-            return ngoai_le_nang(cfg)
-        return False
-    return aud == "all" or _in_list(bot.get("groups"), chat_id)
+    grp = str(chat_type or "private") in GROUP_CHAT_TYPES
+    if not grp and (aud != "chon" or _in_list(bot.get("people"), chat_id)):
+        return True
+    if grp and (aud == "all" or _in_list(bot.get("groups"), chat_id)):
+        return True
+    if account_id:
+        cfg = ap_ngoai_le(bot, {"chat_type": "group" if grp else "private", "chat_id": str(chat_id),
+                                "account_id": str(account_id)})
+        return ngoai_le_nang(cfg)
+    return False
 
 
 def allow_patch(bot: dict, chat_type: str, chat_id: str, on: bool) -> dict:
     """The patch that switches the bot on (`on`) or off in ONE chat, keeping the audience as it is: a chat the audience
     already covers is only taken off `blocked`; one it does not cover goes onto `groups` / `people`. Switching off takes
-    the chat off those lists and, when the audience would still cover it, puts it on `blocked`."""
+    the chat off those lists and, when the audience or a raised per-chat exception would still let the bot in, puts it
+    on `blocked`."""
     cid = str(chat_id or "").strip()
-    grp = str(chat_type or "private") == "group"
+    grp = str(chat_type or "private") in GROUP_CHAT_TYPES
     key = "groups" if grp else "people"
     blocked = [x for x in (bot.get("blocked") or []) if str(x) != cid]
     listed = [str(x) for x in (bot.get(key) or [])]
@@ -718,7 +940,7 @@ def allow_patch(bot: dict, chat_type: str, chat_id: str, on: bool) -> dict:
             listed.append(cid)
         return {"blocked": blocked, key: listed}
     listed = [x for x in listed if x != cid]
-    if covered:
+    if covered or raised_somewhere(bot, "group" if grp else "private", cid):
         blocked.append(cid)
     return {"blocked": blocked, key: listed}
 
@@ -837,6 +1059,21 @@ def account_ids_of(b: dict) -> List[str]:
         if aid:
             out.append(str(aid))
     return out
+
+
+def brains_of_bots() -> tuple[Dict[str, str], Dict[str, str]]:
+    """`({bot id: brain}, {account id: brain of the bot serving it})` from the stored records, for the brain ownership of
+    channel accounts and chats (#2452). Read raw: no account lookup, so an account whose Zalo connection is switched off
+    for a while keeps its brain, and nothing on the Apps page is decrypted for it."""
+    with _lock:
+        bots = list(_load()["bots"])
+    by_bot, by_account = {}, {}
+    for b in bots:
+        br = str(b.get("brain") or "").strip()
+        by_bot[str(b.get("id") or "")] = br
+        for aid in account_ids_of(b):
+            by_account.setdefault(aid, br)
+    return by_bot, by_account
 
 
 def bots_using_account(account_id: str) -> List[Dict[str, Any]]:
@@ -1038,13 +1275,24 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
             "gio_truc": gio_truc,
             # None = not set by the owner (channel default, old group behaviour); see `clean_nhuong_tay`.
             "nhuong_tay_phut": clean_nhuong_tay(data.get("nhuong_tay_phut")),
+            # None = not set: the default gap between two owner bells of one chat (see `clean_bell_gap`).
+            "bell_gap_min": clean_bell_gap(data.get("bell_gap_min")),
             "ngoai_le": ngoai_le,
             # Tự nhận lời mời kết bạn và đọc lời giới thiệu (0.172.0, chỉ Zalo cá nhân). Mặc định TẮT: nhận kết bạn
             # là hành động ra ngoài dưới tên chủ, chỉ bật khi chủ chọn.
             "nhan_ket_ban": clean_bat(data.get("nhan_ket_ban")),
             # "Đang soạn tin" in groups once the bot decided to answer (personal Zalo, 09/11/2026). Default ON.
             "group_typing": group_typing_on(data),
+            # Hard question in a private chat: stay quiet and ring the owner (issue #1864). None = old rule.
+            "escalate_private": clean_escalate_private(data.get("escalate_private")),
+            # Out of quota: answer on the next model of the Models order (issue #1996). Default off.
+            "quota_fallback": clean_bat(data.get("quota_fallback")),
+            # Seconds to wait for a customer to finish typing in a private chat, every channel (issue #1873).
+            "quiet_wait_s": clean_quiet_wait(data.get("quiet_wait_s")),
+            # Random reply time in seconds, [min, max] (2026-12-04). None = not set: 3 to 10 (`reply_delay_of`).
+            "reply_delay_s": clean_reply_delay(data.get("reply_delay_s")),
             # Zalo chat labels the bot stays out of (0.281.0, personal Zalo only), e.g. family and friends.
+            "pancake_only_labels": clean_skip_labels(data.get("pancake_only_labels")),
             "skip_labels": clean_skip_labels(data.get("skip_labels")),
             "handoff_to": str(data.get("handoff_to") or "").strip(),
             "created_at": _now(),
@@ -1052,7 +1300,7 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
         }
         d["bots"].append(bot)
         _save(d)
-    _nhan_brain_cho_tk(bot)
+    _nhan_brain_cho_tk(bot, account_ids_of(bot))
     try:
         # A brain copied from another machine may hold what a bot with this slug learned there: import it now, before
         # the judge writes anything of its own (see learned_mirror).
@@ -1063,19 +1311,21 @@ def create_bot(data: dict) -> tuple[Optional[str], str]:
     return bot["id"], ""
 
 
-def _nhan_brain_cho_tk(bot: dict) -> None:
+def _nhan_brain_cho_tk(bot: dict, just_added=()) -> None:
     """Tài khoản bot này giữ mà CHƯA có brain chủ thì nhận brain của bot (0.62.4).
 
     Tab Tài khoản bot lọc theo brain, nên một tài khoản không chủ là một thẻ lơ lửng hiện ở
-    mọi brain. Gắn bot vào chính là lúc biết được nó thuộc về đâu. `nhan_brain` không ghi đè
-    chủ cũ, nên gọi ở đây an toàn kể cả khi tài khoản đã có brain.
+    mọi brain. Gắn bot vào chính là lúc biết được nó thuộc về đâu. Kênh đã có chủ thì giữ chủ,
+    trừ kênh trong `just_added`: người dùng vừa tick nó vào bot (form bot hiện kênh của mọi brain
+    từ 27/11/2026), nên nó sang brain của bot, để hộp thư của brain đó không giấu chat bot đang trả lời.
     """
     br = str((bot or {}).get("brain") or "").strip()
     if not br:
         return
+    moi = set(just_added or ())
     for aid in account_ids_of(bot or {}):
         try:
-            channel_accounts.nhan_brain(aid, br)
+            channel_accounts.nhan_brain(aid, br, take_over=aid in moi)
         except Exception:      # noqa: BLE001 - kho tài khoản hỏng không được làm hỏng lưu bot
             pass
 
@@ -1087,8 +1337,9 @@ def _nhan_brain_cho_tk(bot: dict) -> None:
 _PATCHABLE = ("name", "icon", "groups", "people", "audience", "reply_when", "handoff_to",
               "agent_slug", "agent_brain", "brain", "bot_username", "token", "enabled",
               "nguon_tra_loi", "muc_quyen", "ngon_ngu", "account_ids", "reply_policy", "gio_truc",
-              "nhuong_tay_phut", "ngoai_le", "nhan_ket_ban", "skip_labels", "blocked",
-              "group_typing")
+              "nhuong_tay_phut", "ngoai_le", "nhan_ket_ban", "skip_labels", "pancake_only_labels", "blocked",
+              "group_typing", "bell_gap_min", "escalate_private", "quiet_wait_s", "quota_fallback",
+              "reply_delay_s")
 # `channel` CỐ Ý đứng ngoài danh sách trắng. Đổi kênh của một bot đã tạo là đổi sang một CON
 # BOT KHÁC: token khác, danh tính khác, khách khác, và cả đống id nhóm đang lưu lập tức vô
 # nghĩa. Cho sửa tại chỗ thì bản ghi còn nguyên tên và lịch sử của con cũ trong khi nó đã là
@@ -1127,7 +1378,7 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
             return False, loi
         if can_xac_nhan_ngoai_le(ngoai_le_moi, (get_bot(bot_id) or {}).get("ngoai_le"), patch.get("xac_nhan_ngoai_le")):
             return False, _loi(LOI_CHUA_XAC_NHAN_NGOAI_LE)
-    acc_moi = None
+    acc_moi, just_added = None, []
     if "account_ids" in patch:
         acc_moi, loi = _clean_account_ids(patch.get("account_ids"), exclude_bot=bot_id)
         if loi:
@@ -1138,6 +1389,8 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
             if b.get("id") != bot_id:
                 continue
             if acc_moi is not None:
+                cu = set(account_ids_of(b))
+                just_added = [a for a in acc_moi if a not in cu]
                 b["accounts"] = acc_moi
             for k in _PATCHABLE:
                 if k not in patch:
@@ -1145,6 +1398,17 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
                 v = patch[k]
                 if k == "name":
                     nv = _clean_name(v)
+                    old_name = str(b.get("name") or "").strip()
+                    # The bot form moves a bot to another partner with that partner's name (2026-12-04). The old name
+                    # stays a call name: Zalo group tags and the reply judge's name calls match names, and "@<old
+                    # name>" must keep reaching the bot. Added here from the stored record, never from the form's copy
+                    # of the call names, so the form cannot overwrite what was set elsewhere since it opened.
+                    if (nv and old_name and nv.casefold() != old_name.casefold()
+                            and str(patch.get("old_name_as_alias") or "").strip() in ("1", "true", "on")):
+                        rp_mod = __import__("chatbot_reply_policy")
+                        had = list(rp_mod.normalize_config(b.get("reply_policy")).get("aliases") or [])
+                        if not any(str(a).casefold() == old_name.casefold() for a in had):
+                            b["reply_policy"] = rp_mod.merge_config(b.get("reply_policy"), {"aliases": had + [old_name]})
                     if nv:
                         b["name"] = nv
                 elif k == "icon":
@@ -1189,15 +1453,42 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
                         n = clean_nhuong_tay(v)
                         if n is not None:
                             b["nhuong_tay_phut"] = n
+                elif k == "bell_gap_min":
+                    # Blank clears it (back to the default); an unreadable value keeps the old one, like nhuong_tay_phut.
+                    if str(v if v is not None else "").strip() == "":
+                        b["bell_gap_min"] = None
+                    else:
+                        n = clean_bell_gap(v)
+                        if n is not None:
+                            b["bell_gap_min"] = n
                 elif k == "ngoai_le":
                     b["ngoai_le"] = ngoai_le_moi     # checked at the top, risk gate included
                 elif k == "nhan_ket_ban":
                     b["nhan_ket_ban"] = clean_bat(v)
                 elif k == "group_typing":
                     b["group_typing"] = group_typing_on({"group_typing": v})
-                elif k == "skip_labels":
-                    b["skip_labels"] = clean_skip_labels(v)
-
+                elif k == "escalate_private":
+                    b["escalate_private"] = clean_escalate_private(v)
+                elif k == "quota_fallback":
+                    b["quota_fallback"] = clean_bat(v)
+                elif k == "quiet_wait_s":
+                    # Blank clears it (the default); an unreadable value keeps the old one, like bell_gap_min.
+                    if str(v if v is not None else "").strip() == "":
+                        b["quiet_wait_s"] = None
+                    else:
+                        n = clean_quiet_wait(v)
+                        if n is not None:
+                            b["quiet_wait_s"] = n
+                elif k == "reply_delay_s":
+                    # Blank clears it (the default 3 to 10); an unreadable range keeps the old one, like quiet_wait_s.
+                    if v is None or (isinstance(v, str) and not v.strip()):
+                        b["reply_delay_s"] = None
+                    else:
+                        r = clean_reply_delay(v)
+                        if r is not None:
+                            b["reply_delay_s"] = r
+                elif k in ("skip_labels", "pancake_only_labels"):
+                    b[k] = clean_skip_labels(v)
                 elif k == "handoff_to":
                     b["handoff_to"] = str(v or "").strip()
                 elif k == "agent_slug":
@@ -1246,7 +1537,7 @@ def update_bot(bot_id: str, patch: dict) -> tuple[bool, str]:
             return False, LOI_KHONG_CO_BOT
     # Ngoài khoá: `nhan_brain` tự lấy khoá của kho tài khoản, gọi trong `with _lock` ở đây là
     # giữ hai khoá lồng nhau không cần thiết.
-    _nhan_brain_cho_tk(_da_luu)
+    _nhan_brain_cho_tk(_da_luu, just_added)
     return True, ""
 
 
@@ -1259,7 +1550,7 @@ def set_enabled(bot_id: str, on: bool) -> tuple[bool, str]:
             if b.get("id") != bot_id:
                 continue
             if on and not _co_token(b):
-                kn = KENH_NHAN.get(_clean_kenh(b.get('channel')), '')
+                kn = channels.nhan(_clean_kenh(b.get('channel')))
                 return False, localefmt.chu(f"Chưa có token {kn} cho bot này", f"This bot has no {kn} token yet")
             b["enabled"] = bool(on)
             b["updated_at"] = _now()

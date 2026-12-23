@@ -105,7 +105,8 @@ finally:
 # ─────────── 2. Không chỗ nào được nói provider API "chỉ chat, không MCP" ───────────
 
 CLAUDE_MD = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-CONSOLE_JS = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
+# 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+CONSOLE_JS = "\n".join((ROOT / "dashboard" / f).read_text(encoding="utf-8") for f in ("console.js", "console-models.js", "console-apps.js"))
 INDEX = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
 MAIN_PY = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 README = (ROOT / "docs" / "i18n" / "vi" / "README.md").read_text(encoding="utf-8")
@@ -130,7 +131,7 @@ _vi_i18n_api = (ROOT / "dashboard" / "i18n" / "vi.json").read_text(encoding="utf
 check("thẻ trong thứ tự dùng vẫn ghi kiểu MCP Javis cho provider API",
       '"MCP Javis"' in CONSOLE_JS and '"models.h_order"' in _vi_i18n_api)
 
-# Gemini từng bị sót khỏi MCP_PROVIDERS nên trang Kết nối báo nhầm "chưa hỗ trợ gọi công cụ"
+# Gemini từng bị sót khỏi MCP_PROVIDERS nên trang Ứng dụng báo nhầm "chưa hỗ trợ gọi công cụ"
 # dù _api_stream_mcp đã phục vụ nó. Danh sách trên UI phải khớp danh sách thật ở server.
 _ui = re.search(r"const MCP_PROVIDERS = \[([^\]]*)\]", CONSOLE_JS)
 check("tìm được MCP_PROVIDERS trên UI", _ui is not None)

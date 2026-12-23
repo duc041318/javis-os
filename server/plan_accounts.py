@@ -10,7 +10,8 @@ Rotation is sequential: the first account switched on, signed in and not resting
 All accounts of a card are used before the next card in the usage order.
 Chat turns, background work, team turns and workflow steps all pick the account this way (team turns and workflow
 steps since 10/11/2026: before, they always ran on account 1, so a team kept answering "You've hit your weekly limit"
-while the card's other account had quota).
+while the card's other account had quota). The ChatGPT model list asks the same account (`current`, 23/11/2026), so the
+picker shows the models of the account that will answer.
 
 What an extra account does NOT carry (stated plainly in the guide): the plan usage meters, image generation and
 the HTTP-only ChatGPT paths (chat without tools, bots) still read account 1. ChatGPT Live calls DO rotate (06/11/2026):
@@ -29,6 +30,7 @@ from pathlib import Path
 
 import config as cfgmod
 import model_routing
+import plan_ban
 
 MAIN = "main"
 KIND = {"openai-oauth": "codex", "grok-cli": "grok", "anthropic-cli": "claude", "antigravity-cli": "agy"}
@@ -100,7 +102,23 @@ def home(provider: str, account_id: str, create: bool = True):
             p.mkdir(parents=True, exist_ok=True)
         except OSError:
             return None
+        _owner_only(p)
     return p
+
+
+def _owner_only(folder: Path) -> None:
+    """Only the user running Javis may open an account's folder (2026-12-09): it holds that account's login (a Codex
+    `auth.json`, a Google token file), and `mkdir` leaves it readable by every user of the machine. Also the folders
+    above it, up to `root()`. A no-op on Windows, which has no such bits. Best effort."""
+    if os.name == "nt":
+        return
+    top = root()
+    for d in (folder, folder.parent, top):
+        try:
+            if d == top or top in d.parents:
+                os.chmod(d, 0o700)
+        except OSError:
+            pass
 
 
 def env_for(provider: str, folder) -> dict:
@@ -279,6 +297,8 @@ def accounts(m: dict, provider: str) -> list:
 
 
 def usable(m: dict, provider: str, now: float = None) -> list:
+    if plan_ban.paused(provider):
+        return []           # 2026-12-09: one account was locked, the card waits for the owner (plan_ban)
     return [a for a in accounts(m, provider)
             if a["enabled"] and not model_routing.resting_until(provider, a["id"], now)
             and signed_in(provider, a["id"])]
@@ -296,7 +316,14 @@ def pick(m: dict, provider: str):
 
 def fallback(m: dict, provider: str):
     """The account to run when none is usable: the first switched-on, signed-in one even if resting (the provider then
-    says it is out of quota), never an account the owner switched off. None when every account is off."""
+    says it is out of quota), never an account the owner switched off. None when every account is off.
+
+    While the card is paused because its provider locked an account (plan_ban, 2026-12-09), the LOCKED account: a
+    caller that runs the card anyway (the only card left for a chat turn, a lone background link, a voice call) is
+    refused by the provider again and never reaches a healthy account of the card, such as the owner's main one."""
+    lock = plan_ban.locked(provider)
+    if lock:
+        return next((a for a in accounts(m, provider) if a["id"] in lock), None)
     return next((a for a in accounts(m, provider) if a["enabled"] and signed_in(provider, a["id"])), None)
 
 
@@ -326,6 +353,8 @@ def save(m: dict, provider: str, items: list, removed=None) -> None:
     for gone in gone_ids:
         remove_folder(provider, gone)
         model_routing.clear_rest(provider, gone)
+    # A locked account the owner turned off or removed no longer holds the card (plan_ban, 2026-12-09).
+    plan_ban.forget(provider, [a["id"] for a in clean if not a["enabled"]] + sorted(gone_ids))
 
 
 def add(m: dict, provider: str, account_id: str, label: str = "") -> None:
@@ -391,12 +420,13 @@ def identity(provider: str, account_id: str) -> dict:
 
 
 def view(m: dict, provider: str) -> list:
-    """What the Models page draws for a plan card's account list."""
-    out = []
+    """What the Models page draws for a plan card's account list. `locked`: the provider locked it (plan_ban)."""
+    out, lock = [], plan_ban.locked(provider)
     for a in accounts(m, provider):
         row = {"id": a["id"], "label": a["label"], "enabled": a["enabled"], "main": a["id"] == MAIN,
                "signed_in": signed_in(provider, a["id"]),
-               "resting_until": model_routing.resting_until(provider, a["id"])}
+               "resting_until": model_routing.resting_until(provider, a["id"]),
+               "locked": a["id"] in lock}
         if row["signed_in"]:
             row.update(identity(provider, a["id"]))
         if KIND.get(provider) == "claude":
@@ -434,15 +464,53 @@ def in_use(provider: str) -> bool:
     return True
 
 
+def current(m: dict, provider: str) -> str:
+    """The account a run on this provider uses now: MAIN when account 1 runs, when the card has no extra account, or
+    when no account can run (the turn then reports the provider's own error, as before).
+
+    `apply` points engines with it and the ChatGPT model list asks the same account (2026-11-23), so the picker always
+    shows the models of the account that will answer. Before, the list always came from account 1: with account 1
+    (Free) switched off and a Plus account on, the picker offered 3 models while the turns ran on the Plus account."""
+    if not in_use(provider) or not has_extra(m, provider):
+        return MAIN
+    acc = pick(m, provider) or fallback(m, provider)
+    return acc["id"] if acc else MAIN
+
+
+def run_env(m: dict, provider: str) -> tuple:
+    """(account id, variables) for a direct CLI run, such as a model list, on the account a run uses now (`current`).
+    The variables point the CLI at that account's folder; {} for account 1, which runs as before."""
+    aid = current(m or {}, provider)
+    folder = home(provider, aid) if aid != MAIN else None
+    prepare(provider, folder)
+    return aid, env_for(provider, folder)
+
+
 def apply(engine, provider: str, m: dict):
-    """Point one engine at the account that should run now. Returns the account id (MAIN when account 1 runs or
-    when no account can run, so the turn reports the provider's own error as before)."""
+    """Point one engine at the account that should run now. Returns the account id (see `current`)."""
     if engine is None or not in_use(provider):
         return MAIN
-    acc = (pick(m, provider) or fallback(m, provider)) if has_extra(m, provider) else None
-    aid = acc["id"] if acc else MAIN
+    aid = current(m, provider)
     use(engine, provider, aid)
     return aid
+
+
+def claude_env(m: dict, base_env: dict) -> dict:
+    """The environment a direct `claude` run (one that builds its own SDK options, such as a voice call) gets for the
+    Claude account that should run now. Account 1: `base_env` as given (it already carries claude_auth.env_cho_cli()).
+    An extra account: its own config folder and long-lived token, never account 1's token (customer report
+    2026-12-02: with account 1 switched off, a voice call still ran on it)."""
+    aid = current(m or {}, "anthropic-cli")
+    folder = home("anthropic-cli", aid) if aid != MAIN else None
+    if not folder:
+        return base_env
+    env = dict(base_env)
+    env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)
+    env["CLAUDE_CONFIG_DIR"] = str(folder)
+    tok = claude_token(folder)
+    if tok:
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+    return env
 
 
 def use(engine, provider: str, account_id: str):

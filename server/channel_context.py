@@ -61,6 +61,32 @@ LANGUAGE_LAST_WORD = (
     "one they asked for.")
 
 
+# Shared by the dashboard and private assistant chats, independent of engine.
+VISUAL_HINTS = (
+    "- Interactive cards (only this chat draws them; other channels fall back to text): insert a "
+    "hidden block `<!-- JAVIS_CARD: {...} -->` with one line of JSON. `{\"type\":\"chart\",\"title\","
+    "\"kind\":\"bar|line\",\"labels\":[..],\"series\":[{\"name\",\"data\":[numbers]}]}` for trends "
+    "by day or week; `{\"type\":\"stats\",\"items\":[{\"label\",\"value\",\"delta\"}]}` for a few key "
+    "numbers; `{\"type\":\"buttons\",\"buttons\":[{\"label\",\"reply\"}]}` (at most 4) when the owner "
+    "needs a quick choice, and a click sends `reply` as the owner's own message. For charts also use "
+    "horizontal (rankings), area or pie (one nonnegative series). Only use verified numbers from the "
+    "user or tools. State the conclusion in words.",
+    "- Put cards beside their explanation, outside code fences. Keep simple answers plain. "
+    'Example: <!-- JAVIS_CARD: {"type":"checklist","title":"Pack","items":[{"label":"Shoes","detail":"Trail"}]} -->. '
+    "Choose checklist for actionable steps (optional done boolean, user links rows to My Tasks), timeline "
+    "for phases, flow for processes, progress (value 0-100), list for tips and alerts, details for expandable notes, "
+    "gallery for photos (src: existing vault image path or verified HTTPS image, also works on list items), sources for citations "
+    "(url: verified HTTPS), choice for options (multi:true for several). All use items with label, optional "
+    "detail, icon (clock, check, info, triangle-alert, zap, calendar, trending-up). "
+    "For custom drawings use a fenced svg-inline block with self-contained SVG, xmlns, title and viewBox, no scripts. "
+    "Use type table with columns and rows (arrays) for sortable comparisons. For form use fields [{label}] "
+    "for non-sensitive inputs. For interactive estimates use calculator, e.g. "
+    '{"type":"calculator","fields":[{"label":"Hours","value":5,"min":1,"max":10,"step":1}],'
+    '"results":[{"label":"Minutes","formula":"a*60","unit":"min"}]}. '
+    "Use a-f for fields in order, numbers, parentheses and + - * /. Explain assumptions in prose.",
+)
+
+
 def build_channel_block(source: str, meta: dict = None, telegram_running: bool = False,
                         port: int = 7777, brain_root: str = None, session_in_turn: bool = False) -> str:
     """The 'KÊNH HỘI THOẠI HIỆN TẠI' (current chat channel) block, appended at the end of the system prompt.
@@ -129,7 +155,9 @@ def build_channel_block(source: str, meta: dict = None, telegram_running: bool =
         "it first or create it anyway; NEVER create it just to be done and then stay silent while it "
         "fails every day without the user knowing.",
         "- Call `javis_schedule` ONLY on a clear command to read/create/edit/delete Javis's own automatic "
-        "schedules. If the user merely mentions \"scheduling\", a booking, a one-to-one consultation or an "
+        "schedules or to notify a named assistant on the owner's explicit request (notify_agent, op=notify "
+        "for a message now or create/update for scheduled results). If the user merely mentions "
+        "\"scheduling\", a booking, a one-to-one consultation or an "
         "appointment, or is asking for an opinion on a product, UX or marketing, that is an ordinary "
         "conversation: answer the question, NO `op=list`, NO listing of crons or reminders and NO "
         "schedule created on your own.",
@@ -159,14 +187,13 @@ def build_channel_block(source: str, meta: dict = None, telegram_running: bool =
         "that and tell the user to turn on \"AI self-driving\" (\"AI tự vận hành\" in Vietnamese) on the "
         "Tasks page; NEVER shorten it to \"the job is running, the result will come back on its own\".",
         "- ADDING AN MCP / connecting a new source: you MUST use tool `javis_add_mcp` (op=find to look in "
-        "the Connection store first, op=add to connect). Only this path puts the new source in Javis's "
-        "store, SHOWS it in the 'Connected' section of the Connections page (Kết nối) for the user to "
-        "see, and lets every brain share it. NEVER add one with `claude mcp add` / `codex mcp add` and "
-        "never hand-edit an MCP config file: that way only one CLI sees it, and the user looks at the "
-        "Connections page and thinks nothing was added. If `javis_add_mcp` is not in your tool list, it "
-        "sits behind `javis_search_tools`: find it, then call it through `javis_run_tool`; do not "
-        "conclude it cannot be done. Once added, SAY CLEARLY that it is on the Connections page, whether "
-        "it is on or off, and at which permission level.",
+        "the store, op=add to connect) via javis_search_tools and javis_run_tool. Only add at the owner's "
+        "request. Use connector_id and fields for key-based cards. For a public REST API key use http-api "
+        "with the official base_url, auth_style and a known read-only test_path. Never send an API key to "
+        "an MCP URL or echo a secret. Use url for an actual MCP server. Never use `claude mcp add` / "
+        "`codex mcp add` or edit config files. Report the Apps page entry, on/off state and permission.",
+        "- A Javis tool that Codex refuses (\"requires approval\") is fixed in Javis, not by you: never write a "
+        "`mcp_servers.javis` entry into `~/.codex/config.toml`; one without `url` stops Codex from loading.",
     ]
     if source == "telegram":
         who = (meta.get("user_name") or "").strip() or "user"
@@ -185,6 +212,8 @@ def build_channel_block(source: str, meta: dict = None, telegram_running: bool =
             "- Still lay it out for easy reading within that: 3 or more items get `- ` bullets, bold the "
             "numbers and the conclusion, break long passages into lines. The gateway turns a `###` heading "
             "into one bold line, so headings are allowed, but a short message needs none.",
+            "- A JAVIS_ASK block or a `<!-- JAVIS_CARD: {\"type\":\"buttons\",\"buttons\":[{\"label\",\"reply\"}]} -->` "
+            "block (at most 4) at the end shows here as tap buttons; a tap sends that `reply` as the user's message.",
             "",
             "## Sending files to the user via Telegram (2 ways)",
             "1. AUTOMATIC (preferred - always reaches the RIGHT person asking): a file you create with the "
@@ -381,13 +410,7 @@ def build_channel_block(source: str, meta: dict = None, telegram_running: bool =
             "heading for each.",
             "- This channel CAN DRAW tables, so use one when comparing the same set of fields across 2 or "
             "more items. For a flat list, bullets read faster than a table.",
-            "- Interactive cards (only this chat draws them; other channels fall back to text): insert a "
-            "hidden block `<!-- JAVIS_CARD: {...} -->` with one line of JSON. `{\"type\":\"chart\",\"title\","
-            "\"kind\":\"bar|line\",\"labels\":[..],\"series\":[{\"name\",\"data\":[numbers]}]}` for trends "
-            "by day or week; `{\"type\":\"stats\",\"items\":[{\"label\",\"value\",\"delta\"}]}` for a few key "
-            "numbers; `{\"type\":\"buttons\",\"buttons\":[{\"label\",\"reply\"}]}` (at most 4) when the owner "
-            "needs a quick choice, and a click sends `reply` as the owner's own message. Use them only with "
-            "REAL NUMBERS you just fetched; still write the conclusion in words.",
+            *VISUAL_HINTS,
             "- Do NOT write worse out of fear of the voice: the dashboard's speaker button strips markdown "
             "(headings, bold, bullets, links, code blocks) before reading aloud, so formatting does not "
             "hurt the audio.",
@@ -755,6 +778,49 @@ def _ask_to_text(payload: str) -> str:
     return "\n".join(lines)
 
 
+def reply_buttons(text: str) -> list:
+    """Buttons of the LAST JAVIS_ASK block or JAVIS_CARD buttons block in `text`, as [{"label", "reply"}] (#2184).
+
+    The owner's Telegram bot draws them as tap buttons; [] when there is none. Same choice of buttons as the numbered
+    list `strip_control_blocks` writes (labels not empty, at most 4), so `drop_button_list` finds that list again.
+    A CARD button sends its `reply`, else its label. An ASK option sends "<question>: <label>" (marked `ask`): a tap
+    may come long after the message (a reminder, a background report, other messages in between), and a bare "Yes"
+    then answers nothing. The dashboard still sends the label alone, where the question is always the message above."""
+    found = []
+    for m in _CTRL_RE.finditer(text or ""):
+        try:
+            o = json.loads(m.group(2))
+        except Exception:
+            continue
+        if not isinstance(o, dict):
+            continue
+        q = str(o.get("question") or "").strip()
+        if m.group(1) == "ASK" and q:
+            btns = [{"label": str(x["label"]).strip(), "reply": f"{q}: {str(x['label']).strip()}", "ask": True}
+                    for x in (o.get("options") or []) if isinstance(x, dict) and str(x.get("label") or "").strip()]
+        elif m.group(1) == "CARD" and o.get("type") == "buttons":
+            btns = [{"label": str(x["label"]).strip(), "reply": str(x.get("reply") or "").strip() or str(x["label"]).strip()}
+                    for x in (o.get("buttons") or []) if isinstance(x, dict) and str(x.get("label") or "").strip()]
+        else:
+            continue
+        if btns[:_MAX_ASK_OPTS]:
+            found = btns[:_MAX_ASK_OPTS]
+    return found
+
+
+def drop_button_list(text: str, buttons: list) -> str:
+    """`text` without the numbered list written for `buttons` (its last copy): the buttons stand in for it (#2184)."""
+    if not buttons:
+        return text or ""
+    lst = "\n".join(f"{i}. {b['label']}" for i, b in enumerate(buttons, 1))
+    hits = list(re.finditer(r"(?m)^" + re.escape(lst) + r"$", text or ""))
+    if not hits:
+        return text or ""
+    m = hits[-1]
+    head, tail = text[:m.start()].rstrip(), text[m.end():].strip()
+    return "\n\n".join(x for x in (head, tail) if x)
+
+
 SILENT_MARK = "[SILENT]"
 
 
@@ -776,11 +842,40 @@ def is_silent_report(text: str) -> bool:
     return dong[0].upper().startswith(SILENT_MARK) or dong[-1].upper().endswith(SILENT_MARK)
 
 
+def visual_answer(text: str) -> str:
+    """Dashboard-only presentation. Do not revive old action buttons, asks or job markers."""
+    if "JAVIS_CARD" not in text or len(text) > 200_000:
+        return ""
+    import glitch_tokens
+    kept = False
+
+    def render(match):
+        nonlocal kept
+        if match.group(1) == "CARD":
+            try:
+                card = json.loads(match.group(2))
+            except (ValueError, RecursionError):
+                return ""
+            if isinstance(card, dict) and card.get("type") in (
+                "chart", "stats", "list", "timeline", "flow", "details", "progress", "gallery", "choice",
+                "checklist", "sources", "calculator", "form", "table"
+            ):
+                kept = True
+                return match.group(0)
+        return "\n\n" + strip_control_blocks(match.group(0))
+
+    display = _CTRL_RE.sub(render, text)
+    return glitch_tokens.strip(display) if kept else ""
+
+
 def strip_control_blocks(text: str) -> str:
     """Bóc mọi khối <!-- JAVIS_*: ... --> khỏi text.
 
     JAVIS_ASK -> thay bằng câu hỏi + danh sách đánh số. Khối khác -> bỏ hẳn.
     Khối sai cú pháp cũng bị bỏ: một khối hỏng KHÔNG được phép nuốt mất câu trả lời.
+
+    Also removes glitch tokens (Chinese gambling and porn spam a model can emit at random, see glitch_tokens.py): every
+    answer passes here before it reaches a channel or the stored conversation, so this is the one gate that covers all.
     """
     def _sub(m):
         if m.group(1) == "ASK":
@@ -793,5 +888,14 @@ def strip_control_blocks(text: str) -> str:
             return ("\n\n" + t) if t else ""
         return ""
 
-    out = _CTRL_RE.sub(_sub, text or "")
+    import glitch_tokens
+    # A card's own words can spell another block (its JSON may write "<" as an escape), and the text written here is drawn
+    # again later: go over it until none is left.
+    out = text or ""
+    for _ in range(20):
+        out = glitch_tokens.strip(_CTRL_RE.sub(_sub, out))
+        if not _CTRL_RE.search(out):
+            break
+    else:
+        out = out.replace("<!--", "")
     return re.sub(r"\n{3,}", "\n\n", out).strip()

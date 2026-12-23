@@ -8,13 +8,23 @@ wf:<slug>) hoặc vào trang Cộng sự.
 
 Khoá brain: kho ghi `_brain_key` = đường dẫn tuyệt đối đã resolve của brain, nên ở đây cũng
 resolve `ctx.vault_root` cùng cách. `vault_root` rỗng thì báo lỗi rõ, không rơi về brain khác.
+
+Brain access (2026-12-21): the turn of an account that is not the owner (`account_background.turn_account`) reads only
+runs whose brain it may open (`account_background.brain_open`, the same question its chat and its Kanban jobs ask).
+A run of any other brain reads as not found, so an id cannot be probed; op=runs lists nothing for a brain it may not
+open. The owner's turns (and turns that name no account) are unchanged. The tool only reads: no op changes a run.
+Since 2026-12-22 the hub and `plugins_host._make_call` give the tool to an account's turn only while it may "use" the
+workflows of the turn's brain (account_agents.workflow_tool_open), and every run read here asks "use" on the run's own
+brain too (account_agents.allowed_in). This check is the second wall.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from pathlib import Path
 
 import localefmt
+from localefmt import reply_text as chu
 import workflow_runs
 
 _LIST_MAX = 20
@@ -35,11 +45,30 @@ def _cat_toan(s: str) -> str:
     """Cắt CẢ chuỗi trả về ở trần chung, không để một lần chạy lỗi dài nuốt hết phần còn lại."""
     if len(s) <= _TRAN_TOAN:
         return s
-    return s[:_TRAN_TOAN] + "\n... (cắt bớt)"
+    return s[:_TRAN_TOAN] + chu("\n... (cắt bớt)", "\n... (truncated)")
 
 
 def _khoa(ctx) -> str:
     return str(Path(ctx.vault_root).resolve())
+
+
+def _account() -> str:
+    """The account of the turn running now, "" for the owner's turns (account_background.turn_account)."""
+    import account_background
+    return account_background.turn_account()
+
+
+def _brain_readable(who: str, brain) -> bool:
+    """May the turn's actor read runs of this brain folder. The owner: always. An account: only a brain it may open.
+    Never raises: in doubt, no."""
+    if not who:
+        return True
+    try:
+        import account_agents
+        # 2026-12-22: the brain open to the account AND "use" on its workflows (the agent question, account_agents).
+        return bool(brain) and account_agents.allowed_in(who, account_agents.WORKFLOW, account_agents.USE, str(brain))
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _gio(ts: float) -> str:
@@ -52,61 +81,66 @@ def _gio(ts: float) -> str:
         return "?"
 
 
-def _liet_ke(args, ctx) -> str:
+def _liet_ke(args, ctx, who: str = "") -> str:
     if not ctx.vault_root:
-        return "ERROR: chưa biết đang làm việc trên brain nào nên không xem được lịch sử."
+        return chu("ERROR: chưa biết đang làm việc trên brain nào nên không xem được lịch sử.", "ERROR: No active brain for workflow history.")
     slug = str((args or {}).get("slug") or "").strip() or None
     try:
         limit = max(1, min(int((args or {}).get("limit") or 10), _LIST_MAX))
     except Exception:
         limit = 10
-    ds = workflow_runs.get_store().gan_nhat(_khoa(ctx), slug=slug, limit=limit)
+    khoa = _khoa(ctx)
+    # A brain the account may not open lists nothing, worded like a brain with no runs.
+    ds = workflow_runs.get_store().gan_nhat(khoa, slug=slug, limit=limit) if _brain_readable(who, khoa) else []
+    ds = [r for r in ds if _brain_readable(who, r.get("brain"))] if who else ds
     if not ds:
-        return "Chưa có lần chạy quy trình nào" + (f" của '{slug}'" if slug else "") + "."
+        return chu("Chưa có lần chạy quy trình nào", "No workflow runs") + (chu(" của ", " for ") + f"'{slug}'" if slug else "") + "."
     dong = []
     for r in ds:
-        dong.append(f"- {_gio(r['started_at'])} · {r['name']} ({r['slug']}) · {r['nhan']} · nguồn {r['source']}"
+        dong.append(f"- {_gio(r['started_at'])} · {r['name']} ({r['slug']}) · {r['nhan']} · {chu('nguồn', 'source')} {r['source']}"
                     f" · id {r['id']}" + (f"\n  {r['output_tom_tat']}" if r.get("output_tom_tat") else "")
-                    + (f"\n  lỗi: {_cat(r['error'], _TRAN_LOI_DONG)}" if r.get("error") else ""))
-    dong.append("Xem đủ một lần: op=show với id ở trên.")
+                    + (f"\n  {chu('lỗi', 'error')}: {_cat(r['error'], _TRAN_LOI_DONG)}" if r.get("error") else ""))
+    dong.append(chu("Xem đủ một lần: op=show với id ở trên.", "For details use op=show with a run ID above."))
     return _cat_toan("\n".join(dong))
 
 
-def _xem(args, ctx) -> str:
+def _xem(args, ctx, who: str = "") -> str:
     rid = str((args or {}).get("id") or "").strip()
     if not rid:
-        return "ERROR: op=show cần id của lần chạy (lấy từ op=runs)."
+        return chu("ERROR: op=show cần id của lần chạy (lấy từ op=runs).", "ERROR: op=show requires a run ID from op=runs.")
     r = workflow_runs.get_store().lay(rid)
-    if not r:
-        return f"ERROR: không có lần chạy id {rid}."
-    ra = [f"{r['name']} ({r['slug']}) · {r['nhan']} · bắt đầu {_gio(r['started_at'])}"
-          + (f" · xong {_gio(r['finished_at'])}" if r.get("finished_at") else ""),
-          f"Đầu vào: {r['input'] or '(trống)'}"]
+    # A run of a brain the account may not open reads exactly like a missing id.
+    if not r or not _brain_readable(who, r.get("brain")):
+        return chu(f"ERROR: không có lần chạy id {rid}.", f"ERROR: No run with ID {rid}.")
+    ra = [f"{r['name']} ({r['slug']}) · {r['nhan']} · {chu('bắt đầu', 'started')} {_gio(r['started_at'])}"
+          + (f" · {chu('xong', 'finished')} {_gio(r['finished_at'])}" if r.get("finished_at") else ""),
+          chu("Đầu vào: ", "Input: ") + (r["input"] or chu("(trống)", "(empty)"))]
     buoc = r.get("steps") or []
     # Quy trình dài hàng chục bước, mỗi bước lại có thể mang lỗi dài - liệt kê hết là tràn trần
     # chung, nên chỉ in _TRAN_BUOC bước đầu rồi báo còn bao nhiêu, giống cách op=runs báo "+N việc".
     for s in buoc[:_TRAN_BUOC]:
-        kc = "" if s.get("verified") is None else (" · kiểm chứng đạt" if s.get("verified") else " · kiểm chứng CHƯA đạt")
-        ra.append(f"Bước {int(s.get('i', 0)) + 1} · {s.get('agent') or '?'}{kc}: {_cat(s.get('task'), _TRAN_TASK)}")
+        kc = "" if s.get("verified") is None else (chu(" · kiểm chứng đạt", " · verified") if s.get("verified") else chu(" · kiểm chứng CHƯA đạt", " · check failed"))
+        ra.append(chu("Bước ", "Step ") + f"{int(s.get('i', 0)) + 1} · {s.get('agent') or '?'}{kc}: {_cat(s.get('task'), _TRAN_TASK)}")
         if s.get("output"):
             ra.append("  -> " + str(s["output"])[:800])
         if s.get("error"):
-            ra.append("  lỗi: " + _cat(s["error"], _TRAN_LOI_BUOC))
+            ra.append(chu("  lỗi: ", "  error: ") + _cat(s["error"], _TRAN_LOI_BUOC))
     if len(buoc) > _TRAN_BUOC:
-        ra.append(f"... (+{len(buoc) - _TRAN_BUOC} bước nữa)")
+        ra.append(f"... (+{len(buoc) - _TRAN_BUOC} {chu('bước nữa', 'more steps')})")
     if r.get("error"):
-        ra.append(f"Lỗi: {r['error']}")
-    ra.append("Kết quả cuối:\n" + (str(r.get("output") or "")[:_TRAN_OUT] or "(không có)"))
+        ra.append(chu("Lỗi: ", "Error: ") + str(r["error"]))
+    ra.append(chu("Kết quả cuối:\n", "Final result:\n") + (str(r.get("output") or "")[:_TRAN_OUT] or chu("(không có)", "(none)")))
     return _cat_toan("\n".join(ra))
 
 
 async def _chay(args, ctx) -> str:
     op = str((args or {}).get("op") or "").strip().lower()
+    who = _account()
     if op == "runs":
-        return _liet_ke(args, ctx)
+        return await asyncio.to_thread(_liet_ke, args, ctx, who)
     if op == "show":
-        return _xem(args, ctx)
-    return "ERROR: op phải là 'runs' (liệt kê lần chạy) hoặc 'show' (xem một lần)."
+        return await asyncio.to_thread(_xem, args, ctx, who)
+    return chu("ERROR: op phải là 'runs' (liệt kê lần chạy) hoặc 'show' (xem một lần).", "ERROR: Choose runs or show.")
 
 
 def register(ctx):
@@ -118,13 +152,18 @@ def register(ctx):
         "trình nào đang chờ duyệt. Chỉ đọc; muốn chạy quy trình thì dùng javis_task với route "
         "wf:<slug> hoặc trang Cộng sự.",
         _chay,
+        description_en=(
+            "Read workflow history. op=runs lists newest first with optional slug and limit (default 10). "
+            "op=show takes the run ID for inputs, steps, approvals and results. To start a workflow, use "
+            "javis_task with route wf:<slug> or the Partners page."
+        ),
         schema={
             "type": "object",
             "properties": {
                 "op": {"type": "string", "enum": ["runs", "show"]},
-                "slug": {"type": "string", "description": "Lọc theo quy trình (op=runs)"},
-                "limit": {"type": "integer", "description": "Số lần tối đa (op=runs)"},
-                "id": {"type": "string", "description": "Id lần chạy (op=show)"},
+                "slug": {"type": "string", "description": "Workflow filter (op=runs)"},
+                "limit": {"type": "integer", "description": "Maximum runs (op=runs)"},
+                "id": {"type": "string", "description": "Run ID (op=show)"},
             },
             "required": ["op"],
         },

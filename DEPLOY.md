@@ -17,7 +17,7 @@ Javis OS là một AI agent cá nhân + Second Brain. "Bộ não" của nó là 
 
 VPS Hostinger → **Docker Manager → Compose → URL** → dán link rồi **Deploy**:
 ```
-https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+https://git.javisos.com/javis-os/raw/docker-compose.yml
 ```
 Hostinger pull image + chạy. Mở app bằng `http://<ip-vps>:7777` (IP xem ở hPanel → VPS) → ra
 màn **tạo tài khoản admin**.
@@ -34,9 +34,7 @@ màn **tạo tài khoản admin**.
    - **Cách A (khuyến nghị):** trong compose Hostinger, điền hai trường có sẵn
      `JAVIS_ADMIN_USER` + `JAVIS_ADMIN_PASSWORD` → admin tạo sẵn lúc khởi động,
      mở app ra **đăng nhập luôn**.
-   - **Cách B:** bỏ trống → mở app **ngay sau khi deploy** và tự đặt tên đăng nhập + mật khẩu
-     (tối thiểu 8 ký tự). Lưu ý: khi chưa có admin, **ai mở link trước sẽ tạo được admin**, nên đừng
-     để server public trống admin lâu.
+   - **Cách B.** Bỏ trống, mở link Javis và tạo tài khoản **ngay sau khi cài** (không cần mã). Trước khi có tài khoản, ai mở link trước sẽ thành chủ. Lỡ người lạ tạo trước: điền `JAVIS_ADMIN_PASSWORD` và `JAVIS_RESET_2FA=1` rồi Redeploy; máy mới cài, chưa có dữ liệu thì chắc nhất là xoá volume rồi cài lại. Muốn bắt buộc mã: `JAVIS_REQUIRE_SETUP_CODE=1`, mã nằm ở Logs dòng `JAVIS ACTIVATION CODE`.
    - Vào được rồi thì **bật 2FA** (trang **Tài khoản**) để bảo vệ tài khoản.
 3. **Đăng nhập Claude (bộ não) 1 lần:** mở **App terminal** và chạy:
    `claude auth login --claudeai` → mở link, dán code. (token lưu trong volume, không mất khi update.)
@@ -50,7 +48,7 @@ màn **tạo tài khoản admin**.
 Cần Docker. Chưa có? `curl -fsSL https://get.docker.com | sh`
 ```bash
 mkdir javis && cd javis
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
 
 docker compose run --rm javis claude auth login --claudeai   # ĐĂNG NHẬP CLAUDE 1 LẦN (link + code)
 docker compose up -d                                          # pull image GHCR + chạy
@@ -99,11 +97,12 @@ link riêng chạy HTTPS mà không cần mua tên miền. **Lưu ý (đã kiể
    - `DOMAIN_NAME`: đặt `javis.<hostname-vps>.hstgr.cloud`
      (vd `javis.srv1782015.hstgr.cloud`), hoặc tên miền riêng đã trỏ DNS A về IP VPS.
    - `JAVIS_ADMIN_USER`: tên đăng nhập, mặc định `admin`.
-   - `JAVIS_ADMIN_PASSWORD`: mật khẩu mạnh anh tự đặt; để trống thì phải tự tạo tài khoản trên
-     màn chạy lần đầu ngay sau khi deploy (ai mở link trước sẽ tạo được admin).
+   - `JAVIS_ADMIN_PASSWORD` đặt mật khẩu quản trị. Nếu bỏ trống, tạo tài khoản ngay sau khi cài theo cách B.
    - `JAVIS_AUTO_UPDATE` (tuỳ chọn): đặt `true` thì Javis TỰ cập nhật mỗi ngày. Bỏ trống thì
      vẫn cập nhật được bằng nút **⬆ Cập nhật ngay** trong app - từ 0.55.56 stack Hostinger đã
      kèm sẵn Watchtower nên nút đó có ngay từ lần cài đầu.
+   - `JAVIS_REQUIRE_SETUP_CODE` và `JAVIS_RESET_2FA`: để trống. Chỉ điền khi cần: bắt buộc mã lúc tạo tài khoản
+     đầu tiên, hoặc gỡ 2FA một lần khi bị khoá (xem `docs/14-bao-mat-tai-khoan.md`).
 
    Các trường kỹ thuật cũ như `JAVIS_HOST`, `JAVIS_PORT`, đường dẫn state/brain và
    `CLAUDE_CWD` đã được dọn khỏi form; Docker image vẫn tự dùng đúng giá trị mặc định.
@@ -193,7 +192,7 @@ máy**:
 
 ```bash
 docker network create javis-web
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.proxy.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.proxy.yml
 docker compose -f docker-compose.proxy.yml -p javis-proxy up -d
 ```
 
@@ -201,8 +200,8 @@ Rồi mỗi bản một **thư mục riêng**:
 
 ```bash
 mkdir -p ~/javis-shop && cd ~/javis-shop
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.multi.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.multi.yml
 cat > .env <<'EOF'
 JAVIS_NAME=javis-shop
 JAVIS_HOST_PORT=7777
@@ -223,8 +222,7 @@ Bản thứ hai làm y hệt ở `~/javis-canhan`, đổi `.env` thành `javis-c
 phát hiện bản mới qua nhãn Docker**, không phải sửa gì ở proxy, cũng không phải restart nó.
 
 > Mỗi bản là một tài khoản admin riêng, nên đặt `JAVIS_ADMIN_*` cho **từng** `.env` (mật khẩu
-> khác nhau). Bỏ trống thì bản đó mở ra màn tạo tài khoản, ai vào link trước sẽ tạo được admin,
-> nên phải tạo ngay sau khi chạy.
+> khác nhau). Nếu để trống, tạo tài khoản ngay sau khi mỗi bản chạy.
 
 > `JAVIS_BIND=127.0.0.1` thu cổng về loopback vì đã có proxy lo HTTPS. Vẫn vào gỡ rối được bằng
 > `ssh -L 7777:localhost:7777 user@<ip-vps>` khi DNS chưa lan tới.
@@ -270,7 +268,7 @@ Mở giao diện Javis từ máy khác mà KHÔNG cần mở port / không cần
 ## Cách 2 - Cài trực tiếp lên Linux/macOS (không Docker)
 
 ```bash
-git clone https://github.com/blogminhquy/javis-os.git javis && cd javis
+git clone https://git.javisos.com/javis-os.git javis && cd javis
 chmod +x install.sh && ./install.sh
 ```
 
@@ -322,7 +320,7 @@ Dừng bằng `stop-javis.bat`. Mở http://localhost:7777
 >   Máy nào còn thiếu nút là đang chạy bằng file compose cũ (trước đó Watchtower nằm trong
 >   `profiles: ["update"]` nên `docker compose up -d` không bật nó). Lấy bản mới rồi dựng lại:
 >   ```bash
->   curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+>   curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
 >   docker compose up -d --pull always
 >   ```
 >   Chưa muốn đổi file compose thì bật riêng cũng được: `docker compose --profile update up -d`.
@@ -343,7 +341,7 @@ Dừng bằng `stop-javis.bat`. Mở http://localhost:7777
 >   cp compose.yml compose.yml.bak     # tên file có thể là docker-compose.yml
 >   docker compose config | grep -A1 "target:"   # đường dẫn bên trong phải là /data, /brains,
 >                                                 # /home/javis/.claude, /home/javis/.codex
->   sed -i 's#^\(\s*image:\s*\).*#\1ghcr.io/blogminhquy/javis-os:latest#' compose.yml
+>   sed -i 's#^\(\s*image:\s*\).*#\1git.javisos.com/javis-os:latest#' compose.yml
 >   docker compose up -d --pull always
 >   ```
 >   Dòng `sed` đổi MỌI dòng `image:` trong file, nên chỉ dùng khi file có đúng một service; có nhiều

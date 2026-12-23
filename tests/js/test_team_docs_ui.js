@@ -69,8 +69,9 @@ check("hovering an avatar in the strip shows its name card, the card goes with t
   // 2026-11-13: the card goes when the rows are really replaced; a list that is the same again keeps rows and card.
   ws.includes("hienTheMini(b)") && ws.includes('b.addEventListener("mouseleave", anTheMini)')
   && /if \(host\.__wsHtml === html\) return;\n\s*anTheMini\(\);[^\n]*\n\s*host\.innerHTML = html;/.test(ws));
-check("CSS: the strip hides the words on wide screens only, keeps a dot for waiting work",
-  /@media \(min-width: 901px\) \{\n  \.wspage\.ws-mini > \.ws-left/.test(css) && css.includes(".wspage.ws-mini .ws-item-wrap[data-st]::after")
+// 2026-12-02: the strip shows the state as the same ring around the avatar as the list, no corner dot.
+check("CSS: the strip hides the words on wide screens only, keeps the state ring",
+  /@media \(min-width: 901px\) \{\n  \.wspage\.ws-mini > \.ws-left/.test(css) && css.includes(".ws-item-wrap[data-st] .ws-item-ic::before")
   && css.includes(".ws-mini-tip {"));
 check("Javis Core's Jobs tab has no Assign button and its own empty line",
   ws.includes("noAssign: !!item.system,") && aj.includes('if (ui.noAssign) return "";') && vi["ajobs.empty_core"] && en["ajobs.empty_core"]);
@@ -80,20 +81,31 @@ check("no em dash in the new text", !/[–—]/.test(vi["ajobs.empty_core"] + en
 
 // ---- 0.191.1: four-colour job state dot, solid hover card, readable dropdowns ----
 const AJ = require(path.join(root, "dashboard", "agent-jobs.js"));
-check("one state per assistant, most urgent first: red needs you or failed, blue working, orange waiting, green done",
+// 2026-12-02: three colours. 2026-12-03: the ring is about CHATS: blue only while a chat turn of this assistant is
+// running, green once it answered and the owner has not read it. A background job running or done lights nothing.
+check("one state per assistant, most urgent first: red needs you or failed, blue a chat running, green an unread answer",
   AJ.statusOf({ needs_you: 1, running: 2 }) === "need" && AJ.statusOf({ failed: 1, running: 1 }) === "need"
-  && AJ.statusOf({ running: 1, waiting: 3 }) === "run" && AJ.statusOf({ waiting: 1, done: 4 }) === "wait"
-  && AJ.statusOf({ done: 2 }) === "done" && AJ.statusOf({}) === "" && AJ.statusOf(undefined) === "");
+  && AJ.statusOf({ chatting: 1 }) === "run" && AJ.statusOf({ needs_you: 1, chatting: 1 }) === "need"
+  && AJ.statusOf({ chatting: 1 }, 2) === "run" && AJ.statusOf({}, 1) === "done" && AJ.statusOf(undefined, 3) === "done"
+  && AJ.statusOf({}) === "" && AJ.statusOf(undefined) === "");
+check("background work alone lights no ring", AJ.statusOf({ running: 1, waiting: 3 }) === ""
+  && AJ.statusOf({ done: 4 }) === "" && AJ.statusOf({ waiting: 2 }) === "");
+check("the card and the hover card pass the unread count", ws.includes("statusOf(S.jc[x.slug], nTin)")
+  && ws.includes("statusText(S.jc[x.slug], chuaDoc(x.slug))"));
 check("the row carries the state for the dot, the hover card says it in words",
   ws.includes("(jst ? ' data-st=\"' + jst + '\"' : \"\")") && ws.includes("stText: tt, st: st") &&
   // 0.196.0: the card is drawn by the shared helper (col-resize.js), used by the Teams page too.
   read("col-resize.js").includes('class="ws-mini-tip-st" data-st="'));
-check("CSS: the dot is 8px, each state has its colour, the card is solid",
-  /\.ws-item-wrap\[data-st\]::after \{ content: ""; position: absolute; top: 6px; right: 10px; width: 8px;/.test(css)
-  && ["need", "run", "wait", "done"].every((k) => css.includes('[data-st="' + k + '"] { --st-dot:'))
+check("CSS: a ring around the avatar, three states with a colour, no orange waiting, the card is solid",
+  /\.ws-item-wrap\[data-st\] \.ws-item-ic::before \{ content: ""; position: absolute; inset: -4px; border-radius: 50%;/.test(css)
+  && ["need", "run", "done"].every((k) => css.includes('[data-st="' + k + '"] { --st-dot:'))
+  && !css.includes('[data-st="wait"]')
   && /\.ws-mini-tip \{[^}]*background: var\(--bg2\);/.test(css));
+check("CSS: the working ring spins, and stands still for reduced motion",
+  /\.ws-item-wrap\[data-st="run"\] \.ws-item-ic::before \{[^}]*animation: ws-st-spin/.test(css)
+  && /@media \(prefers-reduced-motion: reduce\) \{\s*\.ws-item-wrap\[data-st="run"\] \.ws-item-ic::before \{ animation: none;/.test(css));
 check("every dropdown list gets a solid theme background", css.includes("select option, select optgroup { background-color: var(--bg2); color: var(--text); }"));
-const dk = ["ajobs.dot_need", "ajobs.dot_run", "ajobs.dot_wait", "ajobs.dot_done"];
+const dk = ["ajobs.dot_need", "ajobs.dot_chat", "ajobs.dot_replied"];
 check("state words vi/en, no em dash", dk.every((k) => vi[k] && en[k]) && !/[–—]/.test(dk.map((k) => vi[k] + en[k]).join("")));
 
 // ---- 0.192.0: paste, drop, typing strip, @all, mentions, reply quotes, pins, job rows ----
@@ -108,8 +120,21 @@ check("pasted bytes are copied while the event runs (phones)", tj.includes("func
 check("a picture chip shows the picture", tj.includes('<img class="tm-chip-thumb" src="') && tj.includes("URL.revokeObjectURL"));
 const mem = [{ agent_key: "a", name: "Lan" }, { agent_key: "b", name: "Minh Anh" }, { agent_key: "c", name: "Hoa", status: "removed" }];
 const ty = T.typingHtml([{ agent_key: "a", role: "member_reply" }, { agent_key: "b", role: "work" }, { agent_key: "a", role: "member_reply" }], mem);
-check("typing strip: one entry per member, replying vs working, with the picture", (ty.match(/tm-typing-who/g) || []).length === 2
-  && ty.includes("Lan đang trả lời") && ty.includes("Minh Anh đang làm việc") && T.typingHtml([], mem) === "", ty);
+// Owner, 24/11/2026: two or more at work fold into one row (pictures side by side, "2 members are working", up arrow);
+// the arrow unfolds one line per member above it. One member keeps the single named line.
+const tyOpen = T.typingHtml([{ agent_key: "a", role: "member_reply" }, { agent_key: "b", role: "work" }, { agent_key: "a", role: "member_reply" }], mem, true);
+const tyOne = T.typingHtml([{ agent_key: "b", role: "work" }], mem);
+check("typing strip folded: one row, both pictures, a count, no per-member lines, a toggle that is closed",
+  !ty.includes("tm-typing-who") && (ty.match(/tm-ava /g) || []).length === 2 && ty.includes("2 cộng sự đang làm việc")
+  && ty.includes('data-typing-toggle="1"') && ty.includes('aria-expanded="false"') && T.typingHtml([], mem) === "", ty);
+check("typing strip unfolded: one entry per member, replying vs working, with the picture, list above the toggle",
+  (tyOpen.match(/tm-typing-who/g) || []).length === 2 && tyOpen.includes("Lan đang trả lời") && tyOpen.includes("Minh Anh đang làm việc")
+  && tyOpen.indexOf("tm-typing-list") < tyOpen.indexOf("tm-typing-sum") && tyOpen.includes('aria-expanded="true"'), tyOpen);
+check("typing strip with one member: the named line, nothing to fold",
+  tyOne.includes("Minh Anh đang làm việc") && !tyOne.includes("data-typing-toggle"), tyOne);
+check("the toggle flips the strip, and a new team or a single worker starts folded again",
+  tj.includes("if (d.typingToggle) { S.typingOpen = !S.typingOpen; drawTyping(); return; }")
+  && tj.includes("S.typing = []; S.typingOpen = false;") && tj.includes("if (typingRows(S.typing).length < 2) S.typingOpen = false;"));
 check("the typing strip sits above the input and follows team_typing events",
   tj.includes('<div class="tm-typing" role="status" aria-live="polite" hidden></div>') && tj.includes('d.type === "team_typing"'));
 const sa = T.mentionScan("@all làm nhé", mem, []), sx = T.mentionScan("mail@allx @Lan", mem, []);
@@ -138,7 +163,7 @@ const css2 = read("console.css");
 check("CSS: typing strip, drop target, quote mark, mention, owner flag, pinned strip, job rows",
   [".tm-typing {", ".tm-composer.is-drop", ".tm-quote-ico {", ".tm-at-me {", ".tm-msg-asks .tm-bubble", ".tm-pinbar {",
     ".tm-side-body .tm-qrow .tm-actions { flex: 1 1 100%;"].every((x) => css2.includes(x)));
-const k192 = ["teams.typing_reply", "teams.typing_work", "teams.typing_more", "teams.hint_all", "teams.mention_all", "teams.asks_you",
+const k192 = ["teams.typing_reply", "teams.typing_work", "teams.typing_many", "teams.typing_unfold", "teams.typing_fold", "teams.hint_all", "teams.mention_all", "teams.asks_you",
   "teams.quote_open", "teams.pins_title", "teams.pins_note", "teams.pins_open", "teams.pins_close", "teams.owner_tags"];
 check("0.192.0 words vi/en, no em dash", k192.every((k) => vi[k] && en[k]) && !/[–—]/.test(k192.map((k) => vi[k] + en[k]).join("")),
   k192.filter((k) => !vi[k] || !en[k]).join(","));

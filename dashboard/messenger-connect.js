@@ -1,4 +1,4 @@
-/* Facebook Messenger card on the Connections page (0.311.0).
+/* Facebook Messenger card on the Apps page (0.311.0).
  *
  * The Messenger channel already answered a Page inbox; what owners got stuck on was the setup on Meta's side (user token
  * instead of Page token, short-lived token, webhook without the `messages` field, missing permissions). This card takes the
@@ -19,6 +19,8 @@
  * The server never sends a token back; the form fields are cleared after a submit. Render helpers are pure (tested with node). */
 (function () {
   "use strict";
+  // Key boxes: masked text, not type=password (style.css [data-secret]).
+  var SECRET = 'type="text" data-secret autocomplete="off" autocapitalize="off" spellcheck="false"';
 
   function tw(key, vars) {
     var s = (typeof window !== "undefined" && window.t) ? window.t(key, vars) : key;
@@ -62,7 +64,7 @@
   function guideUrl(which) {
     var vi = typeof window !== "undefined" && window.JavisI18n && window.JavisI18n.lang() === "vi";
     var g = GUIDE[which];
-    return "https://github.com/blogminhquy/javis-os/blob/main/docs/" + (vi ? g[0] : "en/" + g[1]);
+    return "https://git.javisos.com/javis-os/blob/docs/" + (vi ? g[0] : "en/" + g[1]);
   }
   function guideLink(which, key) {
     return '<a class="msc-guide" href="' + esc(guideUrl(which)) + '" target="_blank" rel="noopener">' + esc(tw(key)) + " ↗</a>";
@@ -108,38 +110,80 @@
     }).join("") + "</span>";
   }
 
+  function igLogo(size) {
+    var I = typeof window !== "undefined" && window.Icons;
+    return I && I.kenh ? I.kenh("instagram", { size: size }) : "";
+  }
   function pageLogo(size) {
     var I = typeof window !== "undefined" && window.Icons;
     return I && I.kenh ? I.kenh("facebook", { size: size }) : ic("message-circle");
   }
 
-  function accountHtml(a) {
+  // `pick`: draw the tick box of the bulk disconnect (only in the Pages dialog, when there are two or more).
+  function accountHtml(a, pick) {
     var bots = (a.bots || []);
     var botTxt = bots.length
       ? bots.map(function (b) { return esc(b.name) + (b.enabled ? "" : " (" + esc(tw("msc.bot_off")) + ")"); }).join(", ")
       : esc(tw("msc.no_bot"));
+    var name = a.page_name || a.label || a.page_id;
     return '<div class="lv-card msc-acc" data-id="' + esc(a.id) + '">'
-      + '<div class="lv-top"><div class="lv-name"><span class="lv-ic">' + pageLogo("20px") + "</span><b>"
-      + esc(a.page_name || a.label || a.page_id) + "</b></div></div>"
+      + '<div class="lv-top"><div class="lv-name">' + (pick ? pickBoxHtml(name) : "") + '<span class="lv-ic">' + pageLogo("20px")
+      + "</span><b>" + esc(name) + "</b></div></div>"
       + '<div class="lv-meta">Page ID ' + esc(a.page_id) + (a.app_id ? " · App ID " + esc(a.app_id) : "")
       + " · " + esc(tw("msc.bots")) + ": " + botTxt + "</div>"
       + '<div class="si-field msc-field msc-cmt-row"><label>' + esc(tw("msc.cmt_label")) + infoBtn() + "</label>"
       + infoBody(esc(tw("msc.cmt_how")))
       + commentSelect(a.comments || "inbox", "data-act-mode") + "</div>"
-      + igRowHtml(a.instagram || {})
-      + '<div class="lv-actions"><button class="s-btn-ghost" type="button" data-act="check">' + esc(tw("msc.check")) + "</button>"
-      + '<button class="s-btn-ghost" type="button" data-act="repair">' + esc(tw("msc.repair")) + "</button>"
-      + '<button class="s-btn-ghost" type="button" data-act="renew">' + esc(tw("msc.renew")) + "</button>"
-      + '<button class="s-btn-ghost msc-del" type="button" data-act="remove">' + esc(tw("msc.remove")) + "</button></div>"
+      + privateReplyHtml(a)
+      + igRowHtml(a.instagram || {}, true)
+      + '<div class="lv-actions msc-acts">' + actBtn("check", "msc.check", "circle-check") + actBtn("repair", "msc.repair", "wrench")
+      + actBtn("renew", "msc.renew", "key-round") + actBtn("remove", "msc.remove", "unplug", "msc-del") + "</div>"
       + '<div class="msc-slot"></div></div>';
   }
 
+  // Bulk disconnect (2026-12-15): a shop moving dozens of Pages to another Meta app, or starting over, had to press the
+  // red button and confirm once per Page. Each card gets a tick box; the bar above the list ticks every card the search
+  // shows and disconnects the ticked ones through the same per-account delete as the red button, one after another.
+  function pickBoxHtml(name) {
+    return '<label class="msc-tick"><input type="checkbox" data-pick aria-label="' + esc(tw("msc.bulk_pick", { page: name }))
+      + '"></label>';
+  }
+  function bulkBarHtml() {
+    return '<div class="msc-bulk"><label class="msc-bulk-all"><input type="checkbox" data-bulk-all> '
+      + esc(tw("msc.bulk_all")) + "</label>"
+      + '<button type="button" class="s-btn-ghost msc-bulk-rm" data-bulk-remove disabled>' + icon("unplug")
+      + ' <span class="msc-bulk-n">' + esc(tw("msc.bulk_remove", { n: 0 })) + "</span></button></div>";
+  }
+
+  // One card action as an icon button (owner, 2026-12-14: four worded buttons wrapped onto two rows on a phone and
+  // looked heavy). The name stays in title (hover) and aria-label (screen readers); what it did shows in the slot below.
+  function actBtn(act, key, iconName, cls) {
+    var label = esc(tw(key));
+    return '<button class="s-btn-ghost msc-ib' + (cls ? " " + cls : "") + '" type="button" data-act="' + act + '" title="'
+      + label + '" aria-label="' + label + '">' + icon(iconName) + "</button>";
+  }
+
+  // Whether the Page's bot may send a commenter one private message (2026-11-30, bot_private_reply on the server).
+  // Shown only while the bot answers comments: in the other modes there is no bot turn to send it.
+  function privateReplyHtml(a) {
+    if ((a.comments || "inbox") !== "reply") return "";
+    var on = !!a.private_reply;
+    return '<div class="si-field msc-field msc-pr-row"><label>' + esc(tw("msc.pr_label")) + infoBtn() + "</label>"
+      + infoBody(esc(tw("msc.pr_how")))
+      + '<select class="js-input msc-pr" data-act-pr="1">'
+      + '<option value="1"' + (on ? " selected" : "") + ">" + esc(tw("msc.pr_on")) + "</option>"
+      + '<option value="0"' + (on ? "" : " selected") + ">" + esc(tw("msc.pr_off")) + "</option></select></div>";
+  }
+
   // The Page's Instagram (0.447.0): on / off when one is connected, else how to connect it.
-  function igRowHtml(ig) {
+  // `canConnect`: a Page card, where "not linked" gets a button that opens the login with Instagram already highlighted.
+  function igRowHtml(ig, canConnect) {
     var I = typeof window !== "undefined" && window.Icons;
     var logoIg = I && I.kenh ? I.kenh("instagram", { size: "18px" }) : "";
     if (!ig.id) {
-      return '<div class="lv-meta msc-ig-none">' + logoIg + " " + esc(tw("msc.ig_none")) + infoBtn() + "</div>"
+      return '<div class="lv-meta msc-ig-none">' + logoIg + " " + esc(tw("msc.ig_none")) + infoBtn()
+        + (canConnect ? ' <button class="s-btn-ghost msc-ig-add" type="button" data-act="ig_connect">'
+          + esc(tw("msc.ig_connect")) + "</button>" : "") + "</div>"
         + infoBody(esc(tw("msc.ig_none_how")));
     }
     return '<div class="si-field msc-field msc-ig-row"><label>' + logoIg + " Instagram "
@@ -160,7 +204,7 @@
     var txt = FIELD_TEXT[key];
     return '<div class="si-field msc-field"><label>' + esc(tw(txt[0])) + infoBtn() + "</label>"
       + infoBody(esc(tw(txt[1])))
-      + '<input class="js-input" data-f="' + key + '" type="' + type + '" autocomplete="off" spellcheck="false"'
+      + '<input class="js-input" data-f="' + key + '" ' + (type === "password" ? SECRET : 'type="' + type + '" autocomplete="off" spellcheck="false"')
       + (ph ? ' placeholder="' + esc(ph) + '"' : "") + "></div>";
   }
 
@@ -180,8 +224,33 @@
       + '<button class="s-btn-ghost" type="button" data-copy="' + esc(value || "") + '">' + esc(tw("msc.copy")) + "</button></div></div>";
   }
 
+  // Apps a connected Page already uses, whose App secret the server kept (27/11/2026, owner: "tái sử dụng ... app ID
+  // của kết nối hiện tại ... để chọn thêm các fanpage khác"). One chip per app fills the App ID; the secret stays on the
+  // server, so adding a Page is just signing in again.
+  function savedAppsHtml(apps) {
+    if (!apps || !apps.length) return "";
+    return '<div class="msc-saved"><div class="lv-meta">' + esc(tw("msc.saved_apps")) + infoBtn() + "</div>"
+      + infoBody(esc(tw("msc.saved_apps_how")))
+      + '<div class="conn-accounts">' + apps.map(function (a) {
+        var pages = (a.pages || []).filter(Boolean).join(", ");
+        return '<button class="conn-chip" type="button" data-f-app="' + esc(a.app_id) + '" title="' + esc(pages) + '">'
+          + "App " + esc(a.app_id) + (pages ? " · " + esc(pages) : "") + "</button>";
+      }).join("") + "</div></div>";
+  }
+  function savedApp(apps, appId) {
+    return !!appId && (apps || []).some(function (a) { return a.app_id === appId; });
+  }
+
+  // One choice card of "what to connect": a radio with a logo, a name and one short line.
+  function modeHtml(value, on, logoHtml, titleKey, descKey) {
+    return '<label class="msc-mode"><input type="radio" name="msc-mode" value="' + value + '"' + (on ? " checked" : "") + ">"
+      + '<span class="msc-mode-ic">' + logoHtml + '</span><span class="msc-mode-t"><b>' + esc(tw(titleKey)) + "</b>"
+      + "<small>" + esc(tw(descKey)) + "</small></span></label>";
+  }
+
   function formHtml(setup, preset) {
     var https = setup && setup.https;
+    var ig = !!(preset && preset.ig);
     return '<div class="msc-form">'
       + '<div class="msc-form-head"><b>' + esc(tw("msc.form_head")) + "</b>" + infoBtn() + guideLink("full", "msc.guide") + "</div>"
       + infoBody(esc(tw("msc.form_how_login")))
@@ -193,28 +262,29 @@
       // itself; these are for setting it by hand in the Meta app when that fails, without leaving this card.
       + copyRow("msc.webhook", "msc.webhook_how", setup && setup.webhook_url)
       + copyRow("msc.verify", "msc.verify_how", setup && setup.verify_token)
+      + savedAppsHtml(setup && setup.apps)
       + '<div class="msc-grid">'
       + field("app_id", "text", "987654321098765")
       + field("app_secret", "password", "")
       + "</div>"
       + '<div class="si-field msc-field"><label>' + esc(tw("msc.cmt_label")) + infoBtn() + "</label>"
-      + infoBody(esc(tw("msc.cmt_how")))
+      + infoBody(esc(tw("msc.cmt_how")) + " " + esc(tw("msc.cmt_new_only")))
       + commentSelect("inbox", "data-f-cmt") + "</div>"
-      // 0.447.0: Instagram rides on the same login, only when ticked (a Meta app without the Instagram use case
-      // refuses the whole login over its permissions).
-      + '<label class="msc-ig-tick"><input type="checkbox" data-f-ig="1"> ' + esc(tw("msc.ig_tick")) + "</label>"
-      + infoBtn() + infoBody(esc(tw("msc.ig_tick_how")))
-      // Post and Page insights (issue 1439): read_insights only when ticked, for the same reason as Instagram. Its own
-      // line; it reuses the Instagram tick's look.
-      + '<div><label class="msc-ig-tick"><input type="checkbox" data-f-insights="1"> ' + esc(tw("msc.insights_tick")) + "</label>"
-      + infoBtn() + infoBody(esc(tw("msc.insights_tick_how"))) + "</div>"
-      + '<div class="lv-form-act"><button class="s-btn" type="button" data-f="login"' + (https ? "" : " disabled") + ">"
+      // What to connect, then ONE login button (2026-12-15, replacing the 29/11 "Instagram on every login"): a new Meta
+      // app has no Instagram permission yet, and asking for it made Facebook refuse the very first login with "Invalid
+      // Scopes" in its own tab. Two choice cards, Messenger (what every app has) picked by default; `preset.ig` (the
+      // "Connect Instagram" button on a Page card) picks the second. No Cancel button: the dialog has its X.
+      + '<div class="si-field msc-field"><label>' + esc(tw("msc.mode_label")) + infoBtn() + "</label>"
+      + infoBody(esc(tw("msc.scopes_how")))
+      + '<div class="msc-modes" role="radiogroup">'
+      + modeHtml("m", !ig, pageLogo("22px"), "msc.mode_m", "msc.mode_m_d")
+      + modeHtml("ig", ig, igLogo("22px"), "msc.mode_ig", "msc.mode_ig_d") + "</div></div>"
+      + '<button class="s-btn msc-login" type="button" data-f="login"' + (https ? "" : " disabled") + ">"
       + esc(tw("msc.login")) + "</button>"
-      + '<button class="s-btn-ghost" type="button" data-f="cancel">' + esc(tw("msc.cancel")) + "</button>"
-      + '<span class="lv-msg" role="status" data-f="login-msg"></span></div>'
+      + '<div class="lv-msg msc-login-msg" role="status" data-f="login-msg"></div>'
       + '<div class="msc-pick"></div>'
       // The 0.311.0 paste flow, kept for anyone who already has a token. Folded so the login is the obvious path.
-      + '<button class="s-btn-ghost msc-manual-toggle" type="button" data-f="manual">' + esc(tw("msc.manual")) + "</button>"
+      + '<button class="msc-link msc-manual-toggle" type="button" data-f="manual">' + esc(tw("msc.manual")) + "</button>"
       + '<div class="msc-manual" hidden>'
       + '<div class="msc-form-head"><b>' + esc(tw("msc.manual_head")) + "</b>" + infoBtn() + guideLink("steps", "msc.guide_steps") + "</div>"
       + infoBody(esc(tw("msc.form_how")))
@@ -231,13 +301,23 @@
   }
 
   // The Pages Facebook returned, to tick. Every Page starts ticked: most owners connect all of them.
-  function pickHtml(pages) {
+  // `focus`: the Page id a card's "Connect Instagram" came from. It is already connected, so without this it would come
+  // back unticked and the login would connect nothing (or another Page); it is ticked and the "pick more" note dropped.
+  function pickHtml(pages, focus) {
     if (!pages || !pages.length) return "";
+    focus = focus ? String(focus) : "";
+    var hasFocus = focus && pages.some(function (pg) { return String(pg.id) === focus; });
     return '<div class="msc-pick-list"><div class="msc-form-head"><b>' + esc(tw("msc.pick_head", { n: pages.length })) + "</b></div>"
+      // A Page this Javis already has comes back unticked and tagged, so signing in again to add one Page does not
+      // redo the others; ticking it anyway refreshes its token. When every Page is already connected, Facebook
+      // reused the earlier choice: say how to pick more.
+      + (!hasFocus && pages.every(function (pg) { return pg.connected; }) ? '<div class="lv-note">' + esc(tw("msc.pick_all_old")) + "</div>" : "")
       + pages.map(function (pg) {
-        return '<label class="msc-pick-row"><input type="checkbox" data-page="' + esc(pg.id) + '" checked>'
+        return '<label class="msc-pick-row"><input type="checkbox" data-page="' + esc(pg.id) + '"' + (!pg.connected || (hasFocus && String(pg.id) === focus) ? " checked" : "") + ">"
           + (pg.picture ? '<img class="msc-pick-pic" alt="" src="' + esc(pg.picture) + '">' : '<span class="msc-pick-pic">' + logo("20px") + "</span>")
-          + '<span class="msc-pick-name"><b>' + esc(pg.name || pg.id) + '</b><span class="lv-meta">Page ID ' + esc(pg.id)
+          + '<span class="msc-pick-name"><b>' + esc(pg.name || pg.id) + "</b>"
+          + (pg.connected ? ' <span class="cb-st-chip">' + esc(tw("msc.pick_connected")) + "</span>" : "")
+          + '<span class="lv-meta">Page ID ' + esc(pg.id)
           + (pg.ig_username ? " · Instagram @" + esc(pg.ig_username) : "") + "</span></span></label>";
       }).join("")
       + '<div class="lv-form-act"><button class="s-btn" type="button" data-f="finish">' + esc(tw("msc.finish")) + "</button>"
@@ -298,7 +378,7 @@
       + '<div class="si-field msc-field"><label>' + esc(tw("th.f_app_id")) + infoBtn() + "</label>" + infoBody(esc(tw("th.f_app_id_how")))
       + '<input class="js-input" data-th="app_id" type="text" autocomplete="off" spellcheck="false"></div>'
       + '<div class="si-field msc-field"><label>' + esc(tw("th.f_app_secret")) + "</label>"
-      + '<input class="js-input" data-th="app_secret" type="password" autocomplete="off" spellcheck="false"></div>'
+      + '<input class="js-input" data-th="app_secret" type="text" data-secret autocomplete="off" autocapitalize="off" spellcheck="false"></div>'
       + "</div>"
       + '<div class="si-field msc-field"><label>' + esc(tw("th.cmt_label")) + infoBtn() + "</label>" + infoBody(esc(tw("th.cmt_how")))
       + commentSelect("inbox", "data-th-cmt") + "</div>"
@@ -308,21 +388,21 @@
       + '<div class="msc-slot"></div></div>';
   }
 
-  function thAccHtml(a) {
+  function thAccHtml(a, pick) {
     var bots = (a.bots || []);
     var botTxt = bots.length
       ? bots.map(function (b) { return esc(b.name) + (b.enabled ? "" : " (" + esc(tw("msc.bot_off")) + ")"); }).join(", ")
       : esc(tw("msc.no_bot"));
     var I = typeof window !== "undefined" && window.Icons;
+    var name = a.username ? "@" + a.username : (a.label || a.user_id);
     return '<div class="lv-card msc-acc th-acc" data-id="' + esc(a.id) + '">'
-      + '<div class="lv-top"><div class="lv-name"><span class="lv-ic">' + (I && I.kenh ? I.kenh("threads", { size: "20px" }) : "")
-      + "</span><b>" + esc(a.username ? "@" + a.username : (a.label || a.user_id)) + "</b></div></div>"
+      + '<div class="lv-top"><div class="lv-name">' + (pick ? pickBoxHtml(name) : "") + '<span class="lv-ic">'
+      + (I && I.kenh ? I.kenh("threads", { size: "20px" }) : "") + "</span><b>" + esc(name) + "</b></div></div>"
       + '<div class="lv-meta">Threads · ' + esc(tw("msc.bots")) + ": " + botTxt + "</div>"
       + '<div class="si-field msc-field"><label>' + esc(tw("th.cmt_label")) + "</label>"
       + commentSelect(a.comments || "inbox", "data-th-mode") + "</div>"
-      + '<div class="lv-actions"><button class="s-btn-ghost" type="button" data-act="th_check">' + esc(tw("msc.check")) + "</button>"
-      + '<button class="s-btn-ghost" type="button" data-act="th_renew">' + esc(tw("th.relogin")) + "</button>"
-      + '<button class="s-btn-ghost msc-del" type="button" data-act="remove">' + esc(tw("msc.remove")) + "</button></div>"
+      + '<div class="lv-actions msc-acts">' + actBtn("th_check", "msc.check", "circle-check")
+      + actBtn("th_renew", "th.relogin", "refresh-cw") + actBtn("remove", "msc.remove", "unplug", "msc-del") + "</div>"
       + '<div class="msc-slot"></div></div>';
   }
 
@@ -389,7 +469,7 @@
       + '<div class="prov-status j-clamp2">' + esc(tw("msc.card_desc")) + "</div>"
       + infoBody(esc(tw("msc.intro"))) + "</div></div>"
       // The Pages open in a popup (owner, 28/10/2026, same as the bot cards on the Chatbot page): a shop can connect many
-      // Pages, and one full card each stretched the Connections page. The card keeps one compact row with the count.
+      // Pages, and one full card each stretched the Apps page. The card keeps one compact row with the count.
       + '<button type="button" class="cb-st msc-more" data-msc-pages aria-haspopup="dialog"><span class="cb-st-chips">'
       + chips + "</span>"
       + '<span class="cb-st-more">' + esc(tw("msc.view")) + " " + icon("chevron-right") + "</span></button>"
@@ -430,8 +510,19 @@
     var accounts = (setup && setup.accounts) || [];
     var threads = (thSetup && thSetup.accounts) || [];
     if (!M || (!accounts.length && !threads.length)) return;
-    var m = M.open(M.head(esc(tw("msc.pages_head", { n: accounts.length + threads.length })))
-      + '<div class="conn-form msc-list">' + accounts.map(accountHtml).join("") + threads.map(thAccHtml).join("") + "</div>", 680);
+    var total = accounts.length + threads.length;
+    var bulk = total > 1;
+    // Search box (owner, 2026-12-14): a shop with dozens of Pages could only scroll. It sits between the title and the
+    // list, outside the scrolling part, so it stays in view; a few Pages fit on screen and need none.
+    var m = M.open(M.head(esc(tw("msc.pages_head", { n: total })))
+      + (total > 4 ? '<input type="search" class="mp-filter msc-q" autocomplete="off" spellcheck="false" placeholder="'
+        + esc(tw("msc.search_ph")) + '" aria-label="' + esc(tw("msc.search_ph")) + '">' : "")
+      + (bulk ? bulkBarHtml() : "")
+      + '<div class="conn-form msc-list">' + accounts.map(function (a) { return accountHtml(a, bulk); }).join("")
+      + threads.map(function (a) { return thAccHtml(a, bulk); }).join("")
+      + '<div class="lv-meta msc-none" hidden>' + esc(tw("msc.search_none")) + "</div></div>", 680);
+    wireSearch(m, accounts.concat(threads));
+    wireBulk(m);
     m.querySelectorAll(".msc-acc").forEach(function (card) {
       card.querySelectorAll("[data-act]").forEach(function (btn) {
         btn.onclick = function () { act(card, card.dataset.id, btn.dataset.act); };
@@ -441,6 +532,13 @@
         var slot = card.querySelector(".msc-slot");
         var r = await api("/messenger/instagram", { account_id: card.dataset.id, on: igSel.value === "1" });
         slot.innerHTML = '<div class="lv-meta">' + esc(r.ok ? tw("msc.ig_saved") : (r.error || tw("msc.err_net"))) + "</div>";
+        if (r.ok) load();
+      };
+      var prSel = card.querySelector("[data-act-pr]");
+      if (prSel) prSel.onchange = async function () {
+        var slot = card.querySelector(".msc-slot");
+        var r = await api("/messenger/private-reply", { account_id: card.dataset.id, on: prSel.value === "1" });
+        slot.innerHTML = '<div class="lv-meta">' + esc(r.ok ? tw("msc.pr_saved") : (r.error || tw("msc.err_net"))) + "</div>";
         if (r.ok) load();
       };
       var thSel = card.querySelector("[data-th-mode]");
@@ -460,6 +558,42 @@
     });
   }
 
+  // Lowercase without Vietnamese marks, so "do choi" finds "Đồ Chơi".
+  function fold(v) {
+    v = String(v == null ? "" : v);
+    if (v.normalize) v = v.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    return v.replace(/[\u0110\u0111]/g, "d").toLowerCase();
+  }
+
+  // What a card is found by: its name, Page / app / Threads ids, Instagram username and the bots on it. Not the whole card
+  // text, or every card would match words of the comment-mode picker like "Hộp thư".
+  function searchText(a) {
+    var ig = a.instagram || {};
+    return fold([a.page_name, a.label, a.page_id, a.app_id, a.username, a.user_id, ig.username, ig.name,
+      (a.bots || []).map(function (b) { return b.name; }).join(" ")].join(" "));
+  }
+
+  function wireSearch(m, list) {
+    var q = m.querySelector(".msc-q");
+    if (!q) return;
+    var byId = {};
+    list.forEach(function (a) { byId[a.id] = searchText(a); });
+    var none = m.querySelector(".msc-none");
+    q.oninput = function () {
+      var words = fold(q.value).split(/\s+/).filter(Boolean), shown = 0;
+      m.querySelectorAll(".msc-acc").forEach(function (card) {
+        var text = byId[card.dataset.id] || "";
+        var hit = words.every(function (w) { return text.indexOf(w) >= 0; });
+        card.hidden = !hit;
+        if (hit) shown++;
+      });
+      if (none) none.hidden = shown > 0;
+      if (m._mscSync) m._mscSync();
+    };
+    // Typing straight away on a computer; a phone keyboard would cover half the list, so it waits for a tap there.
+    if (typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: fine)").matches) q.focus();
+  }
+
   function sleep(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
 
   function wireCopy(root) {
@@ -474,46 +608,58 @@
 
   // Log in with Facebook: open the tab first (a tab opened after an await is blocked as a popup), then point it at
   // Facebook once the server has checked the app credentials, then poll until the Pages come back.
-  async function login(form) {
+  // basic = "Connect Messenger": no Instagram, no insights, what every Meta app can grant. Not basic = "With Instagram".
+  async function login(form, basic) {
+    var gen = form._loginGen = (form._loginGen || 0) + 1;   // a newer login (Messenger only) retires this one's polling
     var msg = form.querySelector('[data-f="login-msg"]');
     var btn = form.querySelector('[data-f="login"]');
     var appId = (form.querySelector('[data-f="app_id"]').value || "").trim();
-    var secret = (form.querySelector('[data-f="app_secret"]').value || "").trim();
-    if (!appId || !secret) { msg.textContent = tw("msc.need_app"); return; }
+    // The box is emptied once a login starts; "Messenger only" right after reuses what was typed for that login.
+    var secret = (form.querySelector('[data-f="app_secret"]').value || "").trim() || (basic && form._lastSecret) || "";
+    if (!appId || (!secret && !savedApp(setup && setup.apps, appId))) { msg.textContent = tw("msc.need_app"); return; }
     var win = null;
     try { win = window.open("about:blank", "_blank"); } catch (e) { win = null; }
     btn.disabled = true;
     msg.textContent = tw("msc.working");
-    var igBox = form.querySelector("[data-f-ig]");
-    var insBox = form.querySelector("[data-f-insights]");
     var r = await api("/messenger/oauth/start", { app_id: appId, app_secret: secret, brain: brain(),
-      instagram: !!(igBox && igBox.checked), insights: !!(insBox && insBox.checked) });
+      instagram: !basic, insights: !basic });
     if (!r.ok) {
       btn.disabled = false;
       msg.textContent = r.error || tw("msc.err_net");
       if (win) try { win.close(); } catch (e) {}
       return;
     }
+    form._lastSecret = secret;
     form.querySelector('[data-f="app_secret"]').value = "";
     if (win) {
       try { win.location.href = r.url; } catch (e) { win = null; }
     }
+    // With Instagram, the permissions may be missing from the Meta app, and Facebook then shows "Invalid Scopes" in its
+    // own tab, which never reaches us. Say what that means right here, with the one-click way back to Messenger only.
     msg.innerHTML = esc(tw("msc.waiting")) + (win ? "" : ' <a href="' + esc(r.url) + '" target="_blank" rel="noopener">'
-      + esc(tw("msc.open_fb")) + "</a>");
+      + esc(tw("msc.open_fb")) + "</a>") + (basic ? "" : "<br>" + esc(tw("msc.waiting_scopes"))
+      + ' <button class="s-btn-ghost msc-basic" type="button" data-f="login-basic">' + esc(tw("msc.login_basic"))
+      + "</button>");
+    var basicBtn = msg.querySelector('[data-f="login-basic"]');
+    if (basicBtn) basicBtn.onclick = function () { login(form, true); };
     var until = Date.now() + 15 * 60 * 1000;
     while (Date.now() < until && form.isConnected) {
       await sleep(2000);
+      if (gen !== form._loginGen) return;
       var st = await api("/messenger/oauth/result?state=" + encodeURIComponent(r.state));
+      if (gen !== form._loginGen) return;   // "Messenger only" was clicked while this poll was in flight
       if (!st || st.status === "pending") continue;
+      form._lastSecret = "";   // the retry window is over: keep the App secret no longer than needed
       btn.disabled = false;
       if (st.status !== "ready") { msg.textContent = st.error || tw("msc.err_net"); return; }
       msg.textContent = tw("msc.signed_in");
       var pick = form.querySelector(".msc-pick");
-      pick.innerHTML = pickHtml(st.pages);
+      pick.innerHTML = pickHtml(st.pages, form._focusPage);
       var fin = pick.querySelector('[data-f="finish"]');
       if (fin) fin.onclick = function () { finish(form, r.state); };
       return;
     }
+    form._lastSecret = "";
     btn.disabled = false;
     if (form.isConnected) msg.textContent = tw("msc.expired");
   }
@@ -544,11 +690,26 @@
     if (!setup) await load();
     var m = M.open(M.head(esc(tw("msc.dialog_head"))) + '<div class="conn-form">' + formHtml(setup || {}, preset) + "</div>", 640);
     var form = m.querySelector(".msc-form");
+    form._focusPage = (preset && preset.focus_page) || "";
     wireCopy(form);
     if (preset && preset.page_id) form.querySelector('[data-f="page_id"]').value = preset.page_id;
-    if (preset && preset.app_id) form.querySelector('[data-f="app_id"]').value = preset.app_id;
-    form.querySelector('[data-f="cancel"]').onclick = function () { M.close(); };
-    form.querySelector('[data-f="login"]').onclick = function () { login(form); };
+    var apps = (setup && setup.apps) || [];
+    var idBox = form.querySelector('[data-f="app_id"]');
+    var secBox = form.querySelector('[data-f="app_secret"]');
+    // An empty App secret means "the one already saved" when the App ID is a saved app; the placeholder says so.
+    function syncSecret() {
+      secBox.placeholder = savedApp(apps, (idBox.value || "").trim()) ? tw("msc.secret_saved") : "";
+    }
+    idBox.value = (preset && preset.app_id) || (apps[0] && apps[0].app_id) || "";
+    idBox.oninput = syncSecret;
+    form.querySelectorAll("[data-f-app]").forEach(function (b) {
+      b.onclick = function () { idBox.value = b.getAttribute("data-f-app"); syncSecret(); };
+    });
+    syncSecret();
+    form.querySelector('[data-f="login"]').onclick = function () {
+      var pick = form.querySelector('input[name="msc-mode"]:checked');
+      login(form, !pick || pick.value !== "ig");
+    };
     form.querySelector('[data-f="manual"]').onclick = function () {
       var box = form.querySelector(".msc-manual");
       box.hidden = !box.hidden;
@@ -574,32 +735,108 @@
         + (r.repair_errors && r.repair_errors.length ? '<div class="lv-note">' + r.repair_errors.map(esc).join("<br>") + "</div>" : "");
       load();
     };
-    setTimeout(function () { try { form.querySelector('[data-f="app_id"]').focus(); } catch (e) {} }, 30);
+    // From a Page's "Connect Instagram": the app is filled in already, so bring the highlighted button into view instead.
+    setTimeout(function () {
+      try {
+        if (preset && preset.ig && idBox.value) form.querySelector(".msc-modes").scrollIntoView({ block: "center" });
+        else idBox.focus();
+      } catch (e) {}
+    }, 30);
   }
 
   // Disconnect a Page (0.446.0): the shared channel-account delete takes it off any bot, tells Meta to stop sending
   // its events, and removes it. Past conversations stay in the inbox.
-  async function removePage(card, id) {
+  function accountById(id) {
     var all = ((setup && setup.accounts) || []).concat((thSetup && thSetup.accounts) || []);
-    var a = all.filter(function (x) { return x.id === id; })[0] || {};
-    var name = a.page_name || (a.username ? "@" + a.username : "") || a.label || a.page_id || "";
-    var bots = (a.bots || []).map(function (b) { return b.name; }).filter(Boolean);
-    if (!window.confirm(tw(bots.length ? "msc.remove_q_bot" : "msc.remove_q", { page: name, bot: bots.join(", ") }))) return;
-    var slot = card.querySelector(".msc-slot");
-    slot.innerHTML = '<div class="lv-meta">' + esc(tw("msc.working")) + "</div>";
-    var r;
+    return all.filter(function (x) { return x.id === id; })[0] || {};
+  }
+  function accountName(a) {
+    return a.page_name || (a.username ? "@" + a.username : "") || a.label || a.page_id || a.user_id || "";
+  }
+  // The shared channel-account delete; `go_khoi_bot` takes the account off any bot first. Never throws.
+  async function deleteAccount(id) {
     try {
       var f = new FormData();
       f.append("go_khoi_bot", "1");
       var res = await fetch("/channels/accounts/" + encodeURIComponent(id) + "/delete", { method: "POST", body: f });
-      r = await res.json();
-    } catch (e) { r = { ok: false, error: tw("msc.err_net") }; }
-    if (!r || !r.ok) { slot.innerHTML = '<div class="lv-note">' + esc((r && r.error) || tw("msc.err_net")) + "</div>"; return; }
-    if (r.bot_tat) window.alert(tw("msc.removed_bot_off", { bot: r.bot_tat }));
+      return await res.json();
+    } catch (e) { return { ok: false, error: tw("msc.err_net") }; }
+  }
+  // After a removal: redraw the card, and keep the dialog open while anything is left in it.
+  async function afterRemove() {
     await load();
     var M = typeof window !== "undefined" && window.JavisConnModal;
     if (M) M.close();
     if (((setup && setup.accounts) || []).length || ((thSetup && thSetup.accounts) || []).length) openPages();
+  }
+
+  async function removePage(card, id) {
+    var a = accountById(id);
+    var name = accountName(a);
+    var bots = (a.bots || []).map(function (b) { return b.name; }).filter(Boolean);
+    if (!window.confirm(tw(bots.length ? "msc.remove_q_bot" : "msc.remove_q", { page: name, bot: bots.join(", ") }))) return;
+    var slot = card.querySelector(".msc-slot");
+    slot.innerHTML = '<div class="lv-meta">' + esc(tw("msc.working")) + "</div>";
+    var r = await deleteAccount(id);
+    if (!r || !r.ok) { slot.innerHTML = '<div class="lv-note">' + esc((r && r.error) || tw("msc.err_net")) + "</div>"; return; }
+    if (r.bot_tat) window.alert(tw("msc.removed_bot_off", { bot: r.bot_tat }));
+    await afterRemove();
+  }
+
+  // What one bulk run did, as the lines of the closing message. Pure, tested with node.
+  function bulkSummary(n, failed, botsOff) {
+    var lines = [tw("msc.bulk_done", { ok: n - failed.length, n: n })];
+    if (botsOff.length) lines.push(tw("msc.bulk_bots_off", { bots: botsOff.join(", ") }));
+    if (failed.length) lines.push(tw("msc.bulk_fail") + "\n" + failed.join("\n"));
+    return lines.join("\n\n");
+  }
+
+  // One at a time, not in parallel: each delete also tells Meta to stop sending the Page's events and restarts its bots.
+  async function removeMany(m, ids) {
+    if (!ids.length || !window.confirm(tw("msc.bulk_q", { n: ids.length }))) return;
+    m.querySelectorAll(".msc-bulk input, .msc-bulk button, [data-pick]").forEach(function (c) { c.disabled = true; });
+    var label = m.querySelector(".msc-bulk-n");
+    var failed = [], botsOff = [];
+    for (var i = 0; i < ids.length; i++) {
+      if (label) label.textContent = tw("msc.bulk_working", { i: i + 1, n: ids.length });
+      var name = accountName(accountById(ids[i])) || ids[i];
+      var r = await deleteAccount(ids[i]);
+      if (!r || !r.ok) failed.push(name + ": " + ((r && r.error) || tw("msc.err_net")));
+      else if (r.bot_tat && botsOff.indexOf(r.bot_tat) < 0) botsOff.push(r.bot_tat);
+    }
+    window.alert(bulkSummary(ids.length, failed, botsOff));
+    await afterRemove();
+  }
+
+  function wireBulk(m) {
+    var bar = m.querySelector(".msc-bulk");
+    if (!bar) return;
+    var allBox = bar.querySelector("[data-bulk-all]"), btn = bar.querySelector("[data-bulk-remove]");
+    var label = bar.querySelector(".msc-bulk-n");
+    function boxes() { return Array.prototype.slice.call(m.querySelectorAll("[data-pick]")); }
+    function shown(b) { var c = b.closest(".msc-acc"); return !!c && !c.hidden; }
+    // Only what the search shows counts: a tick on a card the search has hidden is never removed unseen.
+    function picked() { return boxes().filter(function (b) { return b.checked && shown(b); }); }
+    function sync() {
+      var n = picked().length;
+      var vis = boxes().filter(shown);
+      allBox.checked = vis.length > 0 && vis.every(function (b) { return b.checked; });
+      allBox.indeterminate = !allBox.checked && vis.some(function (b) { return b.checked; });
+      btn.disabled = !n;
+      label.textContent = tw("msc.bulk_remove", { n: n });
+    }
+    // "Select all" covers what the search shows, so "search an app ID, select all" picks just that app's Pages.
+    allBox.onchange = function () {
+      var on = allBox.checked;
+      boxes().filter(shown).forEach(function (b) { b.checked = on; });
+      sync();
+    };
+    boxes().forEach(function (b) { b.onchange = sync; });
+    btn.onclick = function () {
+      removeMany(m, picked().map(function (b) { return b.closest(".msc-acc").dataset.id; }));
+    };
+    m._mscSync = sync;
+    sync();
   }
 
   async function act(card, id, what) {
@@ -610,6 +847,11 @@
       sl.innerHTML = '<div class="lv-meta">' + esc(tw("msc.working")) + "</div>";
       var rc = await api("/threads/check", { account_id: id });
       sl.innerHTML = rc.ok ? summaryHtml(rc.check) + checklistHtml(rc.check) : '<div class="lv-note">' + esc(rc.error || tw("msc.err_net")) + "</div>";
+      return;
+    }
+    if (what === "ig_connect") {
+      var ai = accountById(id);
+      openForm({ app_id: ai.app_id, ig: true, focus_page: ai.page_id });
       return;
     }
     if (what === "renew") {
@@ -633,7 +875,8 @@
 
   var api_ = { mount: mount, openForm: openForm, catCard: catCard, groupHtml: groupHtml, checklistHtml: checklistHtml,
     summaryHtml: summaryHtml, accountHtml: accountHtml, formHtml: formHtml, addToConnCount: addToConnCount,
-    openPages: openPages, pickHtml: pickHtml, appsHtml: appsHtml, thFormHtml: thFormHtml, thAccHtml: thAccHtml, openThreadsForm: openThreadsForm, resultsHtml: resultsHtml, commentSelect: commentSelect, guideUrl: guideUrl, igRowHtml: igRowHtml };
+    openPages: openPages, pickHtml: pickHtml, appsHtml: appsHtml, thFormHtml: thFormHtml, thAccHtml: thAccHtml, openThreadsForm: openThreadsForm, resultsHtml: resultsHtml, commentSelect: commentSelect, guideUrl: guideUrl, igRowHtml: igRowHtml,
+    fold: fold, searchText: searchText, wireSearch: wireSearch, wireBulk: wireBulk, bulkBarHtml: bulkBarHtml, bulkSummary: bulkSummary };
   if (typeof window !== "undefined") window.JavisMessenger = api_;
   if (typeof module !== "undefined" && module.exports) module.exports = api_;
 })();

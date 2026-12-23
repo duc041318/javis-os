@@ -4,7 +4,7 @@
 
 Hướng dẫn này đi từng cú bấm, dành cho người làm lần đầu. Lần đầu mất khoảng 20 phút, chủ yếu là cài app trên trang Meta. Thêm Trang mới về sau chỉ vài cú bấm.
 
-> **Nối một lần, dùng cho cả ba việc:** bot trả lời tin nhắn, trả lời bình luận, và Javis đăng bài lên Fanpage (ngay khi bạn nhờ hoặc tự động theo lịch). Mọi thao tác trong Javis làm ở một chỗ: thẻ **Facebook Messenger** ở trang **Kết nối**. Nối xong, Fanpage tự có trong danh sách kênh của trang Chatbot, không phải thêm lại ở chỗ nào khác.
+> **Nối một lần, dùng cho cả ba việc:** bot trả lời tin nhắn, trả lời bình luận, và Javis đăng bài lên Fanpage (ngay khi bạn nhờ hoặc tự động theo lịch). Mọi thao tác trong Javis làm ở một chỗ: thẻ **Facebook Messenger** ở trang **Ứng dụng**. Nối xong, Fanpage tự có trong danh sách kênh của trang Chatbot, không phải thêm lại ở chỗ nào khác.
 
 Trước khi bắt đầu, bạn cần:
 
@@ -73,6 +73,12 @@ Vào **developers.facebook.com, Ứng dụng của tôi, chọn app của bạn,
   - `pages_manage_posts`: đăng bài, ảnh, video, sửa và xoá bài
 - Hộp hỏi "ảnh hưởng trường hợp sử dụng khác" thì bấm **Add**.
 
+**1.3. Thêm quyền số liệu và Instagram (để đọc like, bình luận, share, lượt lưu)**
+
+- Vẫn ở **Quản lý mọi thứ trên Trang**, **Tùy chỉnh**: bấm **Thêm** cho `read_insights` (số liệu bài viết và Trang).
+- Bấm **Thêm trường hợp sử dụng**, chọn trường hợp Instagram (**Manage messaging & content on Instagram**), **Lưu**, rồi **Tùy chỉnh** và **Thêm** đủ 4 quyền: `instagram_basic`, `instagram_manage_messages`, `instagram_manage_comments`, `instagram_manage_insights`.
+- Không dùng Instagram thì bỏ qua bước này, lúc đăng nhập bấm **Chỉ Messenger** (Phần 3).
+
 Kết quả đúng: các quyền đều hiện **Sẵn sàng thử nghiệm**. Thiếu quyền nào thì lúc đăng nhập Facebook sẽ báo lỗi "Invalid Scopes" kèm tên quyền đó.
 
 ---
@@ -81,7 +87,7 @@ Kết quả đúng: các quyền đều hiện **Sẵn sàng thử nghiệm**. T
 
 **2.1. Lấy hai địa chỉ từ Javis**
 
-- Mở Javis bằng tên miền HTTPS, vào trang **Kết nối**, thẻ **Facebook Messenger**, bấm **Kết nối**.
+- Mở Javis bằng tên miền HTTPS, vào trang **Ứng dụng**, thẻ **Facebook Messenger**, bấm **Kết nối**.
 - Form hiện sẵn hai dòng, mỗi dòng có nút **Chép**:
   - **Địa chỉ quay về**, dạng `https://<tên-miền-Javis-của-bạn>/messenger/oauth/callback`
   - **Link chính sách quyền riêng tư**, dạng `https://<tên-miền-Javis-của-bạn>/messenger/privacy`
@@ -140,7 +146,7 @@ Chưa có bot thì Javis chưa nhận tin, Hộp thư cũng trống.
 
 Một bot trực được nhiều kênh cùng lúc (nhiều Fanpage, cả Zalo), dùng chung một Agent và giờ trực. Mỗi bot trực tối đa **100 Fanpage** (Instagram đi kèm Trang nên tính chung), các kênh khác tối đa 20 tài khoản mỗi bot.
 
-**Đăng bài:** không cần cài thêm gì. Nhắn Javis kiểu "đăng bài này lên Fanpage kèm 3 ảnh" hoặc "8 giờ sáng mỗi ngày đăng một bài giới thiệu sản phẩm" là Javis dùng đúng kết nối này. Đăng và sửa bài là việc thật, công khai, nên chỉ chạy khi Javis ở mức Toàn quyền. Muốn đổi cách xử lý bình luận về sau: trang **Kết nối**, thẻ Facebook Messenger, **Xem chi tiết**, ô Bình luận Fanpage ở từng Trang.
+**Đăng bài:** không cần cài thêm gì. Nhắn Javis kiểu "đăng bài này lên Fanpage kèm 3 ảnh" hoặc "8 giờ sáng mỗi ngày đăng một bài giới thiệu sản phẩm" là Javis dùng đúng kết nối này. Đăng và sửa bài là việc thật, công khai, nên chỉ chạy khi Javis ở mức Toàn quyền. Muốn đổi cách xử lý bình luận về sau: trang **Ứng dụng**, thẻ Facebook Messenger, **Xem chi tiết**, ô Bình luận Fanpage ở từng Trang.
 
 ---
 
@@ -164,7 +170,20 @@ Theo tài liệu của Meta, app chỉ phục vụ Fanpage của chính bạn th
 - `pages_read_engagement`, `pages_read_user_content`, `pages_manage_engagement`
 - `pages_manage_metadata`
 
-Vào mục "Xét duyệt ứng dụng", **Yêu cầu cấp quyền**, mô tả cách dùng và quay video demo theo hướng dẫn của Meta. Trong lúc chờ, tin của khách vẫn vào Hộp thư để bạn trả lời tay từ Meta Business Suite.
+Vào mục "Xét duyệt ứng dụng", **Yêu cầu cấp quyền**, mô tả cách dùng và quay video demo theo hướng dẫn của Meta. Trong lúc chờ, bot có thể **không nhận được tin của khách thường**: Meta chỉ gửi về tin của người có vai trò trong app hoặc Page, cùng tin Page tự gửi đi. Khách vẫn nhắn được cho Page, bạn trả lời tay từ Meta Business Suite. Khi thấy Page nhắn cho từ 3 người trở lên mà không nhận được tin nào của họ trong 24 giờ, Javis tự hiện cảnh báo trên thẻ bot ở trang Chatbot; cảnh báo tự tắt khi tin của một khách thường về tới.
+
+**Mẫu hồ sơ cho `pages_messaging`** (viết bằng tiếng Anh, sửa tên Page cho đúng):
+
+> *How will this app use pages_messaging?* We use this permission only on our own Facebook Page, "<Tên Page>". When a customer sends the Page a message, our self-hosted assistant (Javis) receives it through the Messenger webhook, shows it in our team inbox and replies within the 24-hour standard messaging window, either automatically with answers about our products, prices and opening hours, or through a staff member who reviews the conversation. We never message people who have not written to the Page first, and we do not send promotional messages outside the 24-hour window.
+
+Video demo (1-2 phút, quay màn hình, không cần lồng tiếng):
+
+1. Mở Fanpage trên Messenger bằng một nick **không có vai trò** trong app, gửi một câu hỏi.
+2. Chuyển sang Javis, mở **Hộp thư**: tin của khách vừa hiện ra.
+3. Bot trả lời (hoặc nhân viên bấm trả lời trong Hộp thư).
+4. Quay lại Messenger của khách: câu trả lời đã tới.
+
+Nộp kèm **Xác minh doanh nghiệp** nếu Meta yêu cầu. Duyệt xong, quyền chuyển sang "Quyền truy cập nâng cao" và tin của mọi khách sẽ về Javis, không cần kết nối lại.
 
 ---
 
@@ -216,7 +235,7 @@ Xong quay lại thẻ Messenger, bấm **Kiểm tra** ở Trang đó.
 | Hiện tượng | Nguyên nhân | Cách xử lý |
 |---|---|---|
 | Facebook báo "URL bị chặn" khi đăng nhập | Chưa dán Địa chỉ quay về vào Facebook Login | Làm Phần 2.2, dán đúng từng ký tự |
-| Facebook báo "Invalid Scopes" kèm tên quyền | App chưa thêm quyền đó | Làm Phần 1, thêm đủ quyền rồi đăng nhập lại |
+| Facebook báo "Invalid Scopes" kèm tên quyền | App chưa thêm quyền đó | Làm Phần 1, thêm đủ quyền rồi đăng nhập lại. Quyền Instagram hoặc `read_insights` mà chưa kịp thêm thì bấm **Chỉ Messenger** |
 | Javis báo "App ID hoặc App secret không đúng" | Chép nhầm, hoặc lấy App secret của app khác | Chép lại cả hai ở Cài đặt ứng dụng, Thông tin cơ bản |
 | Javis báo tài khoản không quản lý Fanpage nào | Lúc đăng nhập chưa tick Trang | Đăng nhập Facebook lại, bấm Chỉnh sửa cài đặt, tick đúng Trang |
 | Đã nối nhưng khách nhắn bot im | Chưa gắn bot, hoặc app còn ở chế độ phát triển | Làm Phần 4 và Phần 5 |

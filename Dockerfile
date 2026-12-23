@@ -21,12 +21,12 @@ FROM python:3.12-slim
 # (Documentation / Quick start / Source). Trỏ về docs trên GitHub.
 LABEL org.opencontainers.image.title="Javis OS" \
       org.opencontainers.image.description="AI operating layer: chat + voice + second brain + tự động hoá, xây trên CLI của nhà cung cấp AI (Claude Code, ChatGPT/Codex)." \
-      org.opencontainers.image.url="https://github.com/blogminhquy/javis-os" \
-      org.opencontainers.image.source="https://github.com/blogminhquy/javis-os" \
-      org.opencontainers.image.documentation="https://github.com/blogminhquy/javis-os/blob/main/docs/README.md" \
+      org.opencontainers.image.url="https://git.javisos.com/javis-os" \
+      org.opencontainers.image.source="https://git.javisos.com/javis-os" \
+      org.opencontainers.image.documentation="https://git.javisos.com/javis-os/blob/docs/README.md" \
       org.opencontainers.image.licenses="MIT" \
-      com.hostinger.documentation="https://github.com/blogminhquy/javis-os/blob/main/docs/README.md" \
-      com.hostinger.quickstart="https://github.com/blogminhquy/javis-os/blob/main/QUICKSTART.md"
+      com.hostinger.documentation="https://git.javisos.com/javis-os/blob/docs/README.md" \
+      com.hostinger.quickstart="https://git.javisos.com/javis-os/blob/QUICKSTART.md"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -68,6 +68,14 @@ RUN if [ "$WITH_BROWSER_DEPS" = "1" ]; then \
         && rm -rf /var/lib/apt/lists/* /root/.npm; \
     fi
 
+WORKDIR /app
+
+# Layer-cached Python deps (copy requirements first so app changes don't re-pip). They sit BEFORE the Claude Code and
+# Codex layers (0.686.0): those CLIs ship a new version almost every day, and every layer after a changed one is
+# rebuilt and downloaded again, so a CLI bump used to drag the ~600 MB of Python packages along with it.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
 # The brain: Claude Code CLI, installed globally. Overridable build-arg.
 ARG CLAUDE_CLI_VERSION=latest
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}" \
@@ -100,14 +108,23 @@ RUN npm install -g @openai/codex@${CODEX_CLI_VERSION} && npm cache clean --force
 # docker/entrypoint.sh tự cài chúng lúc container khởi động (0.85.1), vào thư mục đã link sang
 # volume /data nên chỉ cài một lần. Tắt bằng JAVIS_AUTO_INSTALL_CLIS=0.
 
-WORKDIR /app
-
-# Layer-cached Python deps (copy requirements first so app changes don't re-pip).
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
 # App source.
 COPY . .
+
+# COPY keeps the build context's file modes. A host that clones with umask 077 hands over files only root can read
+# (`-rw-------`, `drwx------`), and once `USER javis` (uid 10001) takes over, tini cannot exec entrypoint.sh and the
+# container crash-loops (#2251). `a+rX` adds read, plus execute on directories and already-executable files only; it
+# grants no write, so the code tree stays root-owned and read-only for javis. Kept before compileall so the bytecode
+# files it writes come out readable too.
+RUN chmod -R a+rX /app && chmod 755 /app/docker/entrypoint.sh
+
+# Bytecode for server/, compiled once at build time (speed review 2026-11-23). PYTHONDONTWRITEBYTECODE=1 above and the
+# read-only /app mean the running server can never write a .pyc, so without this step every start recompiled all of
+# server/ (534 modules, a 36,000-line main.py): `import main` measured 20.4 s from source against 7.2 s with bytecode
+# on a 2 vCPU machine, about 13 s of "dashboard unreachable" on every restart and update. compileall writes the files
+# whatever PYTHONDONTWRITEBYTECODE says (that switch only stops the import system writing them). The step fails the
+# build on a syntax error, and tests/python/test_image_bytecode.py fails when the step goes missing.
+RUN python -m compileall -q server
 
 # Non-root runtime user. Code stays root-owned + read-only; state on volumes.
 RUN useradd -u 10001 -m -d /home/javis javis \
@@ -140,7 +157,10 @@ ENV JAVIS_HOST=0.0.0.0 \
 # `security_opt: [apparmor:unconfined]`) để bubblewrap khởi động được.
 ENV JAVIS_CODEX_SANDBOX=off
 
-# 0.267.0: the release workflow stamps where this image is published (ghcr.io/blogminhquy/javis-os). An image built
+# Compact idle Codex databases on the dedicated Compose volumes only.
+ENV JAVIS_CODEX_REBUILD=managed
+
+# 0.267.0: the release workflow stamps where this image is published (git.javisos.com/javis-os). An image built
 # somewhere else (a PC's `docker build`, then `docker save` / `docker load` onto a VPS) leaves it empty, and the Update
 # page then says that pulling cannot update it, instead of telling the owner to Redeploy (a user's VPS, 21/10/2026, ran
 # such an image and stayed on 0.206.0). Declared last so the stamp never invalidates the layers above.

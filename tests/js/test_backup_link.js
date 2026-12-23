@@ -26,7 +26,8 @@ check("repo synced through GitHub: linked", bl.phase({ repo_url: "https://github
 check("repo with a pasted token: linked even without GitHub",
   bl.phase({ repo_url: "https://github.com/a/b", token_source: "token" }, { connected: false }) === "linked");
 check("repo but no token from anywhere: lost", bl.phase({ repo_url: "https://github.com/a/b", token_source: "" }, { connected: false }) === "lost");
-check("missing answers do not throw", bl.phase(null, null) === "connect");
+// 22/11/2026: no GitHub answer is "could not check", not "connect" (tests/js/test_github_status_unknown.js).
+check("missing answers do not throw, and say the check failed", bl.phase(null, null) === "unknown");
 
 // ---- repo name ----
 check("GitHub URL shows owner/repo", bl.repoName("https://github.com/acme/javis-brain-backup") === "acme/javis-brain-backup");
@@ -37,9 +38,12 @@ check("GitHub repos link to their page", bl.repoWeb("https://github.com/acme/x.g
 check("other hosts get no link", bl.repoWeb("https://git.example.com/team/brain") === "");
 
 // ---- wiring ----
-check("index.html loads backup-link.js after github-connect.js",
-  html.indexOf("/static/backup-link.js") > html.indexOf("/static/github-connect.js") && html.indexOf("/static/backup-link.js") < html.indexOf("/static/console.js"));
-check("the Connect button opens the same dialog as the Connections page", /JavisGithubRepos\.connect\(\)/.test(js) && /connect: connect/.test(ghJs));
+// 2026-12-13: backup-link.js left the start-up code. Only the Self-learning page draws it, so it loads with the lazy
+// group "learn" and that page waits for the group (the place of the tag used to be pinned here).
+check("backup-link.js loads with the Self-learning page, not when the app opens",
+  /"learn": \[\s*"\/static\/backup-link\.js\?v=\d+"\s*\]/.test(html) && !/<script src="\/static\/backup-link\.js/.test(html)
+  && /learn: \["learn"\]/.test(consoleJs));
+check("the Connect button opens the same dialog as the Apps page", /JavisGithubRepos\.connect\(\)/.test(js) && /connect: connect/.test(ghJs));
 check("a sign-in anywhere tells the backup box", (ghJs.match(/announceConnected\(\)/g) || []).length >= 3 && /javis:github-connected/.test(consoleJs));
 check("console.js mounts the box", /JavisBackupLink\.mount\(/.test(consoleJs) && /id="bkLink"/.test(consoleJs));
 check("a fresh link syncs right away", /onLinked:[^\n]*bkSyncNow/.test(consoleJs));

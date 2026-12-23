@@ -194,6 +194,62 @@ w.NO_CI_GRACE_S = 180
 check("no CI: ready for a person, never merged by Javis", S().get("c5", "acme/noci")["integ"] == "ready"
       and not fake.pulls["acme/noci"][0]["merged"])
 
+# ---- #2143: a person's merge of a draft PR on a repo with no CI, and the retry after GitHub refused it ----
+def no_ci_row(chat, repo, text):
+    wt_ = setup(chat, repo)
+    r_ = push_change(chat, repo, wt_, "src/a.py", text)
+    w.NO_CI_GRACE_S = 0
+    run(w.tick())
+    w.NO_CI_GRACE_S = 180
+    return wt_, S().get(chat, repo)
+
+
+merge_puts = lambda repo, n: [c for c in fake.calls if c[0] == "PUT" and c[1] == f"/repos/{repo}/pulls/{n}/merge"]  # noqa: E731
+wt10, r = no_ci_row("c10", "acme/draft", "a = 10\n")
+pr10 = fake.pulls["acme/draft"][0]
+check("no CI: the PR stays a draft, ready for a person", r["integ"] == "ready" and r["ci"] == "no_ci" and pr10["draft"])
+out = run(w.merge_by_person("c10", "acme/draft"))
+check("a person's Merge marks the draft ready on the same head, then merges",
+      out["row"]["integ"] == "merged" and pr10["merged"] and not pr10["draft"])
+
+wt11, r = no_ci_row("c11", "acme/stuck", "a = 11\n")
+pr11 = fake.pulls["acme/stuck"][0]
+fake.ready_status = 403             # the token may not mark it ready: GitHub refuses to merge the draft
+out = run(w.merge_by_person("c11", "acme/stuck"))
+check("a draft GitHub refuses to merge ends in merge_failed, not merged",
+      out["row"]["integ"] == "merge_failed" and not pr11["merged"] and "draft" in out["row"]["stuck_reason"])
+calls = len(merge_puts("acme/stuck", r["pr_number"]))
+out = run(w.review_skip("c11", "acme/stuck"))
+check("a retry while the PR is still a draft does not merge it",
+      out["row"]["integ"] == "merge_failed" and not pr11["merged"] and len(merge_puts("acme/stuck", r["pr_number"])) > calls)
+fake.ready_status = None
+pr11["draft"] = False               # a person marked it ready on GitHub; the head is the same
+for _ in range(2):
+    run(w.tick())
+check("the watcher never merges it on its own: no CI stays a person's call",
+      S().get("c11", "acme/stuck")["integ"] == "merge_failed" and not pr11["merged"])
+n_posted = len(posted)
+out = run(w.review_skip("c11", "acme/stuck"))
+check("approving the merge again after merge_failed merges the PR on the same head",
+      out["row"]["integ"] == "merged" and pr11["merged"] and out["row"]["head_sha"] == r["head_sha"])
+check("a retry with no findings does not claim findings were skipped",
+      not any("phát hiện" in t or "findings" in t for _, t, _ in posted[n_posted:]))
+
+wt12, r = no_ci_row("c12", "acme/moved", "a = 12\n")
+pr12 = fake.pulls["acme/moved"][0]
+fake.ready_status = 403
+run(w.merge_by_person("c12", "acme/moved"))
+fake.ready_status = None
+check("set-up: the first merge was refused", S().get("c12", "acme/moved")["integ"] == "merge_failed")
+pr12["draft"] = False
+(wt12 / "src/a.py").write_text("a = 13\n", encoding="utf-8")
+git(["commit", "-qam", "newer"], wt12)
+git(["push", "-q", "origin", f"HEAD:{r['branch']}"], wt12)
+out = run(w.review_skip("c12", "acme/moved"))
+check("a retry after the head moved goes back to CI on the new head instead of merging",
+      out["row"]["integ"] == "pr_open" and out["row"]["ci"] == "pending" and not pr12["merged"]
+      and out["row"]["head_sha"] == fake.branch_sha("acme/moved", r["branch"]) != r["head_sha"])
+
 # ---- merge method not allowed: next allowed one ----
 wt6 = setup("c6", "acme/meth")
 fake.repos["acme/meth"]["disallowed_methods"] = ["squash"]
@@ -262,6 +318,41 @@ check("tool cancel drops it", "Đã bỏ" in plug._chay({"op": "cancel", "chat_i
       and w.session_state("c3")["queue"] == [])
 check("tool refuses outside a web chat", plug._chay({"op": "status"}, Ctx()).startswith("ERROR"))
 check("a next job needs an attached repo", plug._chay({"op": "next", "chat_id": "web:nope", "text": "x"}, Ctx()).startswith("ERROR"))
+
+# ---- who may call the acting ops (2026-12-23): the owner's own live chat, nobody else ----
+import mcp_hub       # noqa: E402
+import turn_context  # noqa: E402
+
+
+def as_turn(turn, args):
+    tok = turn_context.bind(turn)
+    try:
+        return plug._chay(args, Ctx())
+    finally:
+        turn_context.reset(tok)
+
+
+OWNER = {"kenh": "dashboard", "la_chu": True, "session_id": "c3"}
+for label, turn in (("a background job", dict(OWNER, kenh="", session_id="", job="loop:x")),
+                    ("a turn that is not the owner's", dict(OWNER, la_chu=False))):
+    for op in plug.OWNER_OPS:
+        check(f"{label} is refused op={op}", as_turn(turn, {"op": op, "chat_id": "web:c3", "text": "x"}) == plug.NOT_OWNER)
+    check(f"{label} may still read the state", "acme/off" in as_turn(turn, {"op": "status", "chat_id": "web:c3"}))
+import memory_control
+in_brain = type("Ctx", (), {"vault_root": BRAIN})()
+with memory_control.background_writer(BRAIN):
+    check("a call that names no turn is refused while a background job runs in the brain",
+          plug._chay({"op": "next", "chat_id": "web:c3", "text": "x"}, in_brain) == plug.BUSY)
+    check("it may still read the state", "acme/off" in plug._chay({"op": "status", "chat_id": "web:c3"}, in_brain))
+check("a refused call queued nothing", w.session_state("c3")["queue"] == [])
+check("the owner's own chat still queues a next job", "Đã xếp" in as_turn(OWNER, {"op": "next", "text": "Viết tài liệu"}))
+check("cancel it", "Đã bỏ" in as_turn(OWNER, {"op": "cancel", "id": w.session_state("c3")["queue"][0]["id"]}))
+as_turn(OWNER, {"op": "next", "chat_id": "web:cb", "text": "Việc của khung khác"})
+check("a dashboard turn acts on its own chat, whatever id the model passed",
+      w.session_state("cb")["queue"] == [] and len(w.session_state("c3")["queue"]) == 1)
+as_turn(OWNER, {"op": "cancel", "id": w.session_state("c3")["queue"][0]["id"]})
+check("a customer bot never sees the tool", "javis_github" in mcp_hub.OWNER_ONLY_TOOLS
+      and "javis_github" in mcp_hub.hidden_tools("nhan-vien"))
 
 # ---- a PR merged while Javis could not reach GitHub keeps the CI mark it had: merged still means merged ----
 # Real case 2026-11-07 (PR #1120): the token dropped while CI ran, a person merged, Javis saw the merge after

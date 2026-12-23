@@ -32,8 +32,8 @@ Rất nhiều lỗi biến mất sau một trong hai việc này, nên thử tr�
 | Ảnh trong hội thoại cũ hiện ô xám **Ảnh đã hết hạn** | Đúng thiết kế: `attachments/` và `inbox/` là vùng cache, file quá 30 ngày (hoặc khi vượt trần 300MB) bị dọn. Xem mục "Ảnh và file cũ biến mất" bên dưới để biết cách giữ lại hoặc tắt hẳn. |
 | Voice / micro không bật được | Trình duyệt chỉ cấp quyền micro trên **HTTPS** (hoặc localhost). Mở qua `http://<ip>:7777` sẽ luôn bị chặn. Dùng URL `https://` (Hostinger `*.hstgr.cloud`, Cloudflare Tunnel, hoặc tên miền riêng có SSL). Xem [Thương hiệu & tên miền riêng](15-thuong-hieu-ten-mien.md). |
 | Cập nhật trong app xong mà **phiên bản không đổi** | Đợi thêm; nếu vẫn báo bản cũ, kiểm tra log cập nhật: `update.log` trong thư mục state (`server/update.log` khi chạy local, `/data/state/update.log` trên Docker), hoặc `docker compose logs`. |
-| **`javis` báo 401** hoặc "token không hợp lệ" | Token sai hoặc đã bị thu hồi. Tạo cái mới ở **Tích hợp > Token API** rồi `javis login <địa-chỉ>` lại. Xem [Javis CLI](24-cli-terminal.md). |
-| **`javis task add` / `javis brain ls` báo 403** | Token của bạn là loại **chỉ chat**. Những lệnh này cần token **toàn quyền** - tạo thêm một cái ở Tích hợp > Token API. |
+| **`javis` báo 401** hoặc "token không hợp lệ" | Token sai hoặc đã bị thu hồi. Tạo cái mới ở **Webhook & API > Token API** rồi `javis login <địa-chỉ>` lại. Xem [Javis CLI](24-cli-terminal.md). |
+| **`javis task add` / `javis brain ls` báo 403** | Token của bạn là loại **chỉ chat**. Những lệnh này cần token **toàn quyền** - tạo thêm một cái ở Webhook & API > Token API. |
 | **`javis up` báo không thấy bản cài Javis** | Đúng như nó nói: gói CLI KHÔNG chứa server bên trong. Đặt `JAVIS_HOME` trỏ tới thư mục Javis, chạy lệnh từ trong thư mục đó, hoặc `javis login <địa-chỉ>` để nối tới một Javis đang chạy nơi khác. |
 
 Các mục dưới đây giải thích chi tiết hơn từng dòng trong bảng.
@@ -81,8 +81,12 @@ Chi tiết bảo mật và cách đặt mật khẩu xem [Bảo mật & tài kho
 Khi bạn chạy engine Claude, Javis chạy Claude Code bằng một **token dài hạn** lấy từ thẻ Claude Code: kết nối 1 lần là dùng được 1 năm, giữ qua mọi restart/update, và không bị đăng xuất giữa chừng. Nếu Javis không trả lời hoặc báo chưa đăng nhập:
 
 1. **Cách trong giao diện:** mở **Models** (nhóm **Kết nối** trên thanh nav trái). Ở thẻ Claude Code, dòng trạng thái sẽ hiện **○ Chưa đăng nhập**. Bấm **Kết nối Claude**, app hiện một link; mở link để đăng nhập claude.ai; nếu trang hiện một mã code thì dán vào ô rồi bấm **Xác nhận mã** (máy có trình duyệt có thể không hiện mã, thẻ tự xong sau vài giây). Khi xong, trạng thái đổi thành **● Đã kết nối**. Có nút **↻ Kiểm tra lại** để làm mới trạng thái.
-2. **Dán token làm ở nơi khác:** chạy `claude setup-token` trên một máy bất kỳ (trên Windows bắt buộc làm cách này), rồi ở thẻ Claude Code bấm **Dán token**, dán token (bắt đầu bằng `sk-ant-oat01-`) và bấm **Lưu token**.
+2. **Dán token làm ở nơi khác:** chạy `claude setup-token` trên một máy bất kỳ (Windows: muốn có token dài hạn thì làm cách này, trong PowerShell), rồi ở thẻ Claude Code bấm **Dán token**, dán token (bắt đầu bằng `sk-ant-oat01-`) và bấm **Lưu token**.
 3. **Đường lui bằng lệnh:** chạy `claude auth login --claudeai` một lần (trên Docker thì chạy trong **App terminal**), mở link, dán code. Đây là kiểu đăng nhập cũ, có thể hết hạn giữa chừng.
+
+**Bấm Kết nối Claude mà báo "Máy này không chạy được bước lấy token tự động"** (máy Windows, bản trước 30/11/2026): cập nhật Javis. Từ bản sửa, trên Windows nút này đăng nhập claude.ai đầy đủ thay vì chạy `setup-token`.
+
+**Thẻ hiện "Claude Code bản ... đã cũ"**, hoặc đăng nhập mãi không xong dù đã dán đúng mã: Claude Code trên máy cũ hơn 2.1.126. Bấm **Kết nối Claude**, Javis tự cập nhật rồi mới đưa link (1 đến 2 phút). Nếu thẻ báo không cập nhật được, mở terminal trên máy chạy Javis (Windows: PowerShell), gõ `claude update` (cài bằng npm thì `npm install -g @anthropic-ai/claude-code@latest`), xong bấm lại **Kết nối Claude**. Bản Docker: cập nhật Javis.
 
 Máy còn chạy bằng kiểu đăng nhập cũ thì thẻ hiện nút **Chuyển sang token dài hạn**: bấm vào để khỏi bị dừng giữa chừng. Javis lưu token (đã mã hoá) trong cài đặt của chính nó nên không mất khi update. Xem thêm [Models & engine](10-models-va-engine.md).
 
@@ -148,9 +152,9 @@ Hết ba lần vẫn hỏng thì Javis báo nguyên văn lỗi của nhà cung c
 
 Có vài nơi xem "nhật ký" tùy loại thông tin:
 
-1. **Nhật ký Javis tự chạy nền**: mở nhóm **Việc** ở thanh nav trái, chọn **Việc định kỳ**, kéo xuống mục **Nhật ký gần đây**. Đây là nơi ghi lại các lượt Javis tự thức làm nhiệm vụ, lọc được theo từng loop. Xem [Việc định kỳ & Nhắc hẹn](08-viec-dinh-ky.md).
+1. **Nhật ký Javis tự chạy nền**: mở nhóm **Làm việc** ở thanh nav trái, chọn **Việc định kỳ**, kéo xuống mục **Nhật ký gần đây**. Đây là nơi ghi lại các lượt Javis tự thức làm nhiệm vụ, lọc được theo từng loop. Xem [Việc định kỳ & Nhắc hẹn](08-viec-dinh-ky.md).
 2. **Nhật ký tự học**: trang **Tự học** (nhóm **Bộ não**) có hai khung riêng là **Javis đã tự học gì (commit gần nhất)** và **Nhật ký học**. Xem [Tự học](22-tu-hoc.md).
-3. **Trang Cập nhật** (nhóm **Hệ thống**, tiêu đề trang là **Nhật ký cập nhật**): đây là nơi xem phiên bản đang chạy và lịch sử tính năng mới theo từng bản. Không còn trang "Logs" hay "Nhật ký hoạt động" riêng nào nữa; mục `logs` trên rail chính là trang này.
+3. **Trang Cập nhật** (nhóm **Hệ thống**): đây là nơi xem phiên bản đang chạy và lịch sử tính năng mới theo từng bản. Không còn trang "Logs" hay "Nhật ký hoạt động" riêng nào nữa; mục `logs` trên rail chính là trang này.
 4. **Log kỹ thuật của server** (khi cần soi lỗi sâu):
    - Windows chạy ngầm bằng `start-javis.vbs`: log ghi ở `server\javis.log`.
    - Docker / VPS: `docker compose logs javis` (thêm `-f` để xem trực tiếp: `docker compose logs -f`).
@@ -169,13 +173,15 @@ Mở **Hệ thống → Cài đặt → Cập nhật**; thẻ **Javis OS** hiệ
 
 Bản cài trực tiếp trên máy (Windows, Linux, macOS) luôn tự cập nhật được. Bản Docker chỉ tự cập nhật tại chỗ khi container **Watchtower** đang chạy.
 
-Từ 0.55.56 Watchtower **đi kèm sẵn** trong cả compose VPS lẫn compose Hostinger, nên cài mới là có nút. Còn thiếu nút nghĩa là stack đang chạy bằng file compose cũ: trước đó Watchtower nằm trong `profiles: ["update"]` (lệnh `docker compose up -d` không bật nó) và stack Hostinger thì không kèm nó. Cách ra là lấy compose mới rồi dựng lại - VPS chạy `curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml` rồi `docker compose up -d --pull always`, Hostinger bấm **Redeploy** trong Docker Manager. Chưa muốn đổi file thì bật riêng bằng `docker compose --profile update up -d`. Khung Cập nhật tự nói máy bạn rơi vào trường hợp nào.
+Từ 0.55.56 Watchtower **đi kèm sẵn** trong cả compose VPS lẫn compose Hostinger, nên cài mới là có nút. Còn thiếu nút nghĩa là stack đang chạy bằng file compose cũ: trước đó Watchtower nằm trong `profiles: ["update"]` (lệnh `docker compose up -d` không bật nó) và stack Hostinger thì không kèm nó. Cách ra là lấy compose mới rồi dựng lại - VPS chạy `curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml` rồi `docker compose up -d --pull always`, Hostinger bấm **Redeploy** trong Docker Manager. Chưa muốn đổi file thì bật riêng bằng `docker compose --profile update up -d`. Khung Cập nhật tự nói máy bạn rơi vào trường hợp nào.
 
 **Muốn khỏi bấm nút, để Javis tự cập nhật**: thêm `JAVIS_AUTO_UPDATE=true` vào `.env` (Hostinger: ô Environment) rồi dựng lại stack. Mặc định tắt, vì tự cập nhật nghĩa là app tự khởi động lại bất cứ lúc nào có bản mới, cắt ngang việc nền đang chạy. Chu kỳ mặc định 24 giờ, đổi bằng `JAVIS_AUTO_UPDATE_INTERVAL` (giây).
 
 **Stack báo "Partially running" sau khi cập nhật compose**: gần như luôn là container `<tên>-watchtower` không đụng được Docker socket của host (Hostinger từng dính đúng lỗi này). App Javis KHÔNG bị ảnh hưởng - nó là container riêng, vẫn chạy bình thường; chỉ là nút "Cập nhật ngay" không dùng được và bạn quay lại cách Redeploy. Xem lý do thật trong log: `docker logs javis-watchtower`.
 
 **Cập nhật xong thì tên miền báo 404 và container Javis biến mất khỏi Docker**: Watchtower dừng Javis, xoá container cũ, rồi mới dựng bản mới. Trên VPS ổ đĩa chậm, bước xoá có thể chạy quá hạn giờ của Watchtower (log `javis-watchtower` có dòng `Failed to remove container ... context deadline exceeded`): Watchtower bỏ dở, không dựng bản mới, còn Docker vẫn xoá xong container cũ. Từ bản có container `javis-guard`, chuyện này tự lành: thấy Javis biến mất hay bị dừng giữa chừng quá 2 phút là `javis-guard` dựng lại (lên đúng bản mới) hoặc bật lại, xem nó làm gì bằng `docker logs javis-guard`. Máy chưa có `javis-guard` thì bấm **Redeploy** (VPS: lấy compose mới như trên rồi `docker compose up -d --pull always`) một lần là Javis lên lại, kèm luôn `javis-guard` cho các lần sau. Dữ liệu nằm trong volume nên không mất.
+
+**Container vẫn chạy nhưng Docker báo `unhealthy`, web không phản hồi**: server Javis bị treo (tiến trình còn sống nhưng không trả lời, kể cả lệnh dừng). Docker không tự khởi động lại container unhealthy. Từ bản này `javis-guard` lo việc đó: unhealthy liên tục 2 phút là nó khởi động lại Javis (tối đa một lần mỗi 15 phút để không lặp vô hạn), xem bằng `docker logs javis-guard`. Bản guard nằm trong file compose, nên máy cài từ trước cần **Redeploy** với compose mới một lần (VPS: `docker compose up -d --pull always` sau khi lấy file mới). Chưa có guard mới thì `docker restart javis` là lên lại.
 
 **Gõ lệnh compose mà báo `not found`** - ba kiểu, ba nguyên nhân khác hẳn:
 

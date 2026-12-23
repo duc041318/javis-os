@@ -321,25 +321,43 @@ def _instr_path() -> Path:
     return Path(STATE_DIR) / _INSTR_FILE
 
 
-def _instr_threads() -> List[str]:
+def _instr_digest(text: str) -> str:
+    import hashlib
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()[:16]
+
+
+def _instr_entries() -> List[list]:
+    """[[thread id, digest of its thread/start instructions]]. A bare id is an entry written before the digest was
+    kept (digest "")."""
     try:
         data = json.loads(_instr_path().read_text(encoding="utf-8"))
-        return [str(x) for x in data] if isinstance(data, list) else []
     except Exception:
         return []
+    out = []
+    for x in data if isinstance(data, list) else []:
+        if isinstance(x, str):
+            out.append([x, ""])
+        elif isinstance(x, list) and len(x) == 2 and all(isinstance(v, str) for v in x):
+            out.append(list(x))
+    return out
 
 
-def mark_instructions(thread_id: str) -> None:
-    """This thread got the system prompt as developerInstructions at thread/start (0.382.0)."""
+def _instr_threads() -> List[str]:
+    return [t for t, _ in _instr_entries()]
+
+
+def mark_instructions(thread_id: str, instructions: str = "") -> None:
+    """This thread got the system prompt as developerInstructions at thread/start (0.382.0), with the digest of that
+    text, so a later turn can tell when the prompt it has to follow is no longer the one the thread carries."""
     if not thread_id:
         return
     with _instr_lock:
-        ids = [t for t in _instr_threads() if t != thread_id] + [thread_id]
+        rows = [r for r in _instr_entries() if r[0] != thread_id] + [[thread_id, _instr_digest(instructions)]]
         try:
             p = _instr_path()
             p.parent.mkdir(parents=True, exist_ok=True)
             tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(ids[-_INSTR_MAX:]), encoding="utf-8")
+            tmp.write_text(json.dumps(rows[-_INSTR_MAX:]), encoding="utf-8")
             os.replace(tmp, p)
         except Exception as e:  # noqa: BLE001 - worst case the next turn sends the prompt again, as before
             print(f"[codex steer] cannot record instructions of {thread_id}: {e}", file=sys.stderr)
@@ -349,6 +367,31 @@ def carries_instructions(thread_id: str) -> bool:
     """False for a thread an older Javis or `codex exec` opened: its rules are only in its first message, which
     Codex's own compaction may summarise away, so such a thread keeps getting them in front of every message."""
     return bool(thread_id) and thread_id in _instr_threads()
+
+
+def carries_current_instructions(thread_id: str, part: str) -> bool:
+    """True when the thread was opened with exactly this part of the instructions (see `CodexCLI.refresh_instructions`).
+
+    Issue #2468: thread/resume and a warm turn/start send no instructions, so a thread follows the prompt of its first
+    turn. A bot's prompt is rebuilt every turn (its Agent file, the rules the owner taught in the inbox, the documents
+    looked up for this question, the owner's order for this reply), and a Full-access bot on the ChatGPT plan kept
+    answering by its first turn's rules: a rule added afterwards never reached it. An entry from before the digest was
+    kept counts as different."""
+    if not thread_id:
+        return False
+    want = _instr_digest(part)
+    return any(t == thread_id and d == want for t, d in _instr_entries())
+
+
+def _refresh_part(cli) -> str:
+    """The part of the instructions that has to follow each turn of a resumed thread, "" for none (the owner's chats:
+    their prompt carries the clock, so comparing it whole would resend it on every turn)."""
+    return str(getattr(cli, "refresh_instructions", "") or "").strip()
+
+
+# In front of the message when the thread carries other instructions than this turn's (issue #2468).
+_INSTR_CHANGED = ("[Your role and rules as they stand now. They replace the role and rules this conversation started "
+                  "with: wherever the two differ, follow these.]\n")
 
 
 def _stat(p) -> str:
@@ -424,11 +467,14 @@ def _spawn(args: List[str], cwd: str, acct_home, tag: str = ""):
     env = cc.codex_env(acct_home)
     if tag:
         env = cc._mark_env(env, tag)    # what its commands leave running is adopted (tien_trinh_nen.ENV_MARK)
-    return subprocess.Popen(
-        args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, text=True,
+    import codex_rebuild
+    proc = codex_rebuild.launch(
+        subprocess.Popen, args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, text=True,
         encoding="utf-8", errors="replace", bufsize=1,
         creationflags=(subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0),
         start_new_session=(os.name != "nt"), env=env)
+    cc._yield_cpu(proc)
+    return proc
 
 
 async def run(cli, prompt: str) -> AsyncIterator[dict]:
@@ -448,8 +494,11 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
         tien_trinh_nen.note_mark(cli.tag, tien_trinh_nen.mark_for(cli.tag))
     except Exception:  # noqa: BLE001
         pass
-    if cli.session_id and cli.instructions and not carries_instructions(cli.session_id):
-        prompt = cli.instructions.strip() + "\n\n" + prompt   # a thread from before 0.382.0: as before
+    if cli.session_id and (cli.instructions or "").strip():
+        if not carries_instructions(cli.session_id):
+            prompt = cli.instructions.strip() + "\n\n" + prompt   # a thread from before 0.382.0: as before
+        elif _refresh_part(cli) and not carries_current_instructions(cli.session_id, _refresh_part(cli)):
+            prompt = _INSTR_CHANGED + _refresh_part(cli) + "\n\n" + prompt   # issue #2468
     lane = None
     if warm_key:
         import turn_context
@@ -464,7 +513,10 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
     resume_requested = bool(cli.session_id)
     t_start = time.time()
     loop = asyncio.get_running_loop()
-    slot = warm_pool.POOL.take(warm_key, "codex", fp) if (warm_key and cli.session_id) else None
+    why: dict = {}
+    slot = warm_pool.POOL.take(warm_key, "codex", fp, why) if (warm_key and cli.session_id) else None
+    if slot is None and not why.get("cold"):
+        why["cold"] = "new_thread" if warm_key else "no_key"     # no thread to resume, or a lane that keeps none
     proc = rpc = None
     seen: list = []
     started = False
@@ -541,7 +593,8 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
                 if not thread_id:
                     raise Fallback("no thread id")
                 if not cli.session_id and "developerInstructions" in tparams:
-                    await asyncio.to_thread(mark_instructions, thread_id)
+                    await asyncio.to_thread(mark_instructions, thread_id,
+                                            _refresh_part(cli) or tparams["developerInstructions"])
                 res = await _call(rpc, "turn/start", {"threadId": thread_id,
                                                       "input": [{"type": "text", "text": prompt}]}, deadline, seen)
                 turn_id = str(((res.get("turn") or {}).get("id")) or "")
@@ -553,7 +606,8 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
                 raise Fallback(f"{type(e).__name__}: {e}")
         started = True
         cli.session_id = thread_id
-        yield {"type": "session", "session_id": thread_id, "warm": slot is not None}
+        yield {"type": "session", "session_id": thread_id, "warm": slot is not None,
+               **({} if slot is not None else {"cold": why.get("cold")})}
 
         IDLE = tran_watchdog("JAVIS_CLAUDE_IDLE_TIMEOUT", "0")
         TOOL_IDLE = tran_watchdog("JAVIS_CLAUDE_TOOL_TIMEOUT", "0")
@@ -610,6 +664,11 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
                     rc = proc.poll()
                     if rc is not None and rc >= 0 and rc != 0:
                         yield {"type": "error", "content": cc.codex_error_text(rc, rpc.stderr[-20:])}
+                    elif started:
+                        # 25/11/2026: gone before the turn ended, exit 0 or unknown: never an empty bubble.
+                        yield {"type": "error", "content": "Codex: " + (error_msg or localefmt.chu(
+                            "dừng giữa chừng, chưa trả lời và không báo lỗi",
+                            "stopped before answering and reported no error"))}
                 break
             last = time.monotonic()
             if not sandbox_broken and cc._SANDBOX_HONG.search(line):
@@ -703,7 +762,12 @@ async def run(cli, prompt: str) -> AsyncIterator[dict]:
                 status = str(turn.get("status") or "")
                 done = True
                 settle_until = time.monotonic() + STEER_SETTLE_S
-                if status == "completed":
+                if status == "completed" and not messages and error_msg:
+                    # 25/11/2026: the turn "completed" with no answer after Codex reported an error (a model the plan
+                    # does not carry, a refused request). The error is the outcome, not an empty answer.
+                    yield {"type": "error", "content": "Codex: " + error_msg,
+                           "resume_failed": resume_requested and cc._looks_like_codex_resume_error(error_msg)}
+                elif status == "completed":
                     final_text = cc.codex_answer_text(messages)
                     if sandbox_broken:
                         final_text = ((final_text + "\n\n" if final_text else "")

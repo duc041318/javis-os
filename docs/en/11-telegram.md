@@ -11,7 +11,8 @@ Enable the Telegram bot to ask Javis from your phone without opening the dashboa
 - There are quick commands (starting with `/`) to check status, change model, stop a running answer, start a new conversation and save notes into the brain.
 - Over Telegram, Javis still has the full MCP and skill set: asking for sales numbers, ads data, reading and writing vault files all work. This is true for EVERY engine (Claude Code, ChatGPT/Codex, OpenRouter, Claude API, OpenAI API), because Javis's tools go through the MCP Hub rather than being tied to one engine.
 - Files go both ways: you send images and documents for Javis to read, and files Javis creates during a turn are sent back to you.
-- **Voice commands**: hold the microphone, say a sentence, and Javis transcribes it and acts as if you typed. This needs a Groq API key pasted on the Models page once.
+- **Voice commands**: hold the microphone, say a sentence, and Javis transcribes it and acts as if you typed. This needs one ear: a connected ChatGPT plan, an API key (Groq, OpenAI, Gemini) or the offline ear.
+- **Voice messages from Javis**: ask Javis to "read it to me" or turn on **Read it aloud** for a reminder, and the bot sends back a voice message like a recorded one.
 - Answers run in the background: while one is running you can still send `/stop` to cut it short.
 
 For engines and models see [Models & engines](10-models-and-engines.md); for MCP tools see [Connections & business data](09-connections-and-business-data.md).
@@ -48,7 +49,7 @@ To let other people (a partner, staff...) share the bot: have each of them do th
 
 1. Open **Admin channels** (the **Connections** group) on the dashboard and pick the **Telegram** tab.
 2. In step **1. Connect the bot**, paste the token into **Bot token**. (A saved token shows "✓ saved" next to the label; leave the field empty to keep it.)
-3. In step **2. Who can use it**, paste the Chat ID into **Allowed chat IDs**. For several people, separate IDs with commas, for example `123456789, 987654321`.
+3. In step **2. Who can use it**, paste the Chat ID into **Allowed chat IDs**. For several people, separate IDs with commas, for example `123456789, 987654321`. To skip looking up a Chat ID, leave the field empty, turn the bot on and message it once: the bot answers with a pairing code, and the Telegram tab shows a row with your name and that code. Press **Allow** and you are done.
 4. Click **Save and turn on** at the bottom of the tab.
 
 Javis saves the configuration and starts the bot right away (no separate restart button). The label next to the channel name turns "Starting", then "Running" a few seconds later. To pause the bot later, flip the **switch** at the top of the tab: it takes effect immediately, no Save needed, and the token is kept.
@@ -59,7 +60,7 @@ The coloured label next to the channel name, and the box right under it, are the
 
 | Status line | Meaning |
 |---|---|
-| 🟢 Bot is receiving | The bot is healthy; message it and Javis answers. This line also shows how many chat IDs are allowed, or warns that "ANYONE can message it (no ID restriction)" |
+| 🟢 Bot is receiving | The bot is healthy; message it and Javis answers. This line also shows how many chat IDs are allowed, or "nobody is allowed yet" while the field is empty |
 | ⚪ Not set up | No token yet. Do step 1, then click Save and turn on |
 | ⚪ Off | A token is saved but the switch is off. Flip the switch to turn it on |
 | ⏳ Starting the bot | The bot was just enabled, wait a few seconds |
@@ -126,24 +127,32 @@ Limits to remember:
 
 Hold the microphone button in Telegram, speak, and release. Javis transcribes it and acts exactly as if you had typed it, which is ideal while driving or with your hands full.
 
-**You need one thing: a Groq API key.** Groq is where Javis borrows speech-to-text (the Whisper model). Without it, sending a voice message makes Javis reply that a key is needed, with instructions, rather than staying silent.
+**You need one ear** (the part that turns speech into text). Any one of these is enough:
 
-To wire it, once:
+- A **ChatGPT plan** connected on the **Models** page: signing in is all it takes, no key.
+- An **API key** from Groq (from [console.groq.com](https://console.groq.com), with a free tier), OpenAI or Google Gemini, pasted on the **Models** page.
+- The **offline ear**: install it on the **Tools** page to transcribe on the machine itself, no key.
 
-1. Go to [console.groq.com](https://console.groq.com), sign in and create an API key.
-2. Open the Javis dashboard, go to the **Models** page, find the **Groq (API)** provider, paste the key and save.
-3. Done. The next voice message is understood immediately, with **no bot restart**.
+With none of them, a voice message makes Javis reply that an ear is needed, with instructions, rather than staying silent. Once one is there, the next voice message is understood immediately, with **no bot restart**.
 
 A few things to know:
 
-- **This key is shared with chat.** If Groq is already wired as a brain, voice messages work with nothing extra. Conversely, wiring the key only for speech is fine too; you do not have to make Groq your main model.
+- **With several ears, Javis tries them in turn.** The ear of your main brain's provider listens first; one out of quota or failing hands over to the next. Keys are shared with chat, and you do not have to change your main model.
 - **Javis understands Vietnamese** (the language hint given to Whisper stops short sentences being guessed as another language and translated).
 - **Actions with outside effects are confirmed first.** Sending messages, publishing, booking, spending money, editing files: Javis opens with a line reading "I heard: ..." and waits for you to confirm. Machines can mishear, and those actions cannot be taken back. Asking for numbers, lookups and summaries happens straight away without confirmation.
 - **Recordings are not stored in the brain.** Javis transcribes and keeps no `.ogg` file in `inbox/`.
 - A voice message with the caption `/notes` still runs that command, with your spoken sentence as the content.
-- If nothing could be transcribed (silence, too noisy) or Groq errors, the bot states the reason and asks you to type. There is no silent path.
+- If nothing could be transcribed (silence, too noisy) or every ear fails, the bot states the reason and asks you to type. There is no silent path.
 
-The Zalo channel understands voice messages too, using the **same Groq key**, so wiring it once serves both. See [Zalo Bot channel](26-zalo-bot-channel.md).
+The Zalo channel understands voice messages too, using the **same ears**: set one up once and both channels work. See [Zalo Bot channel](26-zalo-bot-channel.md).
+
+### Javis sends you voice messages
+
+Ask Javis to "read it to me" or "send a voice note", or tick **Read it aloud** when creating a reminder (saying it in chat works too: "wake me at 7am and read it aloud"). The bot sends the answer as text plus a **voice message** exactly like a recorded one: a waveform, the 1.5x or 2x speed button, and "Voice message" in the phone notification.
+
+- A voice message holds up to 1000 characters, spoken in the voice picked under **Settings → Voice**.
+- The Javis server needs ffmpeg: the Docker image and the Linux and macOS installer already have it; the Windows install does not, so add ffmpeg there. Without ffmpeg, or when you turned off voice messages in Telegram's privacy settings, the bot sends an mp3 file instead.
+- Telegram does not play a voice message on arrival, and Telegram bots cannot place calls (a Telegram limit). To be woken by a real ring, use the phone's alarm, or **Call me** while a Javis page is open.
 
 ### The bot sends files back to you
 
@@ -218,8 +227,8 @@ Details on typing `/model`:
 
 ## Access control: only you can use the bot
 
-- The **Allowed Chat IDs** field is the allow list. Only Telegram accounts whose ID is listed can message the bot. A stranger gets: "You are not allowed to use this Javis bot."
-- If you leave the Chat ID field empty, anyone who finds the bot can use it. Do not leave it empty, because the bot can touch your vault and your numbers. Always set at least 1 Chat ID.
+- The **Allowed Chat IDs** field is the allow list. Only Telegram accounts whose ID is listed can message the bot. A stranger gets a pairing code and shows up on the Telegram tab with their name and that code, waiting for you to press **Allow** or **Skip**. The bell also tells you when someone new is waiting.
+- An empty Chat ID field means **nobody can use** the bot (since 2026-12-15). Before that, empty meant anyone who found the bot could use it, with the same rights as you. A machine that had the field empty gets a bell notice; message the bot once and press Allow.
 - To share one bot with more people: add their Chat IDs, comma separated, and click **Save & enable**. The **Send test** button messages ALL IDs and reports which failed (usually someone who has not pressed Start).
 - Each person has their **own conversation thread**: each Chat ID's context is separate and does not bleed across, and two people can message at once without waiting for each other. `/reset` and `/stop` only affect the sender's own session. Even so, everyone shares **one vault and the same permissions** (anyone can read and write your data, numbers and brain), so only add IDs you trust. For complete separation of data too, run a separate Javis and bot per person.
 
@@ -294,7 +303,7 @@ The **System** group at the top of the **Settings** page also shows Telegram as 
 
 **The test succeeds but messaging the bot gets no reply.** Testing and receiving are different things. Check whether the status line reads 🟢 **Bot is receiving**. If it is ⚪ or 🔴, act on that line (re-enable it, or fix the 409).
 
-**Messaging the bot returns "You are not allowed to use this Javis bot."** The Chat ID set in Javis does not match the account messaging it. Get the right Chat ID from @userinfobot, paste it into the Chat ID field and Save & enable.
+**Messaging the bot returns "You are not allowed to use this Javis yet" with a pairing code.** The account messaging it is not in the Chat ID field. On the Telegram tab, press **Allow** on the row with that code; or get the Chat ID from @userinfobot, paste it into the field and Save & enable.
 
 **The "🤔 Javis is working…" message never changes.** That turn has not called a tool yet so there is nothing to report, or the engine is waiting. When done it becomes a trail line (`⚙ ...` or `✓ Answered directly`). If it sticks on "🤔" with no answer following, that turn failed; check the status on the **Admin channels** page.
 
@@ -302,7 +311,7 @@ The **System** group at the top of the **Settings** page also shows Telegram as 
 
 **You sent a file and Javis says it cannot read it.** Check 2 things: whether the file is over 20MB (the Telegram bot API download ceiling), and whether it is a video or video note (Javis cannot watch those; send it as a document or type instead).
 
-**Sending a voice message reports that a Groq API key is needed.** Correct: speech recognition runs on Groq's Whisper. Go to the **Models** page, the **Groq (API)** card, paste a key from console.groq.com and save. No bot restart needed.
+**Sending a voice message reports that an ear is needed.** Nothing on this machine turns speech into text yet. Connect a ChatGPT plan on the **Models** page, or paste a Groq key (console.groq.com, free tier), an OpenAI or a Gemini key, or install the **offline ear** on the **Tools** page. No bot restart needed.
 
 **Javis mishears you.** Record closer to the microphone, speak slowly, and avoid noise. Very short utterances (one or two words) are also easy to mishear; a full sentence is far more accurate. For actions with outside effects Javis reads back what it heard before acting, so you get a chance to catch it.
 

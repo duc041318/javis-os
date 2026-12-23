@@ -91,6 +91,15 @@ with tempfile.TemporaryDirectory() as td:
         check("SOI KHÔNG đặt gì vào kho", not any(packs.PACKS_DIR.iterdir()))
         check("và catalog chưa đổi", len(mcp_catalog.load()) == so_goc)
 
+        # Windows 260-character path limit: the staging wrapper is a 16-character sha prefix, not
+        # the full 64, and a short or partial staging_id is refused rather than matched by prefix.
+        boc = pack_install.staging_dir(pack_install.STAGING, r["sha256"])
+        check("staging dùng tên thư mục ngắn 16 ký tự",
+              boc.is_dir() and boc.name == r["sha256"][:16]
+              and not (pack_install.STAGING / r["sha256"]).exists())
+        ngan = pack_install.cai(r["sha256"][:16], r["sha256"][:16])
+        check("staging_id không phải sha đầy đủ thì bị từ chối", not ngan["ok"])
+
         xau = pack_install.cai(r["staging_id"], "0" * 64)
         check("cài với dấu vân tay SAI thì bị từ chối", not xau["ok"] and "đã đổi" in xau["error"])
         check("và vẫn chưa đặt gì vào kho", not any(packs.PACKS_DIR.iterdir()))
@@ -104,7 +113,7 @@ with tempfile.TemporaryDirectory() as td:
         check("sổ ghi dấu vân tay đã cài", hang["sha256"] == r["sha256"])
         check("gói không có mã thì chữ ký mã rỗng", hang["code_digest"] == "")
         check("staging được dọn sau khi cài",
-              not (pack_install.STAGING / r["sha256"]).exists())
+              not pack_install.staging_dir(pack_install.STAGING, r["sha256"]).exists())
 
         # Tắt rồi bật.
         pack_install.dat_bat_tat("acme.thu", False)
@@ -219,9 +228,9 @@ with tempfile.TemporaryDirectory() as td:
         # ─────────────── 5. Dọn staging ───────────────
         r = pack_install.soi(zip_goi(), "bo-do.zip")
         check("soi mà không cài thì còn lại trong staging",
-              (pack_install.STAGING / r["sha256"]).is_dir())
+              pack_install.staging_dir(pack_install.STAGING, r["sha256"]).is_dir())
         check("dọn staging quá hạn", pack_install.don_staging(ttl=0) >= 1)
-        check("và thư mục đó biến mất", not (pack_install.STAGING / r["sha256"]).exists())
+        check("và thư mục đó biến mất", not pack_install.staging_dir(pack_install.STAGING, r["sha256"]).exists())
     finally:
         packs.PACKS_DIR, packs.LEDGER, pack_install.STAGING = goc[0], goc[1], goc[2]
         pack_install.LEDGER = goc[1]
@@ -288,22 +297,13 @@ check("gói có mã không còn ô gõ lại mã gói",
 _ic = src_js.index('getElementById("pkCai").onclick')
 check("nút Cài không còn chặn vì ô gõ mã",
       "pkGo" not in src_js[_ic:_ic + 400])
-# Mặc định của công tắc "bật ngay sau khi cài" đi theo BẬC của gói, từ 0.55.36:
-#
-#   có mã   TẮT. Người dùng nên mở tệp ra xem trước khi cho nó chạy trong máy chủ mình.
-#   dữ liệu BẬT. Gói chỉ-dữ-liệu không chạy gì cả; cài xong mà nó nằm im là một cái bẫy -
-#           vấp thật khi thử đường di trú, kết nối đang chết mà bấm cài gói thì không có gì
-#           xảy ra.
-#
-# Phép kiểm cũ soi chuỗi "checked" quanh `id="pkBat"`. Nó vẫn XANH sau khi ô tích đổi thành
-# nút gạt `aria-pressed`, nhưng xanh vì không còn gì để tìm - một canary chết mà không ai
-# biết. Nên chốt thẳng vào biểu thức quyết định.
-_i = src_js.index('id="pkBat"')
-_o = src_js[_i - 40:_i + 200]
-# 0.73.0: lối vào "vừa quét QR Zalo xong, mời cài gói đi kèm" được bật sẵn công tắc (`tuy.batSan`), vì người dùng vừa
-# tự tay đấu đúng dịch vụ đó. Mọi lối vào khác vẫn theo bậc. Hành vi chạy thật nằm ở tests/js/test_cai_goi_di_kem.js.
-check("CANARY: gói CÓ MÃ thì công tắc mặc định tắt (trừ khi lối vào xin bật sẵn)",
-      "const batSan = !coMa || !!tuy.batSan;" in src_js and '(batSan ? "true" : "false")' in _o)
+# 2026-12-20: cài là bật. Màn đồng ý không còn công tắc "bật ngay sau khi cài" (trước đó gói có mã
+# mặc định tắt), nút Cài luôn gửi `enable: true`. Cảnh báo mã phía trên là lời đồng ý; gói không muốn
+# chạy thì gỡ đi, không để nằm cài mà tắt. Hành vi chạy thật nằm ở tests/js/test_cai_goi_di_kem.js.
+check("màn đồng ý không còn công tắc bật ngay sau khi cài",
+      'id="pkBat"' not in src_js and "batSan" not in src_js and "store.inspect.enable" not in src_js)
+_ic2 = src_js.index('getElementById("pkCai").onclick')
+check("nút Cài luôn bật gói", "enable: true," in src_js[_ic2:_ic2 + 400])
 check("nói thẳng gói chạy mã thật, không làm mềm",
       "store.inspect.code.title" in src_js
       and "chạy Python thật" in _VI.get("store.inspect.code.title", "")

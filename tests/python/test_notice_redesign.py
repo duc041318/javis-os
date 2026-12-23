@@ -52,10 +52,17 @@ body = ("Em kiểm tra lượt đến hạn.\n\n**Đã gửi 2 tin nhắc** cho 
 clean, meta = NT.split_block(body)
 check("the block is taken out of the text", "JAVIS_NOTIFY" not in clean and "Đã gửi 2 tin nhắc" in clean, clean)
 check("the block gives title, line and act", meta == {"title": "Đã nhắc 2 khách đến hạn", "line": "Chị Lan, anh Tú",
-                                                      "act": False}, meta)
+                                                      "act": False, "why": ""}, meta)
 check("without the block the headline is the first reporting line",
       NT.headline(clean) == "Đã gửi 2 tin nhắc cho khách đến hạn hôm nay.", NT.headline(clean))
 check("the summary is the next reporting line", NT.summary(clean, NT.headline(clean)) == "Chị Lan: gia hạn")
+# Owner, 22/11/2026: a raw markdown link in a bell card ran its unbroken URL past the card's edge. A card line keeps
+# only the link's words.
+_link = "Xong.\nVào [Javis OS K8 Buổi 2](https://www.google.com/calendar/event?eid=a2E4dTM4Zm5z) lúc 20:00"
+check("a card line keeps a markdown link's words only", NT.summary(_link, "Xong.") == "Vào Javis OS K8 Buổi 2 lúc 20:00",
+      NT.summary(_link, "Xong."))
+check("a headline keeps a markdown link's words only",
+      NT.headline("[Báo cáo tuần](https://x.io/r?id=1) đã xong") == "Báo cáo tuần đã xong")
 broken, m2 = NT.split_block("Kết quả\n<!-- JAVIS_NOTIFY: {not json} -->")
 check("a broken block is removed and ignored", broken == "Kết quả" and m2 == {}, (broken, m2))
 check("act true is read", NT.split_block('x <!-- JAVIS_NOTIFY: {"title":"t","act":true} -->')[1]["act"] is True)
@@ -162,10 +169,16 @@ check("a run that says the owner must act rings", it and not it.get("read") and 
 # A JAVIS_NOTIFY block reaching _notify_owner directly (webhook, any producer): taken out, used as the title.
 sid = main.get_store().create_session(brain=KB)
 out.clear()
-run(main._notify_owner("web:" + sid, 'Đã xử lý.\n<!-- JAVIS_NOTIFY: {"title": "Webhook: 1 đơn mới", "act": true} -->',
+run(main._notify_owner("web:" + sid, 'Đã xử lý.\n<!-- JAVIS_NOTIFY: {"title": "Webhook: 1 đơn mới", "act": true, "why": "customer"} -->',
                        kind="report", source="webhook"))
 check("no channel ever shows the block", out and all("JAVIS_NOTIFY" not in o[1] for o in out), out)
 check("act in the block files an urgent notice with its title", (items().get("Webhook: 1 đơn mới") or {}).get("level") == "urgent")
+# Owner, 2026-11-23: an urgent claim with no reason from the list is lowered to important.
+run(main._notify_owner("web:" + sid, 'Đã xử lý.\n<!-- JAVIS_NOTIFY: {"title": "Webhook: 2 đơn mới", "act": true} -->',
+                       kind="report", source="webhook"))
+check("act without a reason is not urgent",
+      main._act_level({"act": True, "why": ""}, "", source="webhook", title="Webhook: 2 đơn mới") == "important"
+      and (items().get("Webhook: 2 đơn mới") or {}).get("level") != "urgent")
 
 # A plain answer in a chat with its own dot: not in the bell, the rail hears about it.
 n0 = len(inbox.danh_sach(500))
@@ -196,13 +209,42 @@ store = main.get_store()
 c1 = store.create_session(brain=KB)
 store.append_message(c1, "user", "hi")
 store.append_message(c1, "assistant", "chào anh")
+(BR / "agents").mkdir(parents=True, exist_ok=True)
+(BR / "agents" / "viet-email.md").write_text("---\nname: Viết email\n---\nViết email.\n", encoding="utf-8")
 a1 = store.create_session(brain=KB, channel="agent:viet-email")
 store.append_message(a1, "assistant", "em đã soạn xong")
+# 2026-11-27: chats with no row on the Partners page (a deleted assistant, an old Coding chat) never light its rail dot.
+gone = store.create_session(brain=KB, channel="agent:da-xoa")
+store.append_message(gone, "assistant", "tin của trợ lý đã xoá")
+old_code = store.create_session(brain=KB, channel="coding:repo")
+store.append_message(old_code, "assistant", "tin của trang Coding cũ")
 r = client.get("/sessions/unread-summary", params={"brain": str(BR)}).json()
 check("unread summary counts chat and partner chats", r.get("ok") and r.get("chat", 0) >= 1 and r.get("workspace") == 1, r)
+# 2026-11-27 (owner: the history of an assistant shows a dot while the assistant shows none): a second unread chat of
+# the same assistant, then reading ONE of them, still leaves a count on the assistant's row.
+a2 = store.create_session(brain=KB, channel="agent:viet-email")
+store.append_message(a2, "assistant", "bản nháp thứ hai")
+u = client.get("/agents/unread", params={"brain": str(BR)}).json()
+check("the assistant's row counts every unread chat of its history",
+      (u.get("agents") or {}).get("viet-email", {}).get("chats") == 2 and u["agents"]["viet-email"]["n"] == 2, u)
+check("a deleted assistant has no row and no count", "da-xoa" not in (u.get("agents") or {}) or
+      not u["agents"]["da-xoa"].get("n"), u)
 store.mark_read(a1)
+u = client.get("/agents/unread", params={"brain": str(BR)}).json()
+check("reading one chat leaves the other chat's count", u["agents"]["viet-email"]["n"] == 1, u)
+u = client.get("/agents/unread", params={"brain": str(BR), "skip": a2}).json()
+check("the chat open on screen is not counted", u["agents"]["viet-email"]["n"] == 0, u)
+store.mark_read(a2)
 r2 = client.get("/sessions/unread-summary", params={"brain": str(BR)}).json()
 check("reading the partner chat clears its count", r2.get("workspace") == 0, r2)
+(BR / "workflows").mkdir(parents=True, exist_ok=True)
+(BR / "workflows" / "bao-cao.md").write_text("---\nname: Báo cáo\n---\n", encoding="utf-8")
+w1 = store.create_session(brain=KB, channel="workflow:bao-cao")
+store.append_message(w1, "assistant", "xong")
+u = client.get("/agents/unread", params={"brain": str(BR)}).json()
+r3 = client.get("/sessions/unread-summary", params={"brain": str(BR)}).json()
+check("a workflow chat counts on its row and on the rail",
+      (u.get("workflows") or {}).get("bao-cao", {}).get("n") == 1 and r3.get("workspace") == 1, (u, r3))
 t = client.get("/teams/unread", params={"brain": str(BR)}).json()
 check("teams unread answers", t.get("ok") is True and "teams" in t, t)
 
@@ -213,7 +255,9 @@ check("the rail draws a red dot per entry and per folded group",
       'x-show="$store.nav.unread[it.id]"' in html and "$store.nav.groupUnread(g)" in html)
 check("rail-unread.js is loaded", "/static/rail-unread.js" in html)
 ru = (D / "rail-unread.js").read_text(encoding="utf-8")
-check("rail-unread.js reads both counts", "/sessions/unread-summary" in ru and "/teams/unread" in ru)
+# 2026-12-13: the rail asks ONE place (GET /rail/summary, tests/python/test_rail_summary.py); the two routes above stay.
+check("rail-unread.js reads its counts in one request", "/rail/summary?brain=" in ru
+      and "/sessions/unread-summary" not in ru.split("(function () {", 1)[1] and "/teams/unread" not in ru)
 check("rail-unread.js listens to chat, partner and team events",
       all(e in ru for e in ("javis:session-read", "javis:agent-read", "javis:team-event", "javis:chat-activity")))
 app = (D / "app.js").read_text(encoding="utf-8")

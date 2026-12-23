@@ -1,11 +1,11 @@
-"""Nhờ Javis qua chat thêm một MCP thì nó phải HIỆN ở trang Kết nối.
+"""Nhờ Javis qua chat thêm một MCP thì nó phải HIỆN ở trang Ứng dụng.
 
     python tests/run.py them_mcp_qua_chat
 
 Bug gốc (người dùng báo 2026-08-06): "yêu cầu Javis thêm mcp nào đó thì nó đang không hiện ra
 phần kết nối". Nguyên nhân: Javis không có tool nào ghi được vào kho kết nối, nên đường duy nhất
 là `claude mcp add` - thứ rơi vào config riêng của Claude Code, không nằm ở khu "Đã kết nối" của
-trang Kết nối mà lọt xuống khu gập "Kết nối sẵn của Claude Code và Codex" (mặc định ĐÓNG).
+trang Ứng dụng mà lọt xuống khu gập "Kết nối sẵn của Claude Code và Codex" (mặc định ĐÓNG).
 
 Test này canh plugin bundled `javis-connect`, và canh mạnh nhất đúng cái người dùng cần: kể cả khi
 thử kết nối THẤT BẠI, mục đó vẫn phải nằm lại kho để họ nhìn thấy và biết vì sao chưa chạy - khác
@@ -102,7 +102,7 @@ check("stdio được thêm vào kho", c is not None)
 check("stdio để TẮT, chờ người dùng duyệt", bool(c) and c.get("enabled") is False)
 check("lệnh gõ nguyên cụm được tách đúng",
       bool(c) and c.get("command") == "npx" and list(c.get("args") or []) == ["-y", "@abc/mcp-server"])
-check("câu trả lời chỉ đường tới trang Kết nối", "trang Kết nối" in r)
+check("câu trả lời chỉ đường tới trang Ứng dụng", "trang Ứng dụng" in r)
 
 # ---- http: thử kết nối OK thì bật, và mức quyền mặc định là chỉ đọc ----
 import mcp_hub  # noqa: E402  - nạp sau khi đã trỏ kho sang thư mục tạm
@@ -150,6 +150,85 @@ check("lệnh stdio trùng thì không thêm nữa", so_luong() == truoc)
 r = chay(op="add", name="Nguồn full quyền", url="https://x.example/mcp", perm="full")
 c = tim_theo_ten("Nguồn full quyền")
 check("perm truyền rõ thì tôn trọng", bool(c) and c.get("perm") == "full")
+
+# ---- 401 from a server that speaks OAuth: chat hands back the sign-in link (no dead end) ----
+import connect_health  # noqa: E402
+import mcp_probe  # noqa: E402
+import oauth_mcp  # noqa: E402
+import routes.domain as domain_routes  # noqa: E402
+
+
+async def _val_401(cid):
+    return {"ok": False, "label": "", "tools": 0, "error": "HTTP 401 Unauthorized"}
+
+
+_orig_probe = mcp_probe.probe_mcp
+_verdict = {"kind": "oauth"}
+_started = {}
+
+
+async def _fake_probe(url, key=""):
+    return {"ok": True, "kind": _verdict["kind"], "name": "", "status": 401, "error": ""}
+
+
+async def _fake_begin(cid, redirect_uri, after=None):
+    _started.update(cid=cid, redirect=redirect_uri, after=after)
+    return {"ok": True, "url": "https://auth.example/authorize?state=abc"}
+
+
+async def _fake_check(cid):
+    return {}
+
+
+mcp_hub.validate_connection = _val_401
+mcp_probe.probe_mcp = _fake_probe
+oauth_mcp.begin_custom_sign_in = _fake_begin
+connect_health.check_by_id = _fake_check
+domain_routes.public_base_url = lambda: "https://javis.example"
+
+r = chay(op="add", name="Ví OAuth", url="https://wallet.example/mcp")
+c = tim_theo_ten("Ví OAuth")
+check("401 + OAuth: still saved, kept OFF until sign-in", bool(c) and c.get("enabled") is False)
+check("401 + OAuth: reply carries the sign-in link", "https://auth.example/authorize?state=abc" in r)
+check("401 + OAuth: callback goes to the public address",
+      _started.get("redirect") == "https://javis.example/connect/oauth/callback")
+check("401 + OAuth: callback is told to switch it on", (_started.get("after") or {}).get("enable") is True)
+check("401 + OAuth: reply names the permission level", "readonly" in r)
+
+_verdict["kind"] = "key"
+r = chay(op="add", name="Nguồn đòi key", url="https://key.example/mcp")
+check("401 without OAuth: asks for an API key", "API key" in r and "Bearer" in r)
+
+_verdict["kind"] = "oauth"
+_started.clear()
+r = chay(op="add", name="Nguồn có key sai", url="https://badkey.example/mcp", headers="Authorization: Bearer x")
+check("401 with a key already given: no sign-in link, generic error", not _started and "401" in r)
+
+async def _fake_begin_paste(cid, redirect_uri, after=None):
+    _started.update(cid=cid, redirect=redirect_uri, after=after)
+    return {"ok": True, "url": "https://auth.example/authorize?state=loop", "paste": True}
+
+
+# #2289: a server that only returns to 127.0.0.1 needs the card's paste box; a chat link would end on a dead page.
+oauth_mcp.begin_custom_sign_in = _fake_begin_paste
+r = chay(op="add", name="Loopback only", url="https://loop.example/mcp")
+check("loopback-only sign-in: no link in chat, points to the card's Sign in and the paste box",
+      "authorize" not in r and "Sign in" in r and "paste" in r)
+oauth_mcp.begin_custom_sign_in = _fake_begin
+_started.clear()
+
+domain_routes.public_base_url = lambda: ""
+r = chay(op="add", name="Không tên miền", url="https://nodomain.example/mcp")
+check("no public address: points to the card's Sign in button", "nút Đăng nhập" in r and "authorize" not in r)
+check("no public address: no link started", not _started)
+
+# ---- probe helpers ----
+check("bearer_value adds the prefix", mcp_probe.bearer_value("abc") == "Bearer abc")
+check("bearer_value keeps a pasted prefix once", mcp_probe.bearer_value(" bearer  abc ") == "Bearer abc")
+check("bearer_value empty stays empty", mcp_probe.bearer_value("") == "")
+check("name_from_url strips mcp.", mcp_probe.name_from_url("https://mcp.context7.com/mcp") == "context7.com")
+check("name_from_url keeps a bare domain", mcp_probe.name_from_url("https://api.com/x") == "api.com")
+check("probe refuses a non-http link", asyncio.run(_orig_probe("ftp://x")).get("ok") is False)
 
 # ---- luật trong system prompt: engine phải biết dùng tool này thay cho claude mcp add ----
 rule = (SERVER / "channel_context.py").read_text(encoding="utf-8")

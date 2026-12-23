@@ -26,7 +26,7 @@ Việc lặp được sửa trực tiếp bằng cách mở file `.md` trong Obs
 ## Mở ở đâu trong Javis
 
 1. Mở dashboard Javis (mặc định `http://localhost:7777`).
-2. Nhìn thanh điều hướng bên trái, bấm nhóm **Việc** để mở ra.
+2. Nhìn thanh điều hướng bên trái, bấm nhóm **Làm việc** để mở ra.
 3. Bấm mục **Việc định kỳ**.
 
 Trang mở ra với phụ đề "Việc định kỳ + nhắc hẹn đang chờ". Từ trên xuống dưới bạn thấy: một đoạn giới thiệu ngắn, hàng nút **+ Thêm việc** và **■ Dừng vòng đang chạy**, ô tìm kiếm, danh sách thẻ việc gom theo brain, cuối cùng là khối **Nhật ký gần đây**.
@@ -97,7 +97,7 @@ Nhắc hẹn thì khác: tạo xong là đã ở hàng chờ, không cần bật
 | Nút trên biểu mẫu | Nhãn trên thẻ | Javis được làm gì |
 |---|---|---|
 | **Toàn quyền** | toàn quyền | Mở hết: mọi công cụ và mọi MCP, **thao tác thật ra bên ngoài** không cần hỏi: tạo đơn, chạy quảng cáo, đăng bài, gửi tin. **Mặc định** từ 0.55.62. |
-| **Tự làm (ghi nháp)** | tự làm (ghi nháp) | Đọc MCP + **ghi được file** trong brain (tạo/sửa note nháp). Hub chặn hành động ra ngoài. Có thêm bước tự kiểm chứng sau mỗi vòng. |
+| **Tự làm (ghi nháp)** | tự làm (ghi nháp) | Đọc MCP + **ghi được file** trong brain (tạo/sửa note nháp). Hub chặn hành động ra ngoài. Trên Claude Code, Grok Build và Antigravity, việc này chỉ đọc file trong các brain, thư mục làm việc của nó và file bạn gửi trong chat. Có thêm bước tự kiểm chứng sau mỗi vòng. |
 | **Đề xuất (chỉ đọc)** | đề xuất | Chỉ dùng công cụ đọc, kể cả đọc dữ liệu thật qua MCP. **Không ghi file**. Mỗi vòng nêu 2-3 đề xuất hành động cụ thể. |
 
 Trước 0.55.62 Javis có một luật an toàn: việc chạy nền không bao giờ được tự tiêu tiền, lên đơn, đăng bài hay nhắn khách, nên mặc định là Đề xuất và chọn Toàn quyền phải qua hai hộp xác nhận. Chủ dự án đã bỏ luật đó: Javis giờ tự thao tác, hai mức nhẹ chỉ còn là lựa chọn cho ai muốn một loop cụ thể chỉ đọc hoặc chỉ ghi nháp. Loop toàn quyền chạy nền theo lịch không có người duyệt từng bước, nên hãy viết mô tả nhiệm vụ rõ phạm vi.
@@ -277,10 +277,11 @@ Hai rào an toàn cứng của đường này, không tham số nào đổi đư
 
 Nhắc hẹn chạy theo giờ. Webhook chạy theo **sự kiện**: khách vừa điền form trên landing page, vừa thanh toán, hay một app khác vừa có dữ liệu mới thì Javis vào việc ngay, không phải chờ tới lượt lịch kế tiếp.
 
-**Tạo một webhook:** từ 0.204.0 webhook có trang riêng: mở nhóm **Việc** trên thanh bên, chọn **Webhook**, bấm **+ Thêm webhook**. Đặt tên, chọn brain, rồi chọn chạy gì:
+**Tạo một webhook:** từ 0.204.0 webhook có trang riêng: mở nhóm **Kết nối** trên thanh bên, chọn **Webhook & API**, bấm **+ Thêm webhook**. Đặt tên, chọn brain, rồi chọn chạy gì:
 
 - **Một quy trình**: chọn quy trình có sẵn trong brain. Dữ liệu sự kiện thành đầu vào của quy trình.
 - **Một việc viết tay**: viết việc cần làm, ví dụ "Gọi lại cho khách trong 5 phút, ghi vào sổ khách hàng".
+- **Chạy thẳng công cụ**: chọn một công cụ Javis gọi được (công cụ của Javis, của kết nối, của plugin đang bật) và viết tham số dạng JSON. `{{payload}}` là cả sự kiện, `{{payload.a.b}}` là một trường trong đó; Javis điền từng giá trị vào đúng chỗ nên chữ trong sự kiện không làm hỏng JSON. Không qua AI nên chạy trong một hai giây, không tốn token và không tính vào số lượt AI mỗi giờ. Hợp với sự kiện có dạng cố định, ví dụ cảnh báo DOWN/UP của Uptime Kuma gửi vào nhóm Zalo. Bấm **Thử với dữ liệu mẫu** để xem tham số được điền từ sự kiện gần nhất (hoặc dữ liệu bạn dán vào), rồi **Chạy thật** nếu muốn thử gửi.
 
 Chọn mức quyền như nhắc hẹn (Chỉ đọc, Được ghi file, Toàn quyền), rồi **Lưu**.
 
@@ -307,7 +308,7 @@ Việc nền nào hỏng (việc Kanban, việc lặp tự tạm dừng, nhắc 
 
 Quyết định do model việc nền đưa ra ở chế độ chỉ chữ (không công cụ nào), nhưng luật cứng do Javis giữ: lỗi về đăng nhập hay khoá không bao giờ được chạy lại, mỗi sự cố chạy lại tối đa một lần, và chạy lại vẫn hỏng thì chỉ báo đúng một tin. Không có model sẵn sàng thì Javis tự phân loại theo chữ lỗi.
 
-Tab **Sự cố** của trang Việc định kỳ hiện các sự cố đang mở (bấm **Đã xử lý** để đóng) và các lỗi 24 giờ qua gom theo nguyên nhân. Muốn tắt hẳn việc báo cho Javis Core thì đặt `incidents.enabled` thành `false` trong cài đặt.
+Trang **Nhiệm vụ** hiện các sự cố đang mở và cho đóng từng cái. Các lỗi 24 giờ qua gom theo nguyên nhân, cùng danh sách lỗi giao diện mà trình duyệt gửi về, nằm ở **Cài đặt**, tab **Cập nhật**, nút **Xem sức khoẻ hệ thống** (từ 0.723.0). Muốn tắt hẳn việc báo cho Javis Core thì đặt `incidents.enabled` thành `false` trong cài đặt.
 
 **Khi Javis không mở được:** chạy `python tools/sentinel.py` trên máy chủ. Lệnh này chỉ đọc dữ liệu, không gọi model, in danh sách lỗi gom theo nguyên nhân; thêm `--json` để lấy bản máy đọc, `--out <thư mục>` để lưu báo cáo (thư mục phải nằm ngoài thư mục dữ liệu của Javis).
 
@@ -384,7 +385,7 @@ Phần **thân file** (bên dưới dấu `---` thứ hai) chính là ô "Mô t�
 
 **Kết quả báo "Claude CLI chưa cài".** Bộ não chưa sẵn sàng trên máy. Xem [Bắt đầu & thiết lập lần đầu](01-bat-dau-thiet-lap.md) và [Khắc phục sự cố & FAQ](17-khac-phuc-su-co.md).
 
-**Chạy bằng ChatGPT thì báo `bwrap: Failed to make / slave: Permission denied`.** Codex (ChatGPT) bọc mọi lệnh đọc/ghi file của nó bằng bubblewrap, mà bubblewrap không khởi động nổi trong container Docker, nên việc nền không đọc được một file nào. Ảnh Docker từ bản 0.25.9 đã tắt sẵn rào riêng đó (`JAVIS_CODEX_SANDBOX=off`) nên chỉ cần **cập nhật lên bản mới** là hết. Nếu bạn tự dựng container riêng thì đặt biến môi trường đó, hoặc chuyển việc nền sang bộ não Claude. Chi tiết ở [Biến môi trường](16-cau-hinh-env.md).
+**Chạy bằng ChatGPT thì báo `bwrap: Failed to make / slave: Permission denied`.** Codex (ChatGPT) bọc mọi lệnh đọc/ghi file của nó bằng bubblewrap, mà bubblewrap không khởi động nổi trong container Docker, nên việc nền không đọc được một file nào. Ảnh Docker từ bản 0.25.9 đã tắt sẵn rào riêng đó (`JAVIS_CODEX_SANDBOX=off`) nên chỉ cần **cập nhật lên bản mới** là hết. Cài thẳng trên máy (không Docker) bằng `install.sh` cũng gặp, nhất là trên Ubuntu 24.04: hệ điều hành chặn user namespace nên bubblewrap không chạy. Từ bản này `install.sh` tự dò và ghi `JAVIS_CODEX_SANDBOX=off` vào `.env` khi cần. Máy đã cài từ trước thì tự thêm dòng `JAVIS_CODEX_SANDBOX=off` vào tệp `.env` trong thư mục Javis rồi khởi động lại (`sudo systemctl restart javis`). Tự dựng container riêng thì đặt biến đó trong mục `environment` của compose. Không muốn tắt rào thì chuyển việc nền sang bộ não Claude. Chi tiết ở [Biến môi trường](16-cau-hinh-env.md).
 
 **Việc lặp than không có số liệu kinh doanh.** Nó chỉ đọc được số thật khi bạn đã đấu nguồn. Vào [Kết nối & số liệu kinh doanh](09-mcp-va-so-lieu.md) để nối POS, quảng cáo hoặc kênh bán. Không có nguồn nào thì vòng đó dừng và báo lại một câu.
 

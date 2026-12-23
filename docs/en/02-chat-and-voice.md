@@ -246,7 +246,7 @@ The pinned chip is also a **way back**: click it and the file reopens in the edi
 
 The reverse direction works too: Javis can put images and files from the brain straight into an answer.
 
-- **Images**: Javis writes `![description](attachments/image-name.png)` and the dashboard renders the real image in the chat bubble. Click the image to open that exact file in the **Files** page.
+- **Images**: Javis writes `![description](attachments/image-name.png)` and the dashboard renders the real image in the chat bubble. Click the image to open that exact file in the **Files** page. An image on an outside site Javis does not know shows as a **Tap to load the image** button: tap once, and from then on images from that site show by themselves on this device. Images in the brain and from the big services (Facebook, Zalo, TikTok, Shopee...) still show at once.
 - **Other files** (pdf, docx, xlsx...): Javis writes a markdown link that opens the file in the Files page.
 - **Paths in backticks** such as `Javis/loops/morning-report.md` also become links that open the file.
 - **Wikilinks** `[[Note name]]` become Wikipedia-style navigation links: clicking one makes Javis find that note in the vault and open it.
@@ -518,7 +518,7 @@ Start a new chat that refers to an old one ("carry on with the fish sauce landin
 
 ## Voice notes
 
-Ask Javis to "read it to me", "send a voice note", or say you would rather hear a report than read it, and Javis calls the `javis_voice_note` tool: a short spoken message (up to 1000 characters) is saved as an mp3 in the brain's `attachments/voice/`. The chat shows a player next to the link, Telegram receives it as audio, and Javis still writes the words as text below. The voice is a free Edge voice picked by the language of the text.
+Ask Javis to "read it to me", "send a voice note", or say you would rather hear a report than read it, and Javis calls the `javis_voice_note` tool: a short spoken message (up to 1000 characters) is saved as an mp3 in the brain's `attachments/voice/`. The chat shows a player next to the link. Telegram receives a real **voice message**, like a recorded one: a waveform, the 1.5x or 2x speed button, and "Voice message" in the notification (without ffmpeg on the server it gets the mp3 file as before). Javis still writes the words as text below. The voice is a free Edge voice picked by the language of the text.
 
 Reminders also have a **Read it aloud** box: at the set time, the reminder or the report arrives with a voice note. If Javis is open on a computer or phone, the voice note plays at once like a call (press play when the browser blocks autoplay).
 

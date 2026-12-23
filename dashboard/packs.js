@@ -60,9 +60,10 @@
   }
   // Tên nhóm của gói là tiếng Việt và là KHOÁ lọc (`data-kho-nhom`), nên chỉ dịch lúc vẽ; xem
   // `JavisI18n.catLabel`. Tên lạ do gói cộng đồng tự đặt thì giữ nguyên.
-  function nhanNhom(ten) {
+  function nhanNhom(ten, translations) {
     const i = (typeof window !== "undefined") && window.JavisI18n;
-    return i && typeof i.catLabel === "function" ? i.catLabel(ten) : (ten || "");
+    const label = i && typeof i.catLabel === "function" ? i.catLabel(ten) : ten;
+    return label && label !== ten ? label : nn(translations, ten);
   }
 
   // name/description là map đa ngôn ngữ. Lấy theo ngôn ngữ giao diện, rơi về en, rồi về giá
@@ -235,6 +236,9 @@
   let _loaiCho = "";
   // Từ khoá điền sẵn vào ô tìm, cùng vòng đời với `_loaiCho`: đặt một lần rồi xoá ngay.
   let _timCho = "";
+  // "Open on the has-an-update group", same life as `_loaiCho`. The bell's "Store has updates" notice sets "Có bản mới" so the
+  // owner lands on just the packs to update (2026-11-23), not on the whole Store.
+  let _openUpdatesNext = false;
   // Trang đã dẫn người dùng sang kho, để vẽ nút quay lại. `null` = vào thẳng từ thanh bên.
   //
   // HAI biến chứ không một, và đây là lý do: `_veTrang` là ý định của MỘT lần bấm tab, còn
@@ -268,14 +272,18 @@
   // "Huỷ" thay cho "Chọn tệp khác".
   //
   // `tuy` (0.73.0) cho lối vào từ chỗ khác ngoài trang kho, như "vừa quét QR Zalo xong thì mời cài gói
-  // Zalo": `batSan` bật sẵn công tắc chạy ngay (người dùng vừa tự tay đấu đúng dịch vụ này, gói tắt thì
-  // cài xong không có gì xảy ra), `sauKhiCai(r)` thay cho việc vẽ lại trang kho vào `el`.
+  // Zalo": `sauKhiCai(r)` thay cho việc vẽ lại trang kho vào `el`.
+  //
+  // Installed means on (owner, 2026-12-20): this screen has no "turn on after install" switch any more and
+  // the Install button always sends `enable: true`. The code warning above is the consent; a pack the owner
+  // does not want running is uninstalled, not left installed and off.
   function manHinhDongY(d, el, tuTep, tuy) {
     tuy = tuy || {};
     const coMa = d.tier === "code";
-    const batSan = !coMa || !!tuy.batSan;
     const py = (d.py_files || []);
     const kn = (d.connectors || []);
+    // Inbox channels the pack adds: file stem only ("channels/zernio.py" -> "zernio").
+    const packChannels = (d.channels || []).map(x => String(x).replace(/^.*\//, "").replace(/\.py$/, ""));
     const vt = vaultTom(d.vault);
     // Mỗi ô trong bảng là MỘT câu hỏi người cài thật sự hỏi, nên ô nào không có câu trả lời
     // thì biến mất chứ không hiện một dòng trống.
@@ -328,17 +336,33 @@
             + '</div></div>' : "")
       // Gói chưa qua review của người phát hành kho: nói dài hơn một dòng. Không chặn - ai tin
       // nguồn nào là lựa chọn của người cài - nhưng họ phải biết mình đang chọn gì.
+      // E3a: Javis trusts a signing key and this pack carries no signature by it (a zip or a link the store does
+      // not list). Allowed, but never silently.
+      + ((d.signature && d.signature.state === "unverified")
+          ? '<div class="pkm-canh vang"><div class="pkm-canh-tieu">' + ic("info")
+            + tw("store.inspect.unverified.title") + '</div><div>'
+            + tw("store.inspect.unverified.body") + '</div></div>' : "")
       + ((d._tin && d._tin.verified === false)
           ? '<div class="pkm-canh vang"><div class="pkm-canh-tieu">' + ic("info")
             + tw("store.inspect.community.title") + '</div><div>'
             + tw("store.inspect.community.body") + '</div></div>' : "")
+      // A pack channel talks to customers under the shop's name: say what it may do before the code warning,
+      // one plain line per power, so "runs code" is never the only thing the owner reads.
+      + (packChannels.length
+          ? '<div class="pkm-canh vang"><div class="pkm-canh-tieu">' + ic("inbox")
+            + tw("store.inspect.channel.title", { name: packChannels.map(x => '<code>' + esc(x) + '</code>').join(", ") })
+            + '</div><ul class="pkm-ds">'
+            + [tw("store.inspect.channel.inbox"), tw("store.inspect.channel.customers"),
+               tw("store.inspect.channel.webhook"), tw("store.inspect.channel.code")]
+                .map(x => '<li>' + x + '</li>').join("")
+            + '</ul></div>' : "")
       // Khối cảnh báo cho gói có mã: KHÔNG gập được, không icon ổ khoá, không làm mềm chữ.
       // `permissions` trong manifest là lời khai của tác giả, không có tầng nào chặn, và
       // `min_mode` chỉ giới hạn cái MODEL được gọi chứ không giới hạn cái mã làm được.
       //
       // Từ 0.64.70 bỏ ô "gõ đúng mã gói": chủ app thấy nó chỉ thêm một bước gõ máy móc mỗi lần
-      // cập nhật mà không làm ai đọc cảnh báo kỹ hơn. Cảnh báo vẫn hiện nguyên, nút Huỷ vẫn
-      // nhận tiêu điểm mặc định, và công tắc "bật ngay" của gói có mã vẫn mặc định tắt.
+      // cập nhật mà không làm ai đọc cảnh báo kỹ hơn. Cảnh báo vẫn hiện nguyên và nút Huỷ vẫn
+      // nhận tiêu điểm mặc định.
       + (coMa
         ? '<div class="pkm-canh do"><div class="pkm-canh-tieu">' + ic("triangle-alert")
           + tw("store.inspect.code.title") + '</div>'
@@ -350,20 +374,6 @@
                     ? " " + tw("store.inspect.code.more", { count: py.length - 12 }) : "")
                 + '</div>' : "")
           + '</div>' : "")
-      // Mặc định của công tắc đi theo BẬC của gói, không phải một hằng số:
-      //
-      //   có mã   tắt. Người dùng nên mở tệp ra xem trước khi cho nó chạy trong máy chủ mình.
-      //   dữ liệu bật. Gói chỉ-dữ-liệu không chạy gì cả - nó chỉ thêm một khuôn connector hay
-      //           vài tệp vào bộ não - nên cài xong mà nó nằm im là một cái bẫy chứ không phải
-      //           một lớp an toàn. Vấp thật khi thử đường di trú: kết nối đang chết, người dùng
-      //           bấm cài đúng gói cần, và KHÔNG có gì xảy ra vì gói vào máy ở trạng thái tắt.
-      + '<button class="pkm-gat" id="pkBat" type="button" aria-pressed="' + (batSan ? "true" : "false") + '">'
-      + '<span><span class="pkm-gat-t">' + tw("store.inspect.enable.title") + '</span>'
-      + '<span class="pkm-gat-s">'
-      + (batSan ? tw("store.inspect.enable.on_note")
-                : tw("store.inspect.enable.off_note"))
-      + '</span></span>'
-      + '<span class="pkm-cong"><span></span></span></button>'
       + '</div>'
       + '<div class="pkm-chan"><span class="mp-note" id="pkNote"></span>'
       + '<button class="mp-btn" ' + (tuTep ? 'id="pkKhac"' : 'data-act="close"') + '>'
@@ -377,15 +387,12 @@
     if (trai) trai.focus();
     const khac = document.getElementById("pkKhac");
     if (khac) khac.onclick = tuTep;
-    const gat = document.getElementById("pkBat");
-    gat.onclick = () => gat.setAttribute("aria-pressed",
-      gat.getAttribute("aria-pressed") === "true" ? "false" : "true");
     const note = document.getElementById("pkNote");
     document.getElementById("pkCai").onclick = async () => {
       note.textContent = tw("store.installing");
       const r = await postJson("/packs/install", {
         staging_id: d.staging_id, consent_sha256: d.sha256,
-        enable: gat.getAttribute("aria-pressed") === "true",
+        enable: true,
         source: d.source || { kind: "zip" },
         // Brain ĐANG MỞ. `currentBrainPath` là hàm toàn cục mà app.js phơi ra và cả
         // console.js lẫn chat-render.js đều dùng - đi qua nó thay vì tự đoán chỗ khác.
@@ -437,7 +444,7 @@
   // có đường tắt nào cài mà người dùng chưa thấy màn hình này.
   //
   // Trả "da_cai" khi gói đã cài và đang bật (không mở gì), "da_tat" khi đã cài nhưng đang tắt
-  // (bật lại là việc của người dùng ở trang kho), "khong_co" khi kho không có gói đó, "mo" khi
+  // (thẻ của gói trên trang kho có nút Bật), "khong_co" khi kho không có gói đó, "mo" khi
   // đã mở màn hình đồng ý.
   async function caiGoiKho(id, tuy) {
     tuy = tuy || {};
@@ -452,6 +459,221 @@
     return "mo";
   }
 
+  // ---- Update every installed pack in one go (2026-12-14) ----
+  //
+  // The banner lists what can be updated; before this each pack had to be opened, read and confirmed on its own,
+  // so five updates were five rounds of the same screen. "Update all" asks ONCE, on a list of every pack, then runs
+  // the same two server steps as a single update for each pack, in order: `/packs/install-url` (download, inspect,
+  // fingerprint checked against the catalog) and `/packs/install` (commit with that fingerprint as the consent). No
+  // new server route and no shorter path.
+  //
+  // The one confirm covers what the list shows for each pack, taken from the catalog: old and new version, whether
+  // it runs code, whether it adds an inbox channel, and which installed pack it replaces. `updateGuard` stops a
+  // pack whose download goes beyond that (another id, another fingerprint, code where the catalog said data only, a
+  // channel the catalog did not list, another pack replaced): that one is left alone and the owner updates it from
+  // its own card, where the full screen shows what it runs.
+  //
+  // Two kinds of pack are never updated from here, and the list says so before the confirm: one with no
+  // fingerprint in the catalog, and one whose assistants and skills live in another brain than the one open
+  // (installing writes into the open brain, which the single screen spells out and a list of many cannot).
+  //
+  // On/off state: a pack keeps its own. A pack that REPLACES another one is sent with `enable: false`, so the
+  // server's rule decides (`pack_install._bat_sau_cai`: the old pack's state carries over only for the official
+  // store's own release); a store someone else configured cannot have its replacement switched on by this list.
+  function updatePlan(packs) {
+    return (packs || []).filter(coBanMoi).map(g => {
+      const dl = g.download || {};
+      return { id: String(g.id || ""), name: nn(g.name, g.id), from: String(g.installed_version || ""),
+               to: String(g.version || ""), code: g.tier === "code", url: String(dl.url || ""),
+               sha256: String(dl.sha256 || ""), enabled: g.enabled !== false,
+               replaces: String(g.replaces_installed || ""),
+               // null: a catalog entry cached before the server sent this field (see `freshForUpdateAll`).
+               channels: Array.isArray((g.provides || {}).channels) ? g.provides.channels.map(String) : null,
+               otherBrain: !!g.add_to_brain, brainName: String(g.items_brain || ""), pack: g };
+    });
+  }
+
+  // "" when the pack may be updated from the list, otherwise why not (a short code). With no `d` it answers what
+  // is known before any download; with the inspected download `d` it checks that `d` is the pack the list showed.
+  function updateGuard(item, d) {
+    if (!item.url || !item.sha256) return "no_fingerprint";
+    if (item.otherBrain) return "other_brain";
+    if (!d) return "";
+    if (String(d.id || "") !== item.id) return "other_id";
+    if (String(d.sha256 || "") !== item.sha256) return "other_file";
+    if (d.tier === "code" && !item.code) return "runs_code";
+    if ((d.replaces || []).some(x => x !== item.replaces)) return "replaces_other";
+    const stem = x => String(x).replace(/^.*\//, "").replace(/\.py$/, "");
+    const got = (d.channels || []).map(stem);
+    // The catalog in hand does not say which channels the pack has, so the list could not show them.
+    if (got.length && !item.channels) return "stale_catalog";
+    if (got.some(x => !item.channels.includes(x))) return "adds_channel";
+    return "";
+  }
+
+  // The words for a pack the list leaves alone.
+  function updateSkipText(item, why) {
+    if (why === "other_brain") return tw("store.update_all.other_brain", { brain: item.brainName || "?" });
+    if (why === "stale_catalog") return tw("store.update_all.stale_catalog");
+    return tw("store.update_all.needs_review");
+  }
+
+  // A catalog cached before the server listed each pack's inbox channels is fetched again before the list is
+  // drawn: the list has to show the channels, and the guard checks the download against them.
+  async function freshForUpdateAll(packs) {
+    if ((packs || []).every(g => Array.isArray((g.provides || {}).channels))) return packs;
+    try {
+      const d = await (await fetch("/packs/store?refresh=1" + brainQuery("&"))).json();
+      if (d && d.ok) { _kho.dl = d; return (d.packs || []).filter(coBanMoi); }
+    } catch (e) { /* no fresh catalog: the list is drawn from what is in hand, the guard stays strict */ }
+    return packs;
+  }
+
+  // Runs the plan one pack at a time. `onStep(i, state, info)` with state "run" | "done" | "fail"; `post` is
+  // `postJson` (a test passes its own). One failed pack does not stop the others. Returns one row per pack.
+  async function runUpdateAll(plan, onStep, post, brain) {
+    const send = post || postJson;
+    const step = onStep || function () {};
+    const out = [];
+    for (let i = 0; i < plan.length; i++) {
+      const it = plan[i];
+      const fail = (error, review) => {
+        const row = { id: it.id, ok: false, error: error, review: !!review };
+        out.push(row); step(i, "fail", row);
+      };
+      const before = updateGuard(it, null);
+      if (before) { fail(updateSkipText(it, before), true); continue; }
+      step(i, "run", null);
+      const d = await send("/packs/install-url", { url: it.url, expect_sha256: it.sha256 });
+      if (!d || !d.ok) { fail((d && d.error) || tw("store.download_failed")); continue; }
+      const why = updateGuard(it, d);
+      if (why) { fail(updateSkipText(it, why), true); continue; }
+      const r = await send("/packs/install", {
+        staging_id: d.staging_id, consent_sha256: d.sha256,
+        enable: it.replaces ? false : it.enabled,
+        source: d.source || { kind: "zip" }, brain: brain || "brain",
+      });
+      if (!r || !r.ok) { fail((r && r.error) || tw("store.install_failed")); continue; }
+      const row = { id: it.id, ok: true, renamed: ((r.vault || {}).doi_ten || []),
+                    // It was on and the server left the new version off (a replacement from another store).
+                    off: it.enabled && r.enabled === false, warning: String(d.warning || "") };
+      out.push(row); step(i, "done", row);
+    }
+    return out;
+  }
+
+  // The mark at the end of a row. An icon alone says nothing to a screen reader, so each carries its words.
+  const UPDATE_STATE_KEY = { run: "store.update_all.st.run", done: "store.update_all.st.done",
+                             fail: "store.update_all.st.fail" };
+  function updateRowState(state) {
+    const mark = (cls, inner) => '<span class="' + cls + '" role="img" aria-label="'
+      + esc(tw(UPDATE_STATE_KEY[state])) + '">' + inner + '</span>';
+    if (state === "run") return mark("pkm-quay", "");
+    if (state === "done") return mark("pkm-upd-ok", ic("check"));
+    if (state === "fail") return mark("pkm-upd-bad", ic("triangle-alert"));
+    return "";
+  }
+
+  function showUpdateAll(el, host, packs) {
+    const plan = updatePlan(packs);
+    if (!plan.length) return;
+    const skip = plan.map(x => updateGuard(x, null));
+    const nRun = skip.filter(x => !x).length;
+    const nCode = plan.filter((x, i) => x.code && !skip[i]).length;
+    const hasChannel = plan.some((x, i) => (x.channels || []).length && !skip[i]);
+    let running = false, finished = false;
+    const m = modal(pkmDau(null, esc(tw("store.update_all.btn")),
+        esc(tw("store.updates_count", { count: plan.length }) + " " + tw("store.updates_tail")))
+      + '<div class="pkm-than">'
+      + '<ul class="pkm-upd-list">' + plan.map((x, i) =>
+          '<li class="pkm-upd-row' + (skip[i] ? " skip" : "") + '" data-upd-row="' + i + '">' + veAvatar(x.pack)
+          + '<div class="pkm-upd-chu"><div class="pkm-upd-ten">' + esc(x.name) + '</div>'
+          // The marks sit on the version line: a long name then wraps without pushing them around.
+          + '<div class="pkm-upd-ver">' + esc(x.from) + ' ' + ic("arrow-right") + ' <b>' + esc(x.to) + '</b>'
+          + (x.code ? ' <span class="kho-chip-ma">' + tw("store.tier.code") + '</span>' : "")
+          + ((x.channels || []).length ? ' <span class="kho-chip-ma">' + tw("store.update_all.channel") + '</span>' : "")
+          + '</div>'
+          // What else the confirm covers for this pack, said before the button: the pack it replaces, or why
+          // this list leaves it alone.
+          + (x.replaces && !skip[i]
+              ? '<div class="pkm-upd-info">' + tw("store.update_all.replaces",
+                  { id: '<code>' + esc(x.replaces) + '</code>' }) + '</div>' : "")
+          + (skip[i] ? '<div class="pkm-upd-info">' + esc(updateSkipText(x, skip[i])) + '</div>' : "")
+          + '<div class="pkm-upd-note" data-upd-note></div></div>'
+          + '<div class="pkm-upd-st" data-upd-st></div></li>').join("") + '</ul>'
+      + (nCode
+          ? '<div class="pkm-canh vang"><div class="pkm-canh-tieu">' + ic("triangle-alert")
+            + esc(tw("store.update_all.code.title", { count: nCode })) + infoBtn() + '</div>'
+            + infoBody(esc(tw("store.update_all.code.body"))
+                + (hasChannel ? '<br><br>' + esc(tw("store.update_all.channel.body")) : "")) + '</div>'
+          : "")
+      + '<div class="pkm-upd-keep">' + esc(tw("store.update_all.keep_state")) + '</div>'
+      + '</div>'
+      + '<div class="pkm-chan"><span class="mp-note" id="pkUpdNote"></span>'
+      + '<button class="mp-btn" id="pkUpdAllCancel">' + tw("common.cancel") + '</button>'
+      + (nRun ? '<button class="mp-btn primary" id="pkUpdAllGo">'
+          + esc(tw("store.update_all.go", { count: nRun })) + '</button>' : "")
+      + '</div>', true);
+
+    const note = document.getElementById("pkUpdNote");
+    const go = document.getElementById("pkUpdAllGo");
+    const cancel = document.getElementById("pkUpdAllCancel");
+    // While packs are being installed the dialog cannot be closed: the run goes on either way, and a closed
+    // dialog would hide which pack failed. After the run closing redraws the Store from fresh data.
+    const close = () => {
+      if (running) return;
+      dong();
+      if (finished) veKho(el, host, false, _kho.loai);
+    };
+    m.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = close);
+    m.onclick = (e) => { if (e.target === m) close(); };
+    cancel.onclick = close;
+    cancel.focus();     // Enter out of habit must not be "yes, install"
+    if (!go) return;
+
+    go.onclick = async () => {
+      if (running || finished) return;
+      running = true;
+      go.disabled = true; cancel.disabled = true;
+      m.querySelectorAll('[data-act="close"]').forEach(b => { b.disabled = true; });
+      const row = i => m.querySelector('[data-upd-row="' + i + '"]');
+      let nth = 0;
+      const rows = await runUpdateAll(plan, (i, state, info) => {
+        const li = row(i);
+        if (!li) return;
+        if (skip[i]) return;      // its row already says why it is left alone
+        li.className = "pkm-upd-row " + state;
+        li.querySelector("[data-upd-st]").innerHTML = updateRowState(state);
+        const nt = li.querySelector("[data-upd-note]");
+        if (state === "run") {
+          nth += 1;
+          note.textContent = tw("store.update_all.running", { i: nth, n: nRun });
+          if (li.scrollIntoView) li.scrollIntoView({ block: "nearest" });
+        } else if (state === "fail") nt.textContent = info.error;
+        else if (state === "done") {
+          const said = [];
+          if (info.off) said.push(esc(tw("store.update_all.now_off")));
+          if (info.warning) said.push(esc(info.warning));
+          if (info.renamed.length) said.push(info.renamed.map(x => tw("store.installed_renamed.row",
+            { goc: '<code>' + esc(x.goc || "") + '</code>', moi: '<code>' + esc(x.slug || "") + '</code>' })).join(", "));
+          nt.innerHTML = said.join("<br>");
+        }
+      }, null, (typeof currentBrainPath === "function" ? currentBrainPath() : "") || "brain");
+      running = false; finished = true;
+      const ok = rows.filter(x => x.ok).length;
+      note.textContent = ok === rows.length
+        ? tw("store.update_all.result_ok", { count: ok })
+        : tw("store.update_all.result_mixed", { ok: ok, total: rows.length });
+      note.className = "mp-note pkm-upd-done" + (ok === rows.length ? "" : " mixed");
+      m.querySelectorAll('[data-act="close"]').forEach(b => { b.disabled = false; });
+      go.style.display = "none";
+      cancel.disabled = false;
+      cancel.textContent = tw("common.close");
+      cancel.className = "mp-btn primary";
+      cancel.focus();
+    };
+  }
+
   // ---- Gỡ một connector ĐI KÈM APP khỏi kho Kết nối ----
   //
   // Ba bước, và bước nào cũng cần thiết: hỏi server xem cái gì sắp dừng (`plan`), hỏi NGƯỜI
@@ -461,7 +683,7 @@
   // dấu × bé ở góc thẻ là dịch vụ biến khỏi kho, không ai hỏi câu nào. Câu hỏi chỉ hiện đúng
   // trong ca đã có kết nối chạy, tức là ca hiếm hơn, còn ca thường thì im lặng.
   //
-  // Dùng chung cho cả thẻ trong kho lẫn dấu × trên trang Kết nối - hai lối vào một hành động
+  // Dùng chung cho cả thẻ trong kho lẫn dấu × trên trang Ứng dụng - hai lối vào một hành động
   // thì phải hỏi y hệt nhau. Vì thế nó nằm ở `window.JavisPacks`.
   async function goApp(ten, id) {
     const p = await postJson("/connect/core-toggle", { id: id, off: true, plan: true });
@@ -567,10 +789,10 @@
     }
     // Installed in another brain, nothing of it in this one (16/11/2026): install it here too.
     if (g.installed && g.add_to_brain) {
-      return { nhan: tw("store.btn.add_to_brain"), lop: "kho-btn kho-btn-chinh", act: "addbrain", tat: true };
+      return { nhan: tw("store.btn.add_to_brain"), lop: "kho-btn kho-btn-chinh", act: "addbrain", bat: true };
     }
     if (g.installed) {
-      return { nhan: tw("store.btn.uninstall"), lop: "kho-btn kho-btn-go", act: "go", tat: true };
+      return { nhan: tw("store.btn.uninstall"), lop: "kho-btn kho-btn-go", act: "go", bat: true };
     }
     return { nhan: tw("store.btn.install"), lop: "kho-btn kho-btn-chinh", act: "cai" };
   }
@@ -641,7 +863,7 @@
       + (g.tier === "code" ? '<span class="kho-chip-ma">' + tw("store.tier.code") + '</span>' : "")
       // A pack with no group already shows its kind in the group chip below: not twice.
       + (showKind === true && g.nhom ? '<span class="kho-nhom">' + esc(tw(lo.nhan)) + '</span>' : "")
-      + '<span class="kho-nhom">' + esc(g.nhom ? nhanNhom(g.nhom) : tw(lo.nhan)) + '</span>'
+      + '<span class="kho-nhom">' + esc(g.nhom ? nhanNhom(g.nhom, g.category_label) : tw(lo.nhan)) + '</span>'
       + '</span></div>'
       + '<div class="kho-ten">' + esc(nn(g.name, g.id))
       + (dai ? infoBtn() : "")
@@ -652,16 +874,42 @@
       + dongGoc(g)
       + dongDaCai(g)
       + '<div class="kho-nut">'
-      // Bật/tắt tạm một gói đã cài. Trước 0.55.34 nút này chỉ có ở khối "Đã cài" dưới trang;
-      // khối đó bỏ đi rồi nên nó về đây, chứ không được biến mất - tắt tạm KHÁC gỡ hẳn, và
-      // người ta cần nó khi một gói đang gây phiền mà chưa muốn mất cấu hình.
-      + (n.tat
-          ? '<button class="kho-btn kho-btn-phu" data-kho-act="tat" data-kho-id="' + esc(g.id)
-            + '">' + (g.enabled === false ? tw("cb.bat") : tw("cb.tat")) + '</button>'
+      // No on/off switch (owner, 2026-12-20): installed means on, and a pack nobody wants is uninstalled.
+      // Only a pack that is off anyway (switched off before this change, an update that replaced a pack
+      // from another store, a Javis version the pack does not support) gets a Turn on button, so it is
+      // never stuck off with no way back. There is no Turn off.
+      + (n.bat && g.enabled === false
+          ? '<button class="kho-btn kho-btn-chinh" data-kho-act="bat" data-kho-id="' + esc(g.id)
+            + '">' + tw("cb.bat") + '</button>'
           : "")
       + '<button class="' + n.lop + '" data-kho-act="' + n.act + '" data-kho-id="' + esc(g.id) + '">'
       + n.nhan + '</button></div>'
+      + rollbackButton(g)
       + '</div>';
+  }
+
+  // E3a: an update keeps the version it replaced. The card offers it back on a row of its own, under the main
+  // buttons: a rare action, so it never takes the place of Update or Uninstall.
+  function rollbackButton(g) {
+    if (!g || g.nguon === "app" || !g.installed || !g.previous_version) return "";
+    return '<div class="kho-nut"><button class="kho-btn kho-btn-phu kho-btn-lui" data-kho-act="lui" data-kho-id="'
+      + esc(g.id) + '">' + ic("undo-2") + ' ' + esc(tw("store.btn.rollback")) + '</button></div>';
+  }
+
+  // Asks once, then swaps the pack back (`POST /packs/rollback`). `post` and `ask` let a test stand in for the
+  // server and the dialog. Returns the server answer, or {ok: false, huy: true} when the owner said no.
+  async function rollbackPack(g, post, ask) {
+    const name = nn(g.name, g.id);
+    const yes = await (ask || hoi)({
+      id: g.id, ten: name, icon: g.icon, phu: name,
+      tieu: tw("store.rollback.title", { ver: g.previous_version || "?" }),
+      canhTieu: tw("store.btn.rollback"),
+      than: esc(tw("store.rollback.body", { cur: g.installed_version || "?" })),
+      co: tw("store.rollback.yes"),
+    });
+    if (!yes) return { ok: false, huy: true };
+    const r = await (post || postJson)("/packs/rollback", { id: g.replaces_installed || g.id });
+    return r && r.ok ? r : { ok: false, error: (r && r.error) || tw("store.rollback_failed") };
   }
 
   // Trạng thái lưới kho. Để ở module vì mọi lần bấm tab, bấm nhóm hay đổi trang đều chỉ VẼ LẠI
@@ -696,7 +944,7 @@
   // Danh mục cũ hơn ngần này (giây) thì trang Kho tự lấy lại một lần ở nền. Xem `veKho`.
   const CU_QUA = 30 * 60;
 
-  async function veKho(el, host, lamMoi, loaiDau, timDau) {
+  async function veKho(el, host, lamMoi, loaiDau, timDau, onlyUpdates) {
     host.innerHTML = '<div class="mp-empty">' + tw("store.catalog_loading") + '</div>';
     let d;
     try { d = await (await fetch("/packs/store" + (lamMoi ? "?refresh=1" + brainQuery("&") : brainQuery("?")))).json(); }
@@ -717,7 +965,7 @@
     _kho.trang = 1;
     _kho.tim = timDau || "";
     if (loaiDau && LOAI[loaiDau]) _kho.loai = loaiDau;
-    _kho.nhom = "Tất cả";
+    _kho.nhom = onlyUpdates ? "Có bản mới" : "Tất cả";
     veLuoi(el, host);
 
     // Danh mục cache 6 giờ ở phía server (`packs_store.TTL`). Với việc TÌM một gói mới thì 6
@@ -794,8 +1042,13 @@
     // Nhóm chỉ liệt kê nhóm THẬT SỰ có hàng trong loại đang xem. Một hàng bấm vào ra lưới rỗng
     // làm người ta tưởng kho hỏng, trong khi sự thật chỉ là loại đó chưa có mục nào thuộc nhóm.
     const dem = {};
-    cungLoai.forEach(g => { const k = g.nhom || "Khác"; dem[k] = (dem[k] || 0) + 1; });
-    const tenNhom = Object.keys(dem).sort((a, b) => a.localeCompare(b, "vi"));
+    const labels = new Map();
+    cungLoai.forEach(g => {
+      const k = g.nhom || "Khác";
+      dem[k] = (dem[k] || 0) + 1;
+      if (!labels.has(k) || labels.get(k) === k) labels.set(k, nhanNhom(k, g.category_label));
+    });
+    const tenNhom = Object.keys(dem).sort((a, b) => labels.get(a).localeCompare(labels.get(b)));
 
     // Gói do người ngoài gửi vào kho. Chủ kho đọc mã trước khi trộn nên chúng KHÔNG phải hàng
     // lạ, nhưng người cài vẫn có quyền muốn xem riêng - và khi kho lớn dần thì đây là bộ lọc
@@ -871,6 +1124,12 @@
             .map(k => '<button class="kho-chip" data-kho-moi="' + k + '">'
               + esc(tw(LOAI[k].nhan)) + ' ('
               + capNhat.filter(g => (g.kind || "bundle") === k).length + ')</button>').join("")
+        // 2026-12-14: one button for every pack in the banner. From two packs up; a single one has its own
+        // button on its card, with the full confirm screen.
+        + (capNhat.length > 1
+            ? '<button class="kho-btn kho-btn-chinh kho-update-all" data-kho-update-all>'
+              + ic("download") + esc(tw("store.update_all.btn")) + '</button>'
+            : "")
         + '</div>'
       : "";
 
@@ -881,7 +1140,7 @@
     const dsNhom = [["Tất cả", cungLoai.length, tw("studio.all")], ["Đã cài", daCai.length, tw("ol.installed")]]
       .concat(capNhatLoai.length ? [["Có bản mới", capNhatLoai.length, tw("cs.upd_have_new")]] : [])
       .concat(congDong.length ? [["Cộng đồng", congDong.length, tw("store.community")]] : [])
-      .concat(tenNhom.map((t, i) => [t, dem[t], nhanNhom(t), i === 0]));
+      .concat(tenNhom.map((t, i) => [t, dem[t], labels.get(t), i === 0]));
     const chonNhom = dsNhom.map(([ten, so, nhan]) => '<option value="' + esc(ten) + '"'
       + (_kho.nhom === ten ? " selected" : "") + '>' + esc(nhan) + ' (' + so + ')</option>').join("");
 
@@ -985,6 +1244,16 @@
       _kho.loai = b.dataset.khoMoi; _kho.nhom = "Có bản mới";
       _kho.trang = 1; _kho.tim = ""; lai();
     });
+    host.querySelectorAll("[data-kho-update-all]").forEach(b => b.onclick = () => {
+      if (b.disabled) return;
+      b.disabled = true;
+      freshForUpdateAll(capNhat).then(list => {
+        b.disabled = false;
+        if (host.isConnected === false) return;   // the Store was left while the catalog was fetched
+        if (list !== capNhat) lai();              // a fresh catalog: the banner and the cards follow it
+        showUpdateAll(el, host, list);
+      });
+    });
     // Same typed words, on the All tab.
     host.querySelectorAll("[data-kho-search-all]").forEach(b => b.onclick = () => doiLoai("all", true));
     host.querySelectorAll("[data-kho-trang]").forEach(b => b.onclick = () => {
@@ -1029,6 +1298,12 @@
       const act = b.dataset.khoAct;
       if (act === "cai") return tuUrl(el, g.download.url, g.download.sha256, g);
       if (act === "go") return hopGo(el, g.id);
+      if (act === "lui") {
+        return rollbackPack(g).then(r => {
+          if (r.ok) veKho(el, host, false, _kho.loai);
+          else if (!r.huy) alert(r.error);
+        });
+      }
       if (act === "addbrain") {
         b.disabled = true;
         return postJson("/packs/add-to-brain", {
@@ -1039,8 +1314,8 @@
           else { b.disabled = false; alert((r && r.error) || tw("store.add_to_brain_failed")); }
         });
       }
-      if (act === "tat") {
-        return postJson("/packs/toggle", { id: g.id, enabled: g.enabled === false }).then(r => {
+      if (act === "bat") {
+        return postJson("/packs/toggle", { id: g.id, enabled: true }).then(r => {
           if (r && r.ok) veKho(el, host, false, _kho.loai);
           else alert((r && r.error) || tw("store.toggle_failed"));
         });
@@ -1413,9 +1688,11 @@
     // lần vẽ lại mà không dính sang lượt sau.
     const loaiDau = _loaiCho;
     const timDau = _timCho;
+    const onlyUpdates = _openUpdatesNext;
     const veTrang = _veLuot;
     _loaiCho = "";
     _timCho = "";
+    _openUpdatesNext = false;
 
     el.innerHTML =
       // Nút quay lại: chỉ hiện khi VÀO TỪ một trang năng lực. Vào thẳng từ thanh bên thì không
@@ -1443,7 +1720,7 @@
       if (s && s.go) s.go(veTrang.id);
     };
     const hostKho = document.getElementById("pkKho");
-    if (hostKho) veKho(el, hostKho, false, loaiDau, timDau);
+    if (hostKho) veKho(el, hostKho, false, loaiDau, timDau, onlyUpdates);
   }
 
   // Mở kho với một loại đã lọc sẵn. Tab "Kho cài đặt" trên trang Trợ lý / Kỹ năng / Quy
@@ -1451,12 +1728,14 @@
   // một kho, một chỗ sửa, và người dùng học một lần là xong.
   //
   // `tim` là từ khoá điền sẵn vào ô tìm. Dùng cho đường "kết nối này đang dừng vì dịch vụ của
-  // nó đã ra kho" trên trang Kết nối: bấm một nút là tới thẳng đúng gói cần cài, thay vì thả
+  // nó đã ra kho" trên trang Ứng dụng: bấm một nút là tới thẳng đúng gói cần cài, thay vì thả
   // người dùng vào một kho vài chục mục rồi bảo họ tự tìm cái vừa biến mất.
-  function moKho(loai, tuTrang, nhanTrang, tim) {
+  // `onlyUpdates` opens on the "Có bản mới" group: only the installed packs with a newer version.
+  function moKho(loai, tuTrang, nhanTrang, tim, onlyUpdates) {
     _loaiCho = LOAI[loai] ? loai : "";
     _veTrang = tuTrang ? { id: tuTrang, nhan: nhanTrang || tuTrang } : null;
     _timCho = tim || "";
+    _openUpdatesNext = !!onlyUpdates;
     if (window.Alpine && Alpine.store("nav")) Alpine.store("nav").go("packs");
   }
 
@@ -1466,9 +1745,11 @@
   // chỉ gõ được đúng một chữ rồi văng con trỏ, và chỉ có gõ THẬT qua đường vẽ lại mới bắt
   // được lỗi đó.
   window.JavisPacks = { render: render, moKho: moKho, LOAI: LOAI, goApp: goApp, hoi: hoi,
-                        coBanMoi: coBanMoi, nutThe: nutThe, theKho: theKho,
+                        coBanMoi: coBanMoi, nutThe: nutThe, theKho: theKho, rollbackPack: rollbackPack,
                         ghiConTro: ghiConTro, traConTro: traConTro, veKho: veKho,
                         caiGoiKho: caiGoiKho, caiPluginZip: caiPluginZip,
                         showNeedPassword: showNeedPassword,
-                        pluginZipView: pluginZipView };
+                        pluginZipView: pluginZipView,
+                        updatePlan: updatePlan, updateGuard: updateGuard, runUpdateAll: runUpdateAll,
+                        showUpdateAll: showUpdateAll, freshForUpdateAll: freshForUpdateAll };
 })();

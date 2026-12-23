@@ -46,6 +46,14 @@ class ChannelsDeps:
 _DEPS: "ChannelsDeps" = None   # type: ignore
 
 
+def _reload_bot(b: dict) -> None:
+    """A bot whose accounts or tokens changed: an enabled one restarts its pollers, a switched-off one restarts what
+    keeps filing its inbox (`chatbot_runtime.start_filing`, wired as `refresh_filing`)."""
+    fn = getattr(_DEPS, "restart_bot" if b.get("enabled") else "refresh_filing", None) if _DEPS else None
+    if fn:
+        fn(b["id"])
+
+
 def _400(msg: str, **them):
     return JSONResponse({"ok": False, "error": msg, **them}, status_code=400)
 
@@ -83,10 +91,13 @@ def _tai_khoan_thong_nhat(brain: str = "") -> list:
     """Mọi tài khoản kênh về MỘT khuôn. Không nhánh theo tên kênh: mỗi loại kênh (kind) cho một
     cách LIỆT KÊ, còn hình dạng bản ghi thì như nhau.
 
-    `brain` rỗng = mọi brain. Có brain thì chỉ trả tài khoản BOT của brain đó (cộng tài khoản
-    chưa gán chủ). Tài khoản `kind == "account"` (Zalo cá nhân) KHÔNG lọc: chúng là kết nối ở
-    trang Kết nối, không thuộc brain nào, nên lọc chúng đi là làm mất một kênh có thật.
+    `brain` rỗng = mọi brain. With a brain, only the accounts of that brain, whatever their kind, by
+    `channel_accounts.brain_owners` (#2452): a personal Zalo connection has no brain of its own on the Apps page, so it
+    belongs to the brain of the bot serving it; an account nothing assigns belongs to the default brain. Before, a
+    personal Zalo and its bot's name showed in every brain.
     """
+    br = str(brain or "").strip()
+    owners = channel_accounts.brain_owners() if br else {}
     da_co = {a["id"]: a for a in conversations.tai_khoan()}
     bots = chatbot_store.list_bots()
     bot_cua = {}
@@ -98,7 +109,9 @@ def _tai_khoan_thong_nhat(brain: str = "") -> list:
         m = channels.module(s.id)
         nl = dict(s.nang_luc)
         if s.kind == "bot":
-            for a in channel_accounts.list_accounts(s.id, brain=brain):
+            for a in channel_accounts.list_accounts(s.id):
+                if br and not channel_accounts.in_brain(owners.get(f"{s.id}:{a['id']}", a.get("brain")), br):
+                    continue
                 b = bot_cua.get(a["id"])
                 st = {}
                 if b:
@@ -145,6 +158,8 @@ def _tai_khoan_thong_nhat(brain: str = "") -> list:
         elif s.kind == "account" and m and callable(getattr(m, "tai_khoan", None)):
             for a in m.tai_khoan():
                 key = f"{s.id}:{a['id']}"
+                if br and not channel_accounts.in_brain(owners.get(key) or (bot_cua.get(a["id"]) or {}).get("brain"), br):
+                    continue
                 tk = da_co.get(key) or {}
                 # Bot đang trực tài khoản này (từ 0.64.80 Zalo cá nhân cũng gắn được bot). Có bot
                 # bật thì vòng đọc chạy dù công tắc Ghi hội thoại tắt, nên "đang chạy" phải tính cả.
@@ -158,7 +173,8 @@ def _tai_khoan_thong_nhat(brain: str = "") -> list:
                     "bot_id": b.get("id") or "", "bot_name": b.get("name") or "",
                     "bot_icon": b.get("icon") or "", "bot_enabled": bool(b.get("enabled")),
                     "bot_brain": b.get("brain") or "",
-                    "brain": "",   # kết nối ở trang Kết nối, không thuộc brain nào
+                    # A connection of the Apps page has no brain of its own: it goes with its bot's (#2452).
+                    "brain": owners.get(key) or b.get("brain") or "",
                     "state": ("error" if a.get("loi") else "running" if theo_doi else "off"),
                     "loi": a.get("loi") or "", "lan_cuoi": a.get("lan_cuoi") or 0,
                     "watch": bool(a.get("theo_doi")), "ghi": theo_doi,
@@ -206,18 +222,34 @@ def register(app, deps: ChannelsDeps):
     @router.post("/channels/accounts")
     async def channels_account_create(channel: str = Form(...), token: str = Form(""),
                                       label: str = Form(""), bot_username: str = Form(""),
-                                      brain: str = Form("")):
+                                      brain: str = Form(""), dup_ack: str = Form("")):
         """Thêm tài khoản token. Chưa kiểm (không có bot_username) thì kiểm luôn ở đây."""
+        channel = str(channel or "").strip().lower()
         if _generated_key(channel):
             return _create_generated(channel, label, brain)
         ext = str(bot_username or "").strip()
         meta = {}
+        p = _prepare_token(channel, token, None)
+        if p is not None:
+            if not p.get("ok"):
+                return _400(p.get("error") or localefmt.chu("Token không hợp lệ", "Invalid token"),
+                            code=p.get("code") or "invalid_credentials")
+            # A channel that rewrites its credential is always verified here, whatever the form sent as username.
+            token, ext = p["token"], ""
         if not ext:
             r = await verify_token(channel, token)
             if isinstance(r, JSONResponse) or not r.get("ok"):
-                return r if isinstance(r, JSONResponse) else _400(r.get("error") or localefmt.chu("Token không hợp lệ", "Invalid token"))
+                return r if isinstance(r, JSONResponse) else _400(
+                    r.get("error") or localefmt.chu("Token không hợp lệ", "Invalid token"),
+                    code=r.get("code") or "invalid_credentials")
             ext = r.get("username") or ""
             meta = {k: r[k] for k in ("vao_duoc_nhom", "account_type", "bot_name") if k in r}
+            meta.update(r.get("meta") or {})
+            refused = _covered_network_refusal(channel, r.get("network"), dup_ack)
+            if refused:
+                return refused
+            if r.get("network"):
+                meta["network"] = r["network"]
         aid, loi = channel_accounts.create_account({
             "channel": channel, "token": token, "label": label, "external_id": ext, "meta": meta,
             # Thêm từ brain nào thì thuộc brain đó (0.62.4). Không truyền = chưa gán chủ, thẻ
@@ -247,20 +279,48 @@ def register(app, deps: ChannelsDeps):
     @router.post("/channels/accounts/{account_id}/update")
     async def channels_account_update(account_id: str, label: str = Form(""), token: str = Form(""),
                                       bot_username: str = Form(""), brain: str = Form(None),
-                                      settings: str = Form(None)):
+                                      settings: str = Form(None), dup_ack: str = Form("")):
         patch = {}
         cur = channel_accounts.get_account(account_id)
-        m = channels.module((cur or {}).get("channel") or "")
-        if cur and _generated_key(cur.get("channel") or ""):
-            if token.strip():
-                # The stored secret is the HASH of a generated key: a pasted value would never match any call.
-                return _400(localefmt.chu("Khoá của kênh này do Javis sinh: dùng nút Xoay khoá.",
-                                          "Javis generates this channel's key: use Rotate key."))
-            if isinstance(settings, str) and callable(getattr(m, "clean_settings", None)):
-                st, loi = m.clean_settings(settings)
-                if loi:
-                    return _400(loi)
-                patch["meta"] = {**(cur.get("meta") or {}), **st}
+        cur_channel = (cur or {}).get("channel") or ""
+        m = channels.module(cur_channel)
+        if cur and _generated_key(cur_channel) and token.strip():
+            # The stored secret is the HASH of a generated key: a pasted value would never match any call.
+            return _400(localefmt.chu("Khoá của kênh này do Javis sinh: dùng nút Xoay khoá.",
+                                      "Javis generates this channel's key: use Rotate key."))
+        # Numeric account settings, for any channel module that declares them (not only generated-key ones).
+        if cur and isinstance(settings, str) and callable(getattr(m, "clean_settings", None)):
+            st, loi = m.clean_settings(settings)
+            if loi:
+                return _400(loi)
+            patch["meta"] = {**(cur.get("meta") or {}), **st}
+        p = _prepare_token(cur_channel, token, channel_accounts.get_token(account_id)) if cur and token.strip() else None
+        if p is not None:
+            if not p.get("ok"):
+                return _400(p.get("error") or localefmt.chu("Token không hợp lệ", "Invalid token"),
+                            code=p.get("code") or "invalid_credentials")
+            token = p["token"]
+            r = await verify_token(cur_channel, token, account_id=account_id)
+            if isinstance(r, JSONResponse):
+                return r
+            if not r.get("ok"):
+                return _400(r.get("error") or localefmt.chu("Token không hợp lệ", "Invalid token"),
+                            code=r.get("code") or "invalid_credentials")
+            bot_username = r.get("username") or ""
+            # An edit that keeps the network the account already had is not asked again. An account saved before
+            # this check (no recorded network) is let through only when its identity is unchanged: it can be
+            # re-saved, never repointed to another account on a covered network without the acknowledgement.
+            recorded = str((cur.get("meta") or {}).get("network") or "")
+            same_identity = bool(cur.get("external_id")) and str(r.get("username") or "") == str(cur.get("external_id"))
+            if r.get("network") and r["network"] != recorded:
+                refused = _covered_network_refusal(cur_channel, r["network"], dup_ack,
+                                                   legacy=not recorded and same_identity)
+                if refused:
+                    return refused
+            if r.get("meta"):
+                patch["meta"] = {**(patch.get("meta") or cur.get("meta") or {}), **r["meta"]}
+            if r.get("network"):
+                patch["meta"] = {**(patch.get("meta") or cur.get("meta") or {}), "network": r["network"]}
         if label.strip():
             patch["label"] = label
         # `brain` không gửi = KHÔNG đụng (client cũ giữ nguyên hành vi). Gửi chuỗi rỗng = gỡ
@@ -277,8 +337,7 @@ def register(app, deps: ChannelsDeps):
         # Token đổi thì poller đang chạy phải khởi động lại mới ăn.
         if token.strip():
             for b in chatbot_store.bots_using_account(account_id):
-                if b.get("enabled") and _DEPS and getattr(_DEPS, "restart_bot", None):
-                    _DEPS.restart_bot(b["id"])
+                _reload_bot(b)
         return {"ok": True, "account": channel_accounts.get_account(account_id)}
 
     @router.post("/channels/accounts/{account_id}/watch")
@@ -300,8 +359,8 @@ def register(app, deps: ChannelsDeps):
         if channel_accounts.get_account(account_id):
             return _400(localefmt.chu("Tài khoản bot ghi vào hộp thư khi bot đang bật; không có công tắc riêng.",
                                        "A bot account writes to the inbox while its bot is on; it has no separate switch."))
-        return _404(localefmt.chu("không có tài khoản kênh nào id đó (hoặc đang tắt ở trang Kết nối)",
-                                  "no channel account with that id (or it is off on the Connections page)"))
+        return _404(localefmt.chu("không có tài khoản kênh nào id đó (hoặc đang tắt ở trang Ứng dụng)",
+                                  "no channel account with that id (or it is off on the Apps page)"))
 
     @router.post("/channels/accounts/{account_id}/import-history")
     async def channels_account_import_history(account_id: str, channel: str = Form("")):
@@ -332,8 +391,7 @@ def register(app, deps: ChannelsDeps):
             if con:
                 # Bot còn tài khoản khác: poller đang chạy phải nạp lại, không thì nó vẫn ôm
                 # cái tài khoản vừa bị gỡ cho tới lần khởi động sau.
-                if b.get("enabled") and _DEPS and getattr(_DEPS, "restart_bot", None):
-                    _DEPS.restart_bot(b["id"])
+                _reload_bot(b)
                 continue
             # Hết sạch tài khoản: bot không có token thì không bật lên được nữa. TẮT HẲN nó cho
             # cấu hình nói thật, thay vì để một con bot khoe "đang bật" mà không trực gì.
@@ -369,8 +427,7 @@ def register(app, deps: ChannelsDeps):
             ok, loi = chatbot_store.update_bot(bot_id, {"account_ids": chatbot_store.account_ids_of(moi) + [account_id]})
             if not ok:
                 return _400(loi)
-            if moi.get("enabled") and _DEPS and getattr(_DEPS, "restart_bot", None):
-                _DEPS.restart_bot(bot_id)
+            _reload_bot(moi)
             conversations.set_account_bot(key, bot_id)
             conversations.set_no_bot(key, False)
         return {"ok": True, "bot_tat": bot_tat}
@@ -466,7 +523,8 @@ async def verify_token(channel: str, token: str, account_id: str = "", bot_id: s
             "partner answer in the admin chat, type /agent <name> right in Zalo.")}
     r = await m.verify_token(tok)
     if not r.get("ok"):
-        return {"ok": False, "error": r.get("error") or localefmt.chu(f"Token không hợp lệ ({s.nhan} từ chối).",
+        return {"ok": False, "code": r.get("code") or "invalid_credentials",
+                "error": r.get("error") or localefmt.chu(f"Token không hợp lệ ({s.nhan} từ chối).",
                                                                   f"Invalid token ({s.nhan} rejected it).")}
     username = r.get("username") or ""
     # Trùng: tài khoản nào đã giữ đúng con bot này (theo kênh). Sửa chính nó thì bỏ qua.
@@ -493,4 +551,51 @@ async def verify_token(channel: str, token: str, account_id: str = "", bot_id: s
     for k in ("vao_duoc_nhom", "account_type"):
         if k in r:
             ra[k] = r[k]
+    # Optional account meta a channel module wants stored (pack channels); shown only through PUBLIC_META.
+    if isinstance(r.get("meta"), dict):
+        ra["meta"] = r["meta"]
+    # The social network behind the account (a pack channel that bridges several), see `_covered_network_refusal`.
+    net = channels.clean_network(r.get("network"))
+    if net:
+        ra["network"] = net
     return ra
+
+
+def _covered_network_refusal(channel: str, network, ack: str, legacy: bool = False):
+    """400 when a channel account would answer a network a CORE channel already answers, without the owner's ack.
+
+    Messenger already answers Facebook and Instagram. A pack channel bridging many networks could connect
+    the same Instagram account again: one customer message would arrive twice and could get two replies under the
+    shop's name. The account form shows that warning and sends `dup_ack=<network>` once the owner ticks it; this check
+    makes the warning impossible to skip from outside the form. `legacy`: an account saved before the core recorded a
+    network, edited without a change of identity (same `external_id`), is let through so it is never locked; the
+    caller decides that, a repointed account is never legacy."""
+    net = channels.clean_network(network)
+    covered = channels.covered_networks()
+    if not net or net not in covered or covered[net] == channel or legacy:
+        return None
+    if str(ack or "").strip().lower() == net:
+        return None
+    s = channels.spec(covered[net])
+    by = s.nhan if s else covered[net]
+    return _400(localefmt.chu(
+        f"{net.capitalize()} đã nối qua kênh {by}. Nối thêm ở đây thì khách nhắn một lần, bot thấy hai lần và có thể "
+        "trả lời hai lần. Hãy xác nhận trên form nếu vẫn muốn nối.",
+        f"{net.capitalize()} is already connected through the {by} channel. Connecting it here too means one customer "
+        "message arrives twice and may be answered twice. Confirm on the form if you still want it."),
+        code="network_covered_by_core")
+
+
+def _prepare_token(channel: str, new: str, old):
+    """Optional channel hook `prepare_token(new, old) -> {"ok", "token"} | {"ok": False, "error", "code"}`.
+
+    Lets a channel turn what the form sent into the credential it stores (merge a partial edit into the stored one,
+    refuse a change of provider identity) before it is verified. None when the channel has no such hook."""
+    fn = getattr(channels.module(channel), "prepare_token", None)
+    if not callable(fn):
+        return None
+    try:
+        r = fn(str(new or ""), old)
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {e}", "code": "invalid_credentials"}
+    return r if isinstance(r, dict) else {"ok": False, "code": "invalid_credentials"}

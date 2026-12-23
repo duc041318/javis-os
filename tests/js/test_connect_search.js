@@ -8,7 +8,8 @@ const path = require("path");
 const vm = require("vm");
 
 const ROOT = path.resolve(__dirname, "..", "..");
-const SRC = fs.readFileSync(path.join(ROOT, "dashboard", "console.js"), "utf8");
+// 2026-12-14: the Models page moved from console.js to console-models.js and the Apps page to console-apps.js (lazy groups "models" and "apps").
+const SRC = fs.readFileSync(path.join(ROOT, "dashboard", "console-apps.js"), "utf8");
 const CSS = fs.readFileSync(path.join(ROOT, "dashboard", "console.css"), "utf8");
 const VI = JSON.parse(fs.readFileSync(path.join(ROOT, "dashboard", "i18n", "vi.json"), "utf8"));
 const EN = JSON.parse(fs.readFileSync(path.join(ROOT, "dashboard", "i18n", "en.json"), "utf8"));
@@ -64,7 +65,7 @@ check("the hidden attribute really hides the list (CSS display:grid would beat i
 check("Connected tab has a search box once there are more than 3 accounts",
   SRC.includes('conns.length > 3 ? \'<input class="js-input conn-search" id="connQ"'));
 check("the search covers accounts and built-in sources",
-  SRC.includes('#connList .conn-card') && SRC.includes('#ambWrap .amb-card'));
+  SRC.includes('let hits = drawAccounts();') && SRC.includes('#ambWrap .amb-card'));
 check("green notices about the engine are gone", !SRC.includes("cs.cn_w_chatgpt") && !SRC.includes("cs.cn_w_hub"));
 check("the yellow warning for an engine without tool calls stays", SRC.includes("cs.cn_w_notool_a"));
 check("search input is at least 16px", /\.conn-search \{[^}]*font-size: 16px/.test(CSS));

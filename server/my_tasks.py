@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import calendar
 import json
+import json_store
 import kept
 import re
 import time
@@ -89,6 +90,8 @@ class MyTasksDeps:
     ask: Optional[Callable[[str], Any]] = None
     # Google Calendar (0.427.0): async events(brain, start_iso, end_iso) -> {ok, connected, events, error}.
     calendar: Optional[Callable[..., Any]] = None
+    # Header countdown (2026-11-29): the dashboard's brain-picker value for a brain key, so a click switches to it.
+    brain_ui: Optional[Callable[[str], str]] = None
 
 
 def _now() -> float:
@@ -435,6 +438,24 @@ def timed_due(t: dict, day: str, hm: str) -> bool:
     return start - mins <= now_m < start + LATE_GRACE_MIN
 
 
+def countdown(tasks: list, day: str, hm: str) -> list:
+    """Appointments of `day` inside their reminder window right now: from the reminder (N minutes before, 15 when
+    unset) until they start. The header status line counts these down (owner, 2026-11-29). Soonest first."""
+    out = []
+    now_m = _hm_min(hm)
+    for t in tasks or []:
+        if not isinstance(t, dict) or t.get("kind") != "appt" or not _TIME.match(str(t.get("time") or "")):
+            continue
+        mins = remind_minutes(t)
+        if mins is None or not open_on(t, day):
+            continue
+        start = _hm_min(t["time"])
+        if start - max(mins, 1) <= now_m < start:
+            out.append(t)
+    out.sort(key=lambda t: t["time"])
+    return out
+
+
 def timed_text(t: dict, hm: str) -> str:
     if t.get("kind") == "appt":
         return appt_text(t)
@@ -497,6 +518,23 @@ def nudge_text(task: dict, state: dict) -> str:
                              f"Habit reminder: {title}. The streak is at {state['cur']} days, do today's one.")
     return localefmt.chu(f"Nhắc thói quen: {title}. Làm hôm nay để bắt đầu chuỗi giữ lửa.",
                          f"Habit reminder: {title}. Do it today to start the streak.")
+
+
+# The task card under a reminder of "Mine" (2026-12-04): the same row as on the Tasks page (tick box, name, open
+# button), so the owner ticks it or opens it from the reminder itself. One markdown link "[name](#mt=<h|t|a>:<id>@<day>
+# @<brain>)" that the dashboard draws as that row (chat-render.js); the web chat and the bell get it, the outside
+# channels (Telegram, Zalo) get the plain line, where an in-app link means nothing. h = habit, t = task, a = appointment
+# (no tick box: an appointment is not ticked done).
+def chat_card(task: dict, day: str, brain_ui: str = "brain", kind: str = "task") -> str:
+    from urllib.parse import quote
+    tid = str(task.get("id") or "")
+    if not re.fullmatch(r"[\w.-]{1,80}", tid) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(day or "")):
+        return ""
+    k = {"habit": "h", "appt": "a"}.get(kind, "t")
+    # The name is the link text: brackets and line breaks would end the link early.
+    name = re.sub(r"\s+", " ", re.sub(r"[\[\]]", "", str(task.get("title") or ""))).strip()[:120] or tid
+    b = quote(str(brain_ui or "brain"), safe="")
+    return f"[{name}](#mt={k}:{tid}@{day}@{b})"
 
 
 # ---- habit coach (0.427.0) ----
@@ -685,33 +723,32 @@ class MyTasks:
         return Path(self.deps.brain_root(brain)) / "Javis" / STORE
 
     def load(self, brain: str) -> dict:
+        # A file that is not JSON is kept aside, never silently overwritten. A read error (EMFILE...) keeps the file
+        # and hands back the last good copy, or an empty store `save` refuses to write (json_store, #2512).
         p = self._path(brain)
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(d, dict):
-                d.setdefault("tasks", [])
-                d.setdefault("projects", [])
-                d.setdefault("rev", 0)
-                for t in d["tasks"]:
-                    if isinstance(t, dict) and not isinstance(t.get("tags"), list):
-                        t["tags"] = task_tags(t)
-                return d
-        except FileNotFoundError:
-            pass
-        except Exception as e:   # a broken file is kept aside, never silently overwritten
-            try:
-                p.rename(p.with_suffix(".broken-%d.json" % int(_now())))
-            except Exception:
-                pass
-            print(f"[my-tasks] unreadable store {p}: {type(e).__name__}: {e}")
-        return {"tasks": [], "projects": [], "rev": 0}
+        d = json_store.load(p, empty=lambda: {"tasks": [], "projects": [], "rev": 0})
+        if not isinstance(d, dict):
+            return {"tasks": [], "projects": [], "rev": 0}
+        if not isinstance(d.get("tasks", []), list):   # JSON, but not a task store: keep it aside as well
+            json_store.quarantine(p)
+            return {"tasks": [], "projects": [], "rev": 0}
+        d.setdefault("tasks", [])
+        d.setdefault("projects", [])
+        d.setdefault("rev", 0)
+        for t in d["tasks"]:
+            if isinstance(t, dict) and not isinstance(t.get("tags"), list):
+                t["tags"] = task_tags(t)
+        return d
 
     def save(self, brain: str, data: dict) -> None:
+        p = self._path(brain)
+        json_store.guard(data, p)
         data["rev"] = int(data.get("rev") or 0) + 1
         data["tasks"] = data.get("tasks", [])[-MAX_TASKS:]
-        p = self._path(brain)
         p.parent.mkdir(parents=True, exist_ok=True)
-        self.deps.atomic_write_text(str(p), json.dumps(data, ensure_ascii=False, indent=1))
+        text = json.dumps(data, ensure_ascii=False, indent=1)
+        self.deps.atomic_write_text(str(p), text)
+        json_store.remember(p, text)
 
     @staticmethod
     def _find(data: dict, tid: str) -> Optional[dict]:
@@ -731,6 +768,16 @@ class MyTasks:
         if task.get("habit") and not task.get("repeat"):
             task["repeat"] = {"unit": "day", "n": 1}
         data = self.load(brain)
+        # One checklist row, one task per brain. The route holds _io across lookup and insert.
+        # A retry must never overwrite a later edit or tick on the Tasks page.
+        key = str(p.get("chat_key") or "")
+        if re.fullmatch(r"[a-f0-9]{32}", key) and not task.get("repeat") and task["kind"] == "task":
+            existing = next((t for t in data["tasks"] if t.get("chat_key") == key), None)
+            if existing:
+                return {"ok": True, "task": existing, "rev": data["rev"]}
+            task["chat_key"] = key
+            if p.get("chat_done") is True:
+                task.update(status="done", done_at=now, done_by="me")
         data["tasks"].append(task)
         self.save(brain, data)
         return {"ok": True, "task": task, "rev": data["rev"]}
@@ -807,6 +854,8 @@ class MyTasks:
             return _err("dữ liệu việc không hợp lệ", "invalid task data")
         data = self.load(brain)
         if self._find(data, task["id"]) is None:
+            if task.get("chat_key") and any(t.get("chat_key") == task["chat_key"] for t in data["tasks"]):
+                task.pop("chat_key")
             data["tasks"].append(task)
             self.save(brain, data)
         return {"ok": True, "rev": data["rev"]}
@@ -825,6 +874,7 @@ class MyTasks:
         if copy:
             item["id"] = "m_" + uuid.uuid4().hex[:10]
             item["created_at"] = item["updated_at"] = _now()
+        item.pop("chat_key", None)  # The original conversation stays in its brain.
         _set_tags(item, [])   # tags belong to a brain
         dst = self.load(to_brain)
         dst["tasks"].append(item)
@@ -880,6 +930,40 @@ class MyTasks:
                 _set_tags(t, [x for x in task_tags(t) if x != pid])
         self.save(brain, data)
         return {"ok": True, "project": cur, "tasks": moved, "rev": data["rev"]}
+
+    async def upcoming(self, now: Optional[datetime] = None) -> list:
+        """`countdown` over the brains the scheduler visits, each item with its brain and the epoch it starts at."""
+        tz = self.deps.tz() if self.deps.tz else None
+        now = now or datetime.now(tz)
+        today, hm = now.date().isoformat(), now.strftime("%H:%M")
+        try:
+            brains = list(self.deps.scheduler_brains() or []) if self.deps.scheduler_brains else []
+        except Exception:
+            brains = []
+        items, seen = [], set()
+        for brain in brains + ["brain"]:
+            try:
+                root = kept.resolved(self.deps.brain_root(brain))
+            except Exception:
+                continue
+            if root in seen or not self._path(brain).exists():
+                continue
+            seen.add(root)
+            async with self._io:
+                tasks = list(self.load(brain).get("tasks", []))
+            for t in countdown(tasks, today, hm):
+                hh, mm = (int(x) for x in t["time"].split(":"))
+                start = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                ui = brain
+                if self.deps.brain_ui:
+                    try:
+                        ui = self.deps.brain_ui(brain)
+                    except Exception:
+                        ui = brain
+                items.append({"id": t.get("id"), "title": str(t.get("title") or "")[:160], "time": t["time"],
+                              "start_ts": start.timestamp(), "brain": brain, "brain_ui": ui})
+        items.sort(key=lambda x: x["start_ts"])
+        return items
 
     # ---- habit reminders (0.424.0) ----
     async def tick(self) -> int:
@@ -967,10 +1051,19 @@ class MyTasks:
                                                              "sent": _now(), "done": 0})
                             self.save_coach(brain, c2)
                     kind = "habit" if st is not None else "appt" if t.get("kind") == "appt" else "task"
+                    ui = "brain"
+                    if self.deps.brain_ui:
+                        try:
+                            ui = self.deps.brain_ui(brain) or "brain"
+                        except Exception:
+                            ui = "brain"
+                    card = chat_card(t, today, ui, kind)
+                    full = (text + "\n\n" + card) if card else text
                     if st is None:
-                        await self.deps.notify("", text, brain=brain, dedup=f"{kind}:{t.get('id')}:{today}", source="mytask")
+                        await self.deps.notify("", full, brain=brain, dedup=f"{kind}:{t.get('id')}:{today}", source="mytask",
+                                               ngan=text)
                     else:
-                        await self.deps.notify("", text, brain=brain, dedup=f"{kind}:{t.get('id')}:{today}")
+                        await self.deps.notify("", full, brain=brain, dedup=f"{kind}:{t.get('id')}:{today}", ngan=text)
                     sent += 1
                 except Exception as e:
                     print(f"[my-tasks] habit reminder not sent: {type(e).__name__}: {e}")
@@ -998,6 +1091,12 @@ class MyTasks:
                      "over_clears": int(cl.get("over_clears") or 0)}
             return {"ok": True, "tasks": d["tasks"], "projects": d["projects"], "rev": d["rev"], "coach": coach,
                     "clean": clean, "done_total": done_total(d["tasks"])}
+
+        @router.get("/my-tasks/next")
+        async def my_tasks_next():
+            """Appointments about to start, in every brain the reminders visit (`countdown`). The header status line
+            asks once a minute; reading the stores is cheap and changes nothing."""
+            return {"ok": True, "items": await self.upcoming()}
 
         @router.post("/my-tasks/mark")
         async def my_tasks_mark(payload: dict = Body(None)):

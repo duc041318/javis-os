@@ -14,7 +14,8 @@
    503, 504, 520-530) mới đưa ra bản tốt gần nhất đã thấy, để người dùng thấy Javis kèm dải "Đang kết nối lại" thay cho
    trang lỗi. Bản đó có thể cũ hơn máy chủ: freshness.js hỏi phiên bản ngay khi máy chủ lên lại và tải lại trang khi
    lệch. Mọi yêu cầu khác service worker không đụng tới, nên lý do "không cache" ở trên vẫn nguyên. */
-const KHO = "javis-khung-v1";
+// v2 (2026-12-17): a store from before the member rule below may hold a member's page; activate drops it.
+const KHO = "javis-khung-v2";
 const tam = (s) => s === 502 || s === 503 || s === 504 || (s >= 520 && s <= 530);
 
 function khoaKhung(req) {
@@ -24,6 +25,16 @@ function khoaKhung(req) {
   if (req.mode === "navigate" && u.pathname === "/") return u.origin + "/";
   if (/^\/static\/i18n\/[a-z]{2,3}\.json$/.test(u.pathname)) return u.origin + u.pathname;
   return "";
+}
+
+// A page "/" served to a signed-in account that is not the owner (main.root sends X-Javis-Member: 1) is never kept:
+// "/" differs per account since 2026-12-17 (javis-fresh `member`), and the copy is shared by everyone on this browser,
+// so the owner could be handed a member's dashboard during a restart, or the reverse. Only the owner's page (or a
+// signed-out one) is kept. account-mode.js reloads once if the page it got does not match who is signed in.
+function keepable(key, r) {
+  if (!r.ok || r.redirected) return false;
+  const member = key.slice(-1) === "/" && !!(r.headers && r.headers.get) && r.headers.get("X-Javis-Member") === "1";
+  return !member;
 }
 
 self.addEventListener("install", (e) => self.skipWaiting());
@@ -39,11 +50,12 @@ self.addEventListener("fetch", (event) => {
   event.respondWith((async () => {
     try {
       const r = await fetch(event.request);
-      if (r.ok && !r.redirected) {
+      if (keepable(khoa, r)) {
         const kho = await caches.open(KHO);
         await kho.put(khoa, r.clone()).catch(() => {});
         return r;
       }
+      if (r.ok) return r;
       if (tam(r.status)) { const cu = await caches.match(khoa); if (cu) return cu; }
       return r;
     } catch (loi) {
@@ -77,7 +89,7 @@ self.addEventListener("push", (event) => {
     // tag: thông báo cùng tag thì cái mới ĐÈ cái cũ thay vì xếp chồng. Server đặt tag theo
     // id mẩu thư nên mỗi kết quả đúng một dòng, gửi lại không nhân đôi.
     tag: d.tag || "javis",
-    data: { url: d.url || "/" },
+    data: { url: d.url || "/", nid: d.nid || "" },
     renotify: true,
   };
   event.waitUntil((async () => {
@@ -98,10 +110,24 @@ self.addEventListener("push", (event) => {
   })());
 });
 
+// What the owner did with a push (owner, 2026-11-23): a tap or a swipe teaches Javis which kinds are worth a buzz
+// (server/push_policy.py). Fire and forget: a lost report only means one data point less.
+function engage(notification, ev) {
+  const nid = notification && notification.data && notification.data.nid;
+  if (!nid) return Promise.resolve();
+  return fetch("/push/engage", { method: "POST", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify({ nid: nid, ev: ev }) }).catch(() => {});
+}
+
+self.addEventListener("notificationclose", (event) => {
+  event.waitUntil(engage(event.notification, "close"));
+});
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = (event.notification.data && event.notification.data.url) || "/";
   event.waitUntil((async () => {
+    await engage(event.notification, "open");
     const list = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
     // Đã mở Javis ở đâu đó thì FOCUS đúng tab đó rồi nhắn cho nó mở mẩu thư, chứ đừng mở
     // thêm một tab thứ hai - người dùng sẽ có hai bản Javis chạy song song, mỗi bản một

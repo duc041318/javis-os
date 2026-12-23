@@ -104,8 +104,11 @@ check("security tab answers for a browser session", d.get("ok") is True, d)
 check("lists the devices signed in", len(d.get("sessions") or []) == 3, len(d.get("sessions") or []))
 cur = [x for x in d["sessions"] if x.get("current")]
 check("marks the device asking as current", len(cur) == 1 and cur[0].get("ip") == "203.0.113.10")
+# The tokens the browsers hold, not the keys of c.SESSIONS: those are stored hashed, so they could never show up here.
+_raw = [v for cl in (a, b, c2) for v in cl.cookies.values() if len(v) >= 20]
 check("never exposes a raw session token",
-      all(len(x["id"]) == 16 for x in d["sessions"]) and not any(t in json.dumps(d) for t in c.SESSIONS))
+      len(_raw) >= 3 and all(len(x["id"]) == 16 for x in d["sessions"])
+      and not any(t in json.dumps(d) for t in _raw), len(_raw))
 check("history carries the failed and ok sign-ins",
       {"login_fail", "login_ok", "login_new_network"} <= {e.get("event") for e in d.get("events") or []})
 check("failed sign-ins of the last 7 days are counted", d.get("fails_7d") == 1, d.get("fails_7d"))
@@ -246,9 +249,11 @@ check("Hostinger compose binds 7777 to 127.0.0.1 when DOMAIN_NAME is set",
 js = (ROOT / "dashboard" / "console.js").read_text(encoding="utf-8")
 check("Account page has a Security tab", 'data-ac-tab="security"' in js and "renderSecurity" in js)
 css = (ROOT / "dashboard" / "console.css").read_text(encoding="utf-8")
-check("Account page hides the page header so its tabs sit at the top (owner, 2026-11-09)",
+# 2026-12-14 (owner): no page has the shared heading any more, the element left index.html; the tabs still sit flush at the top.
+index_html = (ROOT / "dashboard" / "index.html").read_text(encoding="utf-8")
+check("Account page has no page header, so its tabs sit at the top (owner, 2026-11-09)",
       'cv.classList.toggle("cview-tk", id === "account" || id === "webhooks")' in js
-      and ".cview.cview-tk .cview-head { display: none; }" in css)
+      and 'class="cview-head"' not in index_html and ".cview.cview-tk .cview-body { padding-top: 0; }" in css)
 check("Security tab reads /auth/security and can sign out other devices",
       'fetch("/auth/security")' in js and "/auth/sessions/revoke" in js)
 vi = json.loads((ROOT / "dashboard" / "i18n" / "vi.json").read_text(encoding="utf-8"))

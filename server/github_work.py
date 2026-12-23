@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import sys
 import threading
 import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
@@ -187,10 +188,16 @@ def gate_repo(sid: str, brain: str, repo: Dict[str, Any], force: bool = False) -
                 _last_gate[key] = fp
             return None
         rec = github_repos.find(brain, repo["full_name"]) or {}
-        report = github_gate.run_gate(wt, _base(repo), checks_for(rec, wt))
+        report = github_gate.run_gate(wt, _base(repo), checks_for(rec, wt),
+                                      timeout_s=rec.get("check_timeout_s", github_gate.CHECK_TIMEOUT_S))
         report["full_name"] = repo["full_name"]
+        # A time limit says nothing about this revision. Allow the next attempt even
+        # when only the budget or machine load has changed.
         with _lock:
-            _last_gate[key] = fp
+            if any(r.get("timed_out") for r in report.get("failed", [])):
+                _last_gate.pop(key, None)
+            else:
+                _last_gate[key] = fp
         return report
     finally:
         with _lock:
@@ -312,20 +319,20 @@ _PERM_RE = re.compile(r"(returned error: 403|returned error: 404|Permission to \
 
 def auth_message() -> str:
     return _c("GitHub không nhận đăng nhập của Javis khi đẩy code: chưa kết nối, hoặc token đã hết hạn hay bị thu hồi. "
-              "Vào trang Kết nối, đăng nhập lại GitHub. Kết nối xong Javis tự đẩy lại ngay, không cần nhắn gì, code "
+              "Vào trang Ứng dụng, đăng nhập lại GitHub. Kết nối xong Javis tự đẩy lại ngay, không cần nhắn gì, code "
               "đã commit trên máy không mất.",
               "GitHub did not accept Javis's sign-in when pushing: not connected, or the token expired or was revoked. "
-              "Sign in to GitHub again on the Connections page. Once connected Javis pushes again on its own, no "
+              "Sign in to GitHub again on the Apps page. Once connected Javis pushes again on its own, no "
               "message needed; the committed code on this machine is safe.")
 
 
 def _perm_message(full_name: str) -> str:
     login = (github_repos.status().get("login") or "?") if github_repos.token() else "?"
     return _c(f"Tài khoản GitHub {login} không có quyền ghi vào {full_name}. Đăng nhập bằng nút Đăng nhập với GitHub thì "
-              "cài app Javis cho repository này (trang Kết nối, phần chọn repository); dùng token thì token cần quyền ghi Contents "
+              "cài app Javis cho repository này (trang Ứng dụng, phần chọn repository); dùng token thì token cần quyền ghi Contents "
               "(token cổ điển: quyền repository). Sửa xong Javis tự đẩy lại.",
               f"GitHub account {login} cannot write to {full_name}. With Sign in with GitHub, install the Javis app on "
-              "this repository (Connections page, repository picker); with a token, it needs Contents write (classic token: the "
+              "this repository (Apps page, repository picker); with a token, it needs Contents write (classic token: the "
               "repository scope). Once fixed Javis pushes again on its own.")
 
 
@@ -463,6 +470,11 @@ def ship(sid: str, brain: str, repo: Dict[str, Any], report: Dict[str, Any]) -> 
 # ============================================================
 # Fix rounds
 # ============================================================
+def _fix_target(row: Dict[str, Any]) -> str:
+    """The repo and optional PR in a fix header distinguish simultaneous fixes in one chat."""
+    return f"repo {row['full_name']}" + (f", PR #{row['pr_number']}" if row.get("pr_number") else "")
+
+
 async def request_fix(row: Dict[str, Any], why: str, details: str, key: str) -> bool:
     """Ask the chat's engine to fix something, as the next turn of that chat. Counted; stuck past the limit."""
     sid, fn = row["sid"], row["full_name"]
@@ -480,8 +492,7 @@ async def request_fix(row: Dict[str, Any], why: str, details: str, key: str) -> 
         return False
     st().update(sid, fn, fix_rounds=rounds, exec="running")
     prompt = "\n".join([
-        f"{FIX_MARKER} {why} (vòng sửa {rounds}/{MAX_FIX_ROUNDS}, repo {fn}"
-        + (f", PR #{row['pr_number']}" if row.get("pr_number") else "") + ")",
+        f"{FIX_MARKER} {why} (vòng sửa {rounds}/{MAX_FIX_ROUNDS}, {_fix_target(row)})",
         details,
         "",
         "Làm đúng thứ tự: 1) tái hiện ĐÚNG lỗi này ở máy, trong thư mục làm việc của repo (chạy lại đúng lệnh đã đỏ); "
@@ -604,6 +615,12 @@ async def _after_turn_repo(sid: str, brain: str, repo: Dict[str, Any], user_mess
             gate = dict(row.get("gate") or {})
             gate.pop("ship_failed", None)
             st().update(sid, fn, gate=gate, exec="done" if row.get("head_sha") else "idle", stuck_reason="")
+        elif row.get("exec") == "running" and row.get("ci") == "red":
+            # request_fix set running before starting this turn. With no patch there is no push
+            # to clear it, and the watcher will not start another fix for the same SHA.
+            header = str(user_message or "").lstrip().partition("\n")[0]
+            if header.startswith(FIX_MARKER) and header.endswith(f", {_fix_target(row)})"):
+                st().update(sid, fn, exec="done")
         # A review round that changed nothing: the author weighed the findings and rejected them (spec 10). Its
         # reasons are in the chat; the findings no longer hold the merge.
         if row and _is_review_turn(user_message) and (row.get("gate") or {}).get("review_open"):
@@ -630,6 +647,11 @@ async def _after_turn_repo(sid: str, brain: str, repo: Dict[str, Any], user_mess
         gate = dict(row.get("gate") or {})
         gate.pop("ship_failed", None)
         row = st().update(sid, fn, gate=gate)
+    if not report["ok"] and any(r.get("timed_out") for r in report.get("failed", [])):
+        reason = github_gate.summary(report)
+        st().update(sid, fn, exec="stuck", stuck_reason=reason)
+        await _say(sid, f"**{fn}**\n{reason}", False)
+        return report
     if not report["ok"]:
         head = await asyncio.to_thread(github_repos.git_out, ["rev-parse", "HEAD"], repo["worktree"])
         why = _c("Kiểm tra ở máy đỏ trước khi đẩy lên", "Local checks failed before push") if not report["secrets"] \
@@ -826,14 +848,45 @@ def _ci_snapshot(row: Dict[str, Any]) -> Dict[str, Any]:
     return {"pr": pr, "head": head, "items": items, "required": required}
 
 
-def _failed_logs(row: Dict[str, Any], failed: List[Dict[str, Any]]) -> str:
+# Why a red job came with no log. The fix turn used to get only a link, and the engine went looking for a bug in code
+# that builds fine (owner, 23/11/2026: javisos-blog PR #58, a private repo whose job left no log at all).
+NO_LOG_DENIED = ("GitHub từ chối cho đọc log của job này (GitHub {status}): token GitHub của Javis thiếu quyền Actions "
+                 "(Read). Người dùng cấp thêm ở thẻ GitHub trên trang Ứng dụng. Không có log thì đừng đoán lỗi trong code.")
+NO_LOG_NEVER_RAN = ("GitHub không có log cho job này: job gần như chắc chưa hề chạy (repo private hết phút GitHub "
+                    "Actions, chạm hạn mức chi tiêu, hoặc máy chạy CI lỗi). Nếu đúng commit này "
+                    "chạy xanh ở máy thì lỗi không nằm ở code: nói rõ vậy, không sửa gì, và chỉ người dùng "
+                    "mở link job để đọc dòng lỗi.")
+NO_LOG_UNREACHABLE = "Không tải được log của job này ({error})."
+
+
+def _failed_logs_info(row: Dict[str, Any], failed: List[Dict[str, Any]]) -> Tuple[str, bool]:
+    """Logs of the failed jobs for the fix turn, plus whether every Actions job among them left no log at all (it never
+    ran: worth one rerun, like a runner failure). A job whose log GitHub refuses or cannot send says why."""
     gh = github_repos.client()
-    parts = []
+    parts, never_ran, jobs = [], 0, 0
     for f in failed[:3]:
-        log = gh.job_log(row["full_name"], f["job_id"]) if f.get("job_id") else ""
-        tail = _redact(log)[-LOG_TAIL:] if log else ""
-        parts.append(f"Kiểm tra đỏ: {f['name']} ({f.get('url') or ''})" + (f"\n```\n{tail}\n```" if tail else ""))
-    return "\n\n".join(parts)
+        log, note = "", ""
+        if f.get("job_id"):
+            jobs += 1
+            try:
+                log = gh.job_log(row["full_name"], f["job_id"], strict=True)
+                if not log.strip():
+                    note, never_ran = NO_LOG_NEVER_RAN, never_ran + 1
+            except GitHubError as e:
+                if e.status in (401, 403):
+                    note = NO_LOG_DENIED.format(status=e.status)
+                elif e.status in (404, 410):
+                    note, never_ran = NO_LOG_NEVER_RAN, never_ran + 1
+                else:
+                    note = NO_LOG_UNREACHABLE.format(error=e)
+        tail = _redact(log)[-LOG_TAIL:] if log.strip() else ""
+        parts.append(f"Kiểm tra đỏ: {f['name']} ({f.get('url') or ''})" + (f"\n```\n{tail}\n```" if tail else "")
+                     + (f"\n{note}" if note else ""))
+    return "\n\n".join(parts), bool(jobs) and never_ran == jobs
+
+
+def _failed_logs(row: Dict[str, Any], failed: List[Dict[str, Any]]) -> str:
+    return _failed_logs_info(row, failed)[0]
 
 
 def _base_also_red(row: Dict[str, Any], failed_names: List[str]) -> bool:
@@ -917,7 +970,7 @@ async def on_red(row: Dict[str, Any], snap: Dict[str, Any]) -> Dict[str, Any]:
     if snap.get("required"):
         failed = [x for x in failed if x["name"] in snap["required"]] or failed
     names = [x["name"] for x in failed]
-    logs = await asyncio.to_thread(_failed_logs, row, failed)
+    logs, never_ran = await asyncio.to_thread(_failed_logs_info, row, failed)
     if await asyncio.to_thread(_base_also_red, row, names):
         reason = _c(f"CI đỏ ({', '.join(names)}) nhưng nhánh {row.get('base_branch')} cũng đỏ đúng các kiểm tra đó: "
                     "không phải lỗi của thay đổi này. Javis không sửa lan ra ngoài phạm vi.",
@@ -927,7 +980,8 @@ async def on_red(row: Dict[str, Any], snap: Dict[str, Any]) -> Dict[str, Any]:
         await _say(sid, f"**{fn}**: {reason}{_pr_tail(row)}", False, once=f"basered:{sid}:{fn}:{row['head_sha']}")
         return st().get(sid, fn) or row
     # One rerun, only for a failure that looks like the runner and not the code (spec 9.3).
-    if not row.get("rerun_used") and _INFRA.search(logs or "") and any(x.get("job_id") for x in failed):
+    # A job that left no log at all never ran (minutes, spending limit, runner): same treatment.
+    if not row.get("rerun_used") and (never_ran or _INFRA.search(logs or "")) and any(x.get("job_id") for x in failed):
         if st().mark_step(f"rerun:{sid}:{fn}:{row['head_sha']}"):
             try:
                 gh = github_repos.client()
@@ -941,8 +995,12 @@ async def on_red(row: Dict[str, Any], snap: Dict[str, Any]) -> Dict[str, Any]:
             except (GitHubError, github_repos.RepoError):
                 pass
     why = _c(f"CI đỏ: {', '.join(names) or '?'}", f"CI failed: {', '.join(names) or '?'}")
-    await _say(sid, f"**{fn}**: {why}{_pr_tail(row)}", False, once=f"red:{sid}:{fn}:{row['head_sha']}")
-    await request_fix(row, why, logs, f"{sid}:{fn}:ci:{row['head_sha']}")
+    # A rerun a person asked for (`rerun_ci`) that fails again is a new result on the same commit: it gets its own
+    # notice and fix round instead of meeting the step keys of the first red.
+    again = int((row.get("gate") or {}).get("reruns") or 0)
+    tag = f"{row['head_sha']}:rerun{again}" if again else row["head_sha"]
+    await _say(sid, f"**{fn}**: {why}{_pr_tail(row)}", False, once=f"red:{sid}:{fn}:{tag}")
+    await request_fix(row, why, logs, f"{sid}:{fn}:ci:{tag}")
     return st().get(sid, fn) or row
 
 
@@ -975,7 +1033,7 @@ async def merge_now(row: Dict[str, Any], pr: Dict[str, Any], by_person: bool = F
     lock = _MERGE_LOCKS.setdefault(fn.lower(), asyncio.Lock())
     async with lock:
         # A person pressing Merge again after a failure is a new decision; the automatic attempt happens once per head.
-        key = f"merge:{fn}:{head}" + (f":person:{time.time():.0f}" if by_person else "")
+        key = f"merge:{fn}:{head}" + (f":person:{time.time_ns()}" if by_person else "")
         if not st().mark_step(key):
             return st().get(sid, fn) or row
         gh = github_repos.client()
@@ -989,6 +1047,13 @@ async def merge_now(row: Dict[str, Any], pr: Dict[str, Any], by_person: bool = F
             return st().get(sid, fn) or row
         if fresh.get("mergeable") is False:
             return await _conflict(row)
+        if by_person and fresh.get("draft") and row.get("pr_node_id"):
+            # Javis opens drafts and marks them ready only on green CI (on_green). Without CI, a person's Merge on
+            # this same head is that go-ahead; otherwise GitHub refuses the merge of a draft.
+            try:
+                await asyncio.to_thread(gh.mark_ready, fn, row["pr_node_id"])
+            except (GitHubError, github_repos.RepoError):
+                pass
         rec = github_repos.find(row.get("brain") or "", fn) or {}
         last_err = ""
         for method in rec.get("merge_methods") or ["squash", "merge", "rebase"]:
@@ -1205,10 +1270,22 @@ async def check_post_merge(row: Dict[str, Any]) -> Dict[str, Any]:
                            f"**{fn}**: merged, but the checks on {row.get('base_branch')} after the merge failed. "
                            "Waiting next jobs will not start until the branch is green again."), False,
                    once=f"postred:{sid}:{fn}:{sha}")
+        if not st().queue_list(sid):
+            _release_worktrees(sid)
         return row
     row = st().update(sid, fn, post_merge="green")
     await maybe_next(sid)
     return row
+
+
+def _release_worktrees(sid: str) -> None:
+    """Every repo of the chat is merged and checked and no next job waits: the chat is done working, so its worktree
+    goes now, in the background (worktree_janitor, 2026-12-15). Its next turn rebuilds it on the branch it was on."""
+    try:
+        import worktree_janitor
+        worktree_janitor.release_chat_soon(sid, trigger="merged")
+    except Exception as e:  # noqa: BLE001 - a cleanup must never break the watcher
+        print(f"[worktree cleanup] merged {str(sid)[:12]}: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 async def maybe_next(sid: str) -> bool:
@@ -1218,6 +1295,7 @@ async def maybe_next(sid: str) -> bool:
         return False
     job = st().queue_take(sid)
     if not job:
+        _release_worktrees(sid)
         return False
     prompt = (f"{FIX_MARKER} Việc kế tiếp người dùng đã giao (PR trước đã merge, kiểm tra sau merge đã qua):\n"
               f"{job['text']}\n\nLàm việc này trên nhánh mới tách từ nhánh chính mới nhất. Chỉ làm đúng việc này.")
@@ -1537,17 +1615,69 @@ async def review_fix(sid: str, full_name: str) -> Dict[str, Any]:
 
 
 async def review_skip(sid: str, full_name: str, merge: bool = True) -> Dict[str, Any]:
-    """"Skip and merge": the findings stop holding the PR, and it merges now when CI is green."""
+    """"Skip and merge": the findings stop holding the PR, and it merges now when CI is green.
+
+    "merge_failed" counts too: a person asking again after a refused merge (a draft since marked ready) is a new
+    decision. merge_now reads the PR again first, so a moved head goes back to CI instead of merging."""
     row = _review_row(sid, full_name)
     gate = dict(row.get("gate") or {})
     if gate.get("review_open"):
         gate["review_dismissed"] = gate.pop("review_open")
         row = st().update(sid, full_name, gate=gate)
-    await _say(sid, _c(f"**{full_name}**: đã bỏ qua các phát hiện của review chéo theo lựa chọn của bạn.",
-                       f"**{full_name}**: the cross-review findings were skipped, as you chose."), True)
-    if merge and row.get("integ") == "ready" and row.get("ci") in ("green", "no_ci"):
+        await _say(sid, _c(f"**{full_name}**: đã bỏ qua các phát hiện của review chéo theo lựa chọn của bạn.",
+                           f"**{full_name}**: the cross-review findings were skipped, as you chose."), True)
+    if merge and row.get("integ") in ("ready", "merge_failed") and row.get("ci") in ("green", "no_ci"):
         return await merge_by_person(sid, full_name)
     return {"row": _row_view(row)}
+
+
+def _rerun_denied(status: int) -> str:
+    return _c(f"GitHub không cho chạy lại (GitHub {status}): token GitHub của Javis cần quyền Actions là Read and "
+              "write. Cấp thêm ở thẻ GitHub trên trang Ứng dụng rồi thử lại.",
+              f"GitHub refused the rerun (GitHub {status}): Javis's GitHub token needs Actions set to Read and write. "
+              "Grant it on the GitHub card of the Apps page, then try again.")
+
+
+async def rerun_ci(sid: str, full_name: str) -> Dict[str, Any]:
+    """A person asked to rerun the failed CI of the chat's PR (owner, 23/11/2026: "how do I let you do that?"). Reruns
+    the failed GitHub Actions jobs of the PR's current head; the watcher then follows the new result as usual, and a
+    second red on the same commit gets its own notice and fix round."""
+    row = st().get(sid, full_name)
+    if not row or not row.get("pr_number"):
+        raise github_repos.RepoError(_c("Cuộc này chưa có PR cho repository đó.", "This chat has no PR for that repository."))
+    if row.get("integ") == "merged":
+        raise github_repos.RepoError(_c("PR đã merge, không còn CI nào để chạy lại.", "The PR is merged, no CI to rerun."))
+    try:
+        snap = await asyncio.to_thread(_ci_snapshot, row)
+    except GitHubError as e:
+        raise github_repos.RepoError(_c(f"Chưa đọc được CI từ GitHub ({e}).", f"Could not read CI from GitHub ({e}).")) from None
+    jobs = [x for x in snap["items"] if x.get("job_id") and (x["conclusion"] in _BAD or x["conclusion"] == "cancelled")]
+    if not jobs:
+        if any(x["status"] != "completed" for x in snap["items"]):
+            raise github_repos.RepoError(_c("CI đang chạy, chưa có job đỏ nào để chạy lại.",
+                                            "CI is still running; no failed job to rerun yet."))
+        raise github_repos.RepoError(_c("Không có job GitHub Actions nào đỏ hoặc bị huỷ để chạy lại.",
+                                        "No failed or cancelled GitHub Actions job to rerun."))
+    gh = github_repos.client()
+    for x in jobs:
+        try:
+            await asyncio.to_thread(gh.rerun_job, full_name, x["job_id"])
+        except GitHubError as e:
+            if e.status in (401, 403):
+                raise github_repos.RepoError(_rerun_denied(e.status)) from None
+            raise github_repos.RepoError(_c(f"GitHub không chạy lại được {x['name']} ({e}).",
+                                            f"GitHub could not rerun {x['name']} ({e}).")) from None
+    gate = dict(row.get("gate") or {})
+    gate["reruns"] = int(gate.get("reruns") or 0) + 1
+    # The person chose to try this commit again: an old "stuck on this commit" mark must not hold back its green.
+    gate.pop("stuck_head", None)
+    # rerun_used: the automatic rerun is not spent a second time on top of the person's.
+    row = st().update(sid, full_name, head_sha=snap["head"], ci="running", pushed_at=time.time(), exec="running",
+                      stuck_reason="", rerun_used=1, gate=gate)
+    names = ", ".join(x["name"] for x in jobs)
+    await _say(sid, _c(f"**{full_name}**: đã chạy lại CI ({names}). Javis theo dõi kết quả như mọi lần.",
+                       f"**{full_name}**: CI rerun started ({names}). Javis follows the result as usual."), True)
+    return {"rerun": [x["name"] for x in jobs], "row": _row_view(row)}
 
 
 def _is_review_turn(user_message: str) -> bool:
@@ -1673,6 +1803,9 @@ async def run_watcher() -> None:
             print(f"[github watcher] {type(e).__name__}: {e}")
         try:
             await retry_due()
+            from cloud_results import poll
+            from sessions import get_store
+            await asyncio.to_thread(poll, get_store())
         except Exception as e:  # noqa: BLE001
             print(f"[github retry] {type(e).__name__}: {e}")
         await asyncio.sleep(delay)

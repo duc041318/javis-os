@@ -86,7 +86,9 @@ function page({ downCalls, typed }) {
   check("it needs /app-version and vi.json as JSON twice in a row, 90 seconds at most",
     /json\("\/app-version"\), json\("\/static\/i18n\/vi\.json"\)/.test(fresh) && /dat >= 2 \|\| Date\.now\(\) - batDau > 90000/.test(fresh));
   check("a version change seen while updating goes through it", /if \(window\.__javisUpdating\) \{ choSanRoiTaiLai\(\); return; \}/.test(fresh));
-  const consoleJs = read("dashboard/console.js");
+// 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+// "settings"); what this test pins about them is read from both files together.
+  const consoleJs = read("dashboard/console.js") + "\n" + read("dashboard/console-settings.js");
   check("every update success in console.js reloads through it",
     (consoleJs.match(/setTimeout\(_taiLaiKhiSan, 1500\)/g) || []).length === 4 && !/setTimeout\(\(\) => location\.reload\(\), 1500\)/.test(consoleJs));
   check("the rail version falls back to the always fresh javis-fresh block, not v0.4.3",
@@ -99,12 +101,13 @@ function page({ downCalls, typed }) {
   check("pet draws 30 frames a second when idle, 15 asleep",
     /var khoang = nguGat \? 66 : \(state === "idle" && now - chuotLuc > 1600 && gatLuc <= now \? 33 : 0\);/.test(pet));
   const app = read("dashboard/app.js");
-  // 2026-11-12: behind a management page (or in a hidden tab) the starfield does not even ask for frames: a timer looks
-  // again a few times a second. It used to ask for a frame on every frame only to return at once.
-  check("the starfield draws nothing behind a management page and waits on a timer there",
+  // 2026-11-12: behind a management page (or in a hidden tab) the starfield does not even ask for frames. It used to
+  // ask for a frame on every frame only to return at once. 2026-12-13: it no longer looks again on a timer either; the
+  // tab coming back or `in-console` leaving <body> wakes it (the full shape is in test_idle_and_page_leaks.js).
+  check("the starfield draws nothing behind a management page and waits there to be woken",
     /const isParked = \(\) => document\.hidden \|\| document\.body\.classList\.contains\("in-console"\);/.test(app)
-    && /const wake = \(\) => \{ if \(isParked\(\)\) setTimeout\(wake, STAR_PARKED_MS\); else requestAnimationFrame\(draw\); \};/.test(app)
-    && /else setTimeout\(wake, parked \? STAR_PARKED_MS : /.test(app) && /if \(parked \|\| wait > 0\) return;/.test(app));
+    && /if \(watchingPark\) parkedAsleep = true;\n\s*else setTimeout\(wake, STAR_PARKED_MS\);/.test(app)
+    && /else if \(parked\) wake\(\);/.test(app) && /if \(parked \|\| wait > 0\) return;/.test(app));
   check("the brain graph is paused right after it is built when the app opens on another page",
     /await reloadGraph\(\);\n[\s\S]{0,300}window\.JavisRecomputeGraph\(\)/.test(app) && /window\.JavisRecomputeGraph = recomputeGraph;/.test(consoleJs));
 

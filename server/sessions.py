@@ -29,11 +29,13 @@ import time
 import uuid
 import zlib
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import hashlib
+import heapq
 import weakref
 
+import identity
 import reaction_values as RV
 import team_migration
 import subscription_context_store
@@ -57,23 +59,104 @@ KENH_BOT = ("bot:",)
 # Nhóm chat team: phiên chung của nhóm (`team:<id>`) và mạch engine riêng của từng thành viên (`teammate:<id>:<mã>`).
 # Chúng thuộc trang Nhóm, không hiện ở lịch sử trang Trò chuyện.
 KENH_TEAM = ("team:", "teammate:")
+# The owner's talk with a bot's agent about one customer (`inbox@<slug>`, 2026-11-30): it lives in the side panel of the
+# Conversations page and in that agent's history, not in the Chat page's list.
+INBOX_AGENT_CHANNELS = ("inbox@",)
+# An account's chats with a partner (workflow_chat.MEMBER_AGENT_PREFIX, 2026-12-22): the account's own, listed on its
+# own pages only, never in the owner's Chat page or the owner's self-learning reads.
+MEMBER_AGENT_CHANNELS = ("member-agent:",)
 
 # Chats whose replies the owner reads on the dashboard (2026-11-06, red unread dot in every history list). A chat
 # from Telegram, Zalo or a customer bot was read where it happened, so it never shows as unread here.
 UNREAD_CHANNELS = ("web", "dashboard", "")
 UNREAD_PREFIXES = KENH_CONG_SU
-UNREAD_SQL = (
-    "(CASE WHEN (s.channel IN ({chs}) OR {pre}) AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id "
-    "AND m.role = 'assistant' AND m.ts > COALESCE((SELECT r.read_at FROM session_read r WHERE r.session_id = s.id), 0)) "
-    "THEN 1 ELSE 0 END)"
-).format(chs=", ".join("'%s'" % c for c in UNREAD_CHANNELS),
-         pre=" OR ".join("s.channel LIKE '%s%%'" % p for p in UNREAD_PREFIXES))
+_UNREAD_CHANNEL_SQL = "(s.channel IN ({chs}) OR {pre})".format(
+    chs=", ".join("'%s'" % c for c in UNREAD_CHANNELS),
+    pre=" OR ".join("s.channel LIKE '%s%%'" % p for p in UNREAD_PREFIXES))
+# The unread rule itself, for the `sessions` row aliased `s`: a reply newer than the chat's read mark, on a channel that
+# shows a dot. It costs a probe into `messages` per chat, so no list or count evaluates it any more: only the triggers
+# that keep `session_unread` and its one-time fill do (_unread_triggers, SessionStore._install_unread_set).
+UNREAD_RULE_SQL = (
+    "(" + _UNREAD_CHANNEL_SQL + " AND EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id "
+    "AND m.role = 'assistant' AND m.ts > COALESCE((SELECT r.read_at FROM session_read r WHERE r.session_id = s.id), 0)))"
+)
+# Performance (2026-12-14): what every list and count reads. `session_unread` holds one row per unread chat, kept by
+# triggers, so "is this chat unread" is one primary-key probe and "which chats of this history are unread" is a seek
+# on (brain, channel). Before, every history load evaluated the rule above for EVERY chat of the brain (unread chats
+# sort first, so none could be skipped): the cost of opening a history grew with the whole store.
+UNREAD_SQL = "(EXISTS (SELECT 1 FROM session_unread u WHERE u.session_id = s.id))"
+# FROM clause of a read over the unread chats: the set first (CROSS JOIN pins that order), then each chat's own row.
+_UNREAD_FROM = "session_unread u CROSS JOIN sessions s ON s.id = u.session_id"
+_UNREAD_TABLE_SQL = (
+    "CREATE TABLE IF NOT EXISTS session_unread (session_id TEXT PRIMARY KEY, brain TEXT NOT NULL, "
+    "channel TEXT NOT NULL) WITHOUT ROWID")
+_UNREAD_COLUMNS = {"session_id", "brain", "channel"}
+_UNREAD_FILL_SQL = ("INSERT OR IGNORE INTO session_unread(session_id, brain, channel) "
+                    "SELECT s.id, s.brain, s.channel FROM sessions s")
+
+
+def _unread_where(where_sql: str) -> str:
+    """A WHERE written for `sessions s` (_list_where), turned for a read that walks `session_unread u` first. Brain and
+    channel are tested on the set's own copy, which its index answers, so the walk covers the unread chats of that
+    history only. The other filters stay plain tests on the chat's row (SQLite's unary plus): without it the planner
+    may find each chat again through an index on `sessions` instead of by its id."""
+    for col, to in (("s.brain", "u.brain"), ("s.channel", "u.channel"),
+                    ("s.archived", "+s.archived"), ("s.project_id", "+s.project_id")):
+        where_sql = where_sql.replace(col, to)
+    return where_sql
+
+
+def _unread_triggers() -> Dict[str, str]:
+    """{name: CREATE TRIGGER statement} of the triggers that keep `session_unread` equal to UNREAD_RULE_SQL.
+
+    Triggers, not Python: every write path keeps the set right, the ones written later included (a reply, a read
+    mark, "mark as unread", rewind, delete, a chat moved to another channel). The text is compared with what the
+    database holds, so a change of the rule (a new channel that shows a dot) rebuilds the set on the next start."""
+    rule = UNREAD_RULE_SQL
+
+    def drop_if_read(sid: str) -> str:
+        return (f"DELETE FROM session_unread WHERE session_id = {sid} AND NOT EXISTS "
+                f"(SELECT 1 FROM sessions s WHERE s.id = {sid} AND {rule});")
+
+    def recompute(sid: str) -> str:
+        return drop_if_read(sid) + f" {_UNREAD_FILL_SQL} WHERE s.id = {sid} AND {rule};"
+
+    bodies = {
+        # A reply arrives: unread unless it is older than the read mark. No probe into `messages` on this hot path.
+        "session_unread_msg_ins": (
+            "AFTER INSERT ON messages WHEN NEW.role = 'assistant'",
+            f"{_UNREAD_FILL_SQL} WHERE s.id = NEW.session_id AND {_UNREAD_CHANNEL_SQL} "
+            "AND NEW.ts > COALESCE((SELECT r.read_at FROM session_read r WHERE r.session_id = NEW.session_id), 0);"),
+        # A reply goes (rewind, a retried turn, the chat deleted): the chat may have no unread reply left.
+        "session_unread_msg_del": ("AFTER DELETE ON messages WHEN OLD.role = 'assistant'",
+                                   drop_if_read("OLD.session_id")),
+        "session_unread_msg_upd": ("AFTER UPDATE OF role, ts, session_id ON messages",
+                                   recompute("OLD.session_id") + " " + recompute("NEW.session_id")),
+        "session_unread_read_ins": ("AFTER INSERT ON session_read", recompute("NEW.session_id")),
+        "session_unread_read_upd": ("AFTER UPDATE ON session_read",
+                                    recompute("OLD.session_id") + " " + recompute("NEW.session_id")),
+        "session_unread_read_del": ("AFTER DELETE ON session_read", recompute("OLD.session_id")),
+        # The row carries the chat's brain and channel: written again when either changes (relabel_channel).
+        "session_unread_chat_upd": (
+            "AFTER UPDATE OF channel, brain ON sessions",
+            f"DELETE FROM session_unread WHERE session_id = NEW.id; {_UNREAD_FILL_SQL} WHERE s.id = NEW.id AND {rule};"),
+        "session_unread_chat_del": ("AFTER DELETE ON sessions",
+                                    "DELETE FROM session_unread WHERE session_id = OLD.id;"),
+    }
+    return {name: f"CREATE TRIGGER {name} {when} BEGIN {body} END" for name, (when, body) in bodies.items()}
 
 
 # 2026-11-20 (owner): "a chat still working, already read, keeps the folder dot on; it should show only once the chat has
 # finished and is unread". The dashboard sends the chats it sees running and the one open on screen; the folder, the
 # "Chưa xếp nhóm" row and the rail dot leave them out. Bounded so a bad query string cannot build a huge SQL.
 SKIP_UNREAD_MAX = 50
+
+
+def _project_brain_list(brain: Any) -> List[str]:
+    """The `projects.brain` values to match: one string, or a list of spellings of one brain (main._brain_keys)."""
+    if isinstance(brain, (list, tuple, set)):
+        return list(dict.fromkeys(str(b) for b in brain if str(b or "").strip()))
+    return [str(brain)] if str(brain or "").strip() else []
 
 
 def _skip_sql(skip: Any) -> Tuple[str, List[str]]:
@@ -93,6 +176,10 @@ def _skip_sql(skip: Any) -> Tuple[str, List[str]]:
 DM_REACTION_SNAPSHOT_SUFFIX = ".pre-0.154.0"
 # Tin nhóm được ghim làm quyết định: `meta_json` do json.dumps mặc định ghi `"decision": true` (T4, 0.170.0).
 TEAM_DECISION_LIKE = '%"decision": true%'
+# Who can write a team message. "member" (G1, 2026-12-17) is a signed-in person who is not the owner: `author_ref` holds
+# their account id. Their messages are left out of every read that feeds an agent prompt (`_NOT_PEOPLE`).
+TEAM_AUTHOR_KINDS = ("owner", "agent", "system", "member")
+_NOT_PEOPLE = "AND COALESCE(author_kind, '') != 'member' "
 _DM_REACTION_SQL = """
 CREATE TABLE IF NOT EXISTS dm_reactions (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -202,6 +289,30 @@ CREATE TABLE IF NOT EXISTS project_repos (
 PROJECT_REPOS_MAX = 10           # repos per project: each chat of the project gets a worktree of every one
 
 # 2026-11-06: when the owner last had each chat on screen (red unread dot in every history list). Its own table for the
+# 25/11/2026: what one chat window chose for itself, beside the model pin (owner: "model và suy nghĩ của các cửa sổ
+# chat không nhảy chồng chéo sang cửa sổ chat khác"). Its own table for the same reason as session_read below: a new
+# column on `sessions` stops the qualified native trial context (improvement_trial_sql_context is hash-pinned).
+#   pinned_reasoning: the window's effort; NULL = its setting (the assistant's level, else the card's).
+#   pinned_by_owner:  1 = the owner picked `sessions.pinned_provider/model` in this window; NULL/0 = a stamp or the
+#                     assistant's model copied at creation, so an assistant's chat follows the assistant's CURRENT model.
+_PREFS_SQL = """
+CREATE TABLE IF NOT EXISTS session_prefs (
+    session_id       TEXT PRIMARY KEY,
+    pinned_reasoning TEXT,
+    pinned_by_owner  INTEGER
+);
+"""
+
+# The account a chat belongs to, when it is not the owner's (identity.py). A side table for the same reason as
+# session_read below; a chat without a row is the owner's, which is every chat made before this table existed.
+_USERS_SQL = """
+CREATE TABLE IF NOT EXISTS session_users (
+    session_id TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_session_users_user ON session_users(user_id);
+"""
+
 # same reason as pin_order above: a `read_at` column on `sessions` would stop the qualified native trial context.
 # A chat without a row was never read: any reply in it is unread.
 _READ_SQL = """
@@ -567,6 +678,20 @@ def _sach_icon(icon: Optional[str]) -> Optional[str]:
     return v if _ICON_RE.match(v) else None
 
 
+# The column holding a chat's Antigravity conversation (agy --conversation, 2026-11-24). It is Gemini CLI's old
+# column: see the comment on `gemini_session_id` in the schema for why it is not a new one.
+AGY_THREAD_COLUMN = "gemini_session_id"
+
+
+# Pattern of the combining marks dropped when folding text for a search (SessionStore.fold_text), built on first use.
+_MARKS: Optional["re.Pattern"] = None
+# The combining marks of written Vietnamese: grave, acute, tilde, hook above, dot below, circumflex, breve, horn.
+_VI_MARKS = ("\u0300", "\u0301", "\u0303", "\u0309", "\u0323", "\u0302", "\u0306", "\u031b")
+
+# Threads that get a read connection of their own (see SessionStore._read_conn). Each holds two open files.
+MAX_READERS = 16
+
+
 class SessionStore:
     """Kho hội thoại SQLite thread-safe (1 connection + app-lock, WAL)."""
 
@@ -600,6 +725,7 @@ class SessionStore:
         # leaked one open file per short-lived thread.
         self._rconns: "weakref.WeakSet[_ReaderConn]" = weakref.WeakSet()
         self._rconns_lock = threading.Lock()
+        self._nreaders = 0          # readers open now, at most MAX_READERS
         self._closed = False
 
     # ── connection setup ──
@@ -652,6 +778,10 @@ class SessionStore:
                               # Mạch native của Gemini CLI (UUID). Cùng vai với codex_thread_id
                               # nhưng phải là cột RIÊNG: đổi bộ não giữa chừng mà dùng chung một
                               # cột là lượt sau đưa UUID của engine này cho engine kia resume.
+                              # Since 2026-11-24 it holds Antigravity's conversation id instead
+                              # (AGY_THREAD_COLUMN): Gemini CLI left in 0.50.0, and a NEW column
+                              # would be refused by the improvement trials' schema check, whose
+                              # column list is pinned by the native qualification evidence.
                               ("gemini_session_id", "TEXT"),
                               # Mạch native của Grok Build CLI. Cột RIÊNG, cùng lý do như
                               # gemini_session_id ngay trên: đổi bộ não giữa chừng mà dùng
@@ -678,12 +808,24 @@ class SessionStore:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_sessions_project "
                 "ON sessions(project_id, updated_at DESC)")
+            # Performance (2026-12-14): the history column reads ONE page whatever the size of the store. A history is
+            # a handful of (brain, channel) pairs; this index hands each pair's chats newest first (read backwards:
+            # updated_at then rowid, the list's own order), so a page stops after the rows it shows. Pinned chats sit
+            # above the dated ones; their own small index finds them without walking the rest (_list_sessions).
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_scope "
+                "ON sessions(brain, channel, archived, updated_at)")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_pinned ON sessions(brain, channel) WHERE pinned = 1")
+            # The chats-per-project counts of the project picker (list_projects) are answered from this index alone.
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sessions_project_count ON sessions(project_id, channel, archived)")
             # Nhóm chat team (spec 2026-10-13 mục 5.3): tin có người gửi. Mọi cột cho phép null, nên mã cũ và chat thường
             # không đổi; chỉ phiên kênh `team:` ghi chúng. `client_msg_id` duy nhất trong phiên chống gửi trùng.
             cols_m = {r[1] for r in self._conn.execute("PRAGMA table_info(messages)").fetchall()}
             for name, ddl in (("author_kind", "TEXT"), ("author_ref", "TEXT"), ("client_msg_id", "TEXT"),
                               ("reply_to", "INTEGER"), ("task_id", "TEXT"), ("step_id", "TEXT"),
-                              ("meta_json", "TEXT")):
+                              ("meta_json", "TEXT"), ("visual_content", "TEXT")):
                 if name not in cols_m:
                     self._conn.execute(f"ALTER TABLE messages ADD COLUMN {name} {ddl}")
             self._conn.execute(
@@ -698,6 +840,11 @@ class SessionStore:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_team_decision "
                 f"ON messages(session_id, id) WHERE meta_json LIKE '{TEAM_DECISION_LIKE}'")
+            # 2026-12-14: the messages of one team job (the job's detail, the chat filtered to a job) by a seek.
+            # Without it they were found by reading the whole team chat. Partial: only messages tied to a job.
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_team_task "
+                "ON messages(session_id, task_id, id) WHERE task_id IS NOT NULL")
             # Hướng dẫn riêng của project, ghép vào system prompt mỗi lượt chat trong đó.
             cols_p = {r[1] for r in self._conn.execute(
                 "PRAGMA table_info(projects)").fetchall()}
@@ -714,16 +861,54 @@ class SessionStore:
             had_read = self._conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_read'").fetchone()
             self._conn.executescript(_READ_SQL)
+            self._conn.executescript(_USERS_SQL)
+            self._conn.executescript(_PREFS_SQL)
+            import cloud_store
+            self._conn.executescript(cloud_store.SCHEMA)
+            cloud_store.remember_pool_sessions(self._conn)
             if not had_read:
                 # Chats from before the upgrade count as read, so the history does not light up all at once.
                 self._conn.execute("INSERT OR IGNORE INTO session_read(session_id, read_at) "
                                    "SELECT id, COALESCE(updated_at, 0) FROM sessions")
+            self._install_unread_set()
             if self._probe_fts5():
                 try:
                     self._conn.executescript(_FTS_SQL)
                     self._fts_enabled = True
                 except sqlite3.OperationalError:
                     self._fts_enabled = False
+
+    def _install_unread_set(self) -> None:
+        """`session_unread` and its triggers (see UNREAD_SQL). Called with the lock held, after `session_read` exists.
+
+        The set is filled once, when the table is new or the rule changed (the stored trigger text differs): one
+        pass over the chats with the old per-chat probe, the cost of a single history load before this change.
+        Every later start only compares the trigger text."""
+        c = self._conn
+        want = _unread_triggers()
+        self.unread_set_rebuilt = False
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            have = {r[0]: r[1] for r in c.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'session!_unread!_%' ESCAPE '!'")}
+            cols = {r[1] for r in c.execute("PRAGMA table_info(session_unread)").fetchall()}
+            if cols != _UNREAD_COLUMNS or have != want:
+                for name in have:
+                    c.execute(f"DROP TRIGGER IF EXISTS {name}")
+                c.execute("DROP TABLE IF EXISTS session_unread")
+                c.execute(_UNREAD_TABLE_SQL)
+                c.execute("CREATE INDEX idx_session_unread_scope ON session_unread(brain, channel)")
+                for sql in want.values():
+                    c.execute(sql)
+                c.execute(f"{_UNREAD_FILL_SQL} WHERE {UNREAD_RULE_SQL}")
+                self.unread_set_rebuilt = True
+            c.execute("COMMIT")
+        except BaseException:
+            try:
+                c.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
 
     # ── write executor (BEGIN IMMEDIATE + jitter retry, hermes_state.py:1055) ──
 
@@ -774,17 +959,33 @@ class SessionStore:
         c = getattr(self._rlocal, "conn", None)
         if c is not None:
             return c
+        # Issue #2512 (2026-12-17): one reader per thread meant one open conversations.db (plus its -wal) per thread
+        # that ever read: about 90 on a macOS server whose launchd limit is 256 files, which then failed other reads
+        # with EMFILE. At most MAX_READERS threads get their own reader; the rest read through the shared connection.
+        with self._rconns_lock:
+            if self._nreaders >= MAX_READERS:
+                return None
+            self._nreaders += 1
         try:
             c = sqlite3.connect(str(self.db_path), check_same_thread=False, timeout=5.0, isolation_level=None,
                                 factory=_ReaderConn)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA query_only=ON")
         except sqlite3.Error:
+            self._reader_gone()
             return None
         self._rlocal.conn = c
+        # A sqlite3 connection sits in a reference cycle (its statement cache refers back to it), so a dead thread's
+        # reader stayed open until the garbage collector ran. The keeper has no cycle: it goes, and closes the
+        # reader, the moment the thread ends.
+        self._rlocal.keeper = _ReaderKeeper(self, c)
         with self._rconns_lock:
             self._rconns.add(c)
         return c
+
+    def _reader_gone(self) -> None:
+        with self._rconns_lock:
+            self._nreaders = max(0, self._nreaders - 1)
 
     def _read(self, sql: str, params: tuple = ()) -> List[sqlite3.Row]:
         rc = self._read_conn()
@@ -807,9 +1008,11 @@ class SessionStore:
                         session_id: Optional[str] = None,
                         cli_session_id: Optional[str] = None,
                         codex_thread_id: Optional[str] = None,
-                        channel: str = "web") -> str:
+                        channel: str = "web", user_id: Optional[str] = None) -> str:
+        """`user_id` is the account the chat belongs to; left out, it is whoever is acting now (identity.py)."""
         sid = session_id or uuid.uuid4().hex
         now = time.time()
+        owner_of_chat = identity.creator(user_id)
 
         def _do(conn):
             conn.execute(
@@ -821,8 +1024,63 @@ class SessionStore:
                 (sid, title, brain, engine, model, channel or "web", cli_session_id,
                  codex_thread_id, now, now),
             )
+            if owner_of_chat:
+                # Only when this call made the chat: an existing chat keeps the account it has.
+                if conn.execute("SELECT changes()").fetchone()[0]:
+                    conn.execute("INSERT OR IGNORE INTO session_users (session_id, user_id) VALUES (?, ?)",
+                                 (sid, owner_of_chat))
         self._write(_do)
         return sid
+
+    def session_user(self, session_id: str) -> str:
+        """The account a chat belongs to: the owner unless it was made by another account."""
+        rows = self._read("SELECT user_id FROM session_users WHERE session_id = ?", (str(session_id or ""),))
+        return identity.created_by(rows[0][0] if rows else "")
+
+    def session_ids_of_user(self, user_id: str) -> list:
+        """Chats that belong to an account other than the owner. The owner's chats are the ones without a row."""
+        uid = identity.creator(user_id)
+        if not uid:
+            return []
+        return [r[0] for r in self._read("SELECT session_id FROM session_users WHERE user_id = ?", (uid,))]
+
+    def user_sessions_page(self, user_id: str, *, brain: Any = None, limit: int = 30,
+                           before: Optional[Tuple[float, str]] = None) -> Dict[str, Any]:
+        """One page of the chats of an account other than the owner, newest first (member history, 2026-12-17):
+        {"sessions": [...], "has_more": bool}. Only rows of `session_users` naming exactly this account, so the owner's
+        chats (no row), another account's and a removed account's (`removed-...`) never show. `brain` narrows to one
+        brain (a string or the list of its spellings, `loc_brain`). `before` is the (updated_at, id) of the last row
+        of the previous page. The owner (or a malformed id) gets nothing: the owner's history is list_sessions."""
+        uid = identity.creator(user_id)
+        if not uid:
+            return {"sessions": [], "has_more": False}
+        limit = max(1, min(int(limit or 30), 200))
+        where, params = ["su.user_id = ?"], [uid]
+        bsql, bparams = loc_brain(brain)
+        if bsql:
+            where.append(bsql)
+            params += bparams
+        if before is not None:
+            where.append("(s.updated_at < ? OR (s.updated_at = ? AND s.id < ?))")
+            params += [float(before[0]), float(before[0]), str(before[1])]
+        rows = self._read(
+            "SELECT s.id, s.title, s.brain, s.channel, s.created_at, s.updated_at, s.msg_count, s.archived, s.rowid AS _rid "
+            "FROM session_users su JOIN sessions s ON s.id = su.session_id WHERE " + " AND ".join(where) +
+            " ORDER BY s.updated_at DESC, s.id DESC LIMIT ?", (*params, limit + 1))
+        has_more = len(rows) > limit
+        out = [{k: v for k, v in d.items() if k not in ("unread", "archived")}
+               for d in self._hydrate(rows[:limit])]
+        return {"sessions": out, "has_more": has_more}
+
+    def detach_user(self, user_id: str, to: str) -> int:
+        """An account was removed (accounts.remove): its chats move to `to`, an id no account can ever take, so a later
+        account with the same sign-in name does not inherit them, and they never read as the owner's (a chat without a
+        row is the owner's). Returns how many chats moved."""
+        uid, dest = identity.creator(user_id), identity.clean_user_id(to)
+        if not uid or not dest:
+            return 0
+        return self._write(lambda conn: conn.execute("UPDATE session_users SET user_id = ? WHERE user_id = ?",
+                                                     (dest, uid)).rowcount or 0)
 
     def get_or_create(self, session_id: Optional[str], *, brain: str,
                       engine: str, model: Optional[str]) -> str:
@@ -840,7 +1098,7 @@ class SessionStore:
 
     def append_message(self, session_id: str, role: str, content: Optional[str],
                        tool_calls: Any = None, report: Optional[Dict[str, str]] = None,
-                       client_msg_id: Optional[str] = None) -> int:
+                       client_msg_id: Optional[str] = None, *, visual_content: Optional[str] = None) -> int:
         """`report` (Resonance M4): {"key", "goal_id"} của tin báo cáo do host gửi. Biên nhận ghi trong CÙNG giao dịch
         với tin, nên không có trạng thái "tin đã lưu mà chưa có biên nhận" hay ngược lại.
 
@@ -851,27 +1109,32 @@ class SessionStore:
             else json.dumps(content, ensure_ascii=False)
         now = time.time()
 
-        def _do(conn):
-            cur = conn.execute(
-                "INSERT INTO messages (session_id, role, content, ts, tool_calls_json, client_msg_id) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (session_id, role, stored, now, tc_json, client_msg_id or None),
-            )
-            # 2026-11-09: a new message from a person brings an archived chat back to the list (like a mail reply).
-            # Javis's own replies and background reports do not: a report into an archived chat stays out of sight.
+        return self._write(lambda conn: self._insert_message(
+            conn, session_id, role, stored, now, tc_json, report, client_msg_id, visual_content))
+
+    @staticmethod
+    def _insert_message(conn, session_id, role, stored, now, tc_json=None, report=None,
+                        client_msg_id=None, visual_content=None):
+        """Share one transaction with a durable turn reservation when required."""
+        cur = conn.execute(
+            "INSERT INTO messages (session_id, role, content, ts, tool_calls_json, client_msg_id, visual_content) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (session_id, role, stored, now, tc_json, client_msg_id or None, visual_content),
+        )
+        # 2026-11-09: a new message from a person brings an archived chat back to the list (like a mail reply).
+        # Javis's own replies and background reports do not: a report into an archived chat stays out of sight.
+        conn.execute(
+            "UPDATE sessions SET msg_count = msg_count + 1, updated_at = ?, "
+            "archived = CASE WHEN ? THEN 0 ELSE archived END WHERE id = ?",
+            (now, 1 if role == "user" else 0, session_id),
+        )
+        if report and report.get("key") and report.get("goal_id"):
             conn.execute(
-                "UPDATE sessions SET msg_count = msg_count + 1, updated_at = ?, "
-                "archived = CASE WHEN ? THEN 0 ELSE archived END WHERE id = ?",
-                (now, 1 if role == "user" else 0, session_id),
+                "INSERT OR IGNORE INTO report_receipts (session_id, report_key, goal_id, message_id) "
+                "VALUES (?, ?, ?, ?)",
+                (session_id, str(report["key"]), str(report["goal_id"]), cur.lastrowid),
             )
-            if report and report.get("key") and report.get("goal_id"):
-                conn.execute(
-                    "INSERT OR IGNORE INTO report_receipts (session_id, report_key, goal_id, message_id) "
-                    "VALUES (?, ?, ?, ?)",
-                    (session_id, str(report["key"]), str(report["goal_id"]), cur.lastrowid),
-                )
-            return cur.lastrowid
-        return self._write(_do)
+        return cur.lastrowid
 
     # ───────────── nhóm chat team (spec 2026-10-13 mục 5.3) ─────────────
 
@@ -880,17 +1143,27 @@ class SessionStore:
                             task_id: Optional[str] = None, step_id: Optional[str] = None,
                             meta: Optional[Dict[str, Any]] = None) -> Tuple[int, bool]:
         """Ghi MỘT tin của phiên nhóm kèm người gửi. Trả (mã tin, có tạo mới không). Cùng `client_msg_id` trong cùng
-        phiên (gửi lại sau rớt mạng, bấm hai lần) trả đúng tin cũ và không tạo dòng mới: không thêm việc, không thêm lượt."""
-        if author_kind not in ("owner", "agent", "system"):
+        phiên (gửi lại sau rớt mạng, bấm hai lần) trả đúng tin cũ và không tạo dòng mới: không thêm việc, không thêm lượt.
+
+        G1 (2026-12-17): `author_kind="member"` is a signed-in person who is not the owner, `author_ref` their account
+        id; anything else there is refused. A resend whose `client_msg_id` names a message of another author is refused
+        too (ValueError), so one person cannot claim or replay another's message."""
+        if author_kind not in TEAM_AUTHOR_KINDS:
             raise ValueError("author_kind không hợp lệ")
+        if author_kind == "member":
+            uid = identity.clean_user_id(author_ref)
+            if not uid or uid != author_ref or uid == identity.OWNER_ID:
+                raise ValueError("a member message needs the account id of a person who is not the owner")
         now = time.time()
         meta_json = json.dumps(meta, ensure_ascii=False) if meta else None
 
         def _do(conn):
             if client_msg_id:
-                row = conn.execute("SELECT id FROM messages WHERE session_id=? AND client_msg_id=?",
-                                   (session_id, client_msg_id)).fetchone()
+                row = conn.execute("SELECT id, author_kind, author_ref FROM messages WHERE session_id=? "
+                                   "AND client_msg_id=?", (session_id, client_msg_id)).fetchone()
                 if row is not None:
+                    if "member" in (author_kind, row[1]) and (row[1], row[2] or "") != (author_kind, author_ref or ""):
+                        raise ValueError("client_msg_id belongs to a message of another author")
                     return int(row[0]), False
             cur = conn.execute(
                 "INSERT INTO messages (session_id, role, content, ts, author_kind, author_ref, client_msg_id, "
@@ -918,11 +1191,17 @@ class SessionStore:
                   "meta_json")
 
     def get_team_messages_page(self, session_id: str, limit: int = 30,
-                               before: Optional[Tuple[float, int]] = None) -> Dict[str, Any]:
-        """Một khúc tin của phiên nhóm tính từ cuối lên, con trỏ (ts, id) như `get_messages_page`, kèm người gửi."""
+                               before: Optional[Tuple[float, int]] = None,
+                               since_ts: Optional[float] = None) -> Dict[str, Any]:
+        """Một khúc tin của phiên nhóm tính từ cuối lên, con trỏ (ts, id) như `get_messages_page`, kèm người gửi.
+
+        `since_ts` (G1): only messages written at or after this time (a person reads a team from their join on)."""
         limit = max(1, min(int(limit), 200))
         sql = f"SELECT {self._TEAM_COLS} FROM messages WHERE session_id = ?"
         params: List[Any] = [session_id]
+        if since_ts is not None:
+            sql += " AND ts >= ?"
+            params.append(float(since_ts))
         if before is not None:
             sql += " AND (ts < ? OR (ts = ? AND id < ?))"
             params += [float(before[0]), float(before[0]), int(before[1])]
@@ -932,17 +1211,45 @@ class SessionStore:
         has_more = len(rows) > limit
         return {"messages": [self._team_msg(r) for r in reversed(rows[:limit])], "has_more": has_more}
 
-    def team_messages_after(self, session_id: str, after_id: int, limit: int = 20) -> List[Dict[str, Any]]:
+    def team_messages_after(self, session_id: str, after_id: int, limit: int = 20,
+                            people: bool = True) -> List[Dict[str, Any]]:
         """Tin của phiên nhóm có id lớn hơn `after_id` (tin mới kể từ lượt trước của một agent), xếp xuôi, tối đa `limit`
-        tin GẦN NHẤT."""
+        tin GẦN NHẤT.
+
+        `people=False` (G1): leave out the messages of signed-in people. Every read that feeds an agent or judge prompt
+        asks this way: agent turns run with the owner's rights, so a person's words never reach them."""
         rows = self._read(f"SELECT {self._TEAM_COLS} FROM messages WHERE session_id = ? AND id > ? "
-                          "ORDER BY id DESC LIMIT ?", (session_id, int(after_id), max(1, int(limit))))
+                          + ("" if people else _NOT_PEOPLE) + "ORDER BY id DESC LIMIT ?",
+                          (session_id, int(after_id), max(1, int(limit))))
         return [self._team_msg(r) for r in reversed(rows)]
 
     def team_message(self, session_id: str, message_id: int) -> Optional[Dict[str, Any]]:
         rows = self._read(f"SELECT {self._TEAM_COLS} FROM messages WHERE session_id = ? AND id = ?",
                           (session_id, int(message_id)))
         return self._team_msg(rows[0]) if rows else None
+
+    def team_unread_for(self, session_id: str, after_id: int, user_id: str, since_ts: float = 0,
+                        cap: int = 99) -> Dict[str, int]:
+        """Unread messages of a team for one signed-in person (G1): after their read cursor `after_id` and not before
+        they joined (`since_ts`), their own messages left out, at most `cap`. `at`: how many of those name them (the
+        `people` list of a person's message)."""
+        uid = str(user_id or "")
+        rows = self._read("SELECT meta_json FROM messages WHERE session_id = ? AND id > ? AND ts >= ? "
+                          "AND NOT (COALESCE(author_kind, '') = 'member' AND author_ref = ?) ORDER BY id DESC LIMIT ?",
+                          (session_id, int(after_id or 0), float(since_ts or 0), uid, max(1, int(cap))))
+        at = 0
+        for r in rows:
+            try:
+                meta = json.loads(r[0]) if r[0] else {}
+            except Exception:
+                meta = {}
+            if isinstance(meta, dict) and uid in (meta.get("people") or []):
+                at += 1
+        return {"n": len(rows), "at": at}
+
+    def team_last_message_id(self, session_id: str) -> int:
+        rows = self._read("SELECT MAX(id) FROM messages WHERE session_id = ?", (session_id,))
+        return int(rows[0][0] or 0) if rows else 0
 
     def team_unread(self, session_id: str, since_ts: float, cap: int = 99) -> Dict[str, int]:
         """Tin chưa đọc của phiên nhóm (0.197.0): tin của trợ lý và hệ thống sau `since_ts` (mốc chủ đọc lần cuối), tối đa
@@ -953,18 +1260,41 @@ class SessionStore:
                           (session_id, float(since_ts or 0), max(1, int(cap))))
         return {"n": int(rows[0][0] or 0), "at": int(rows[0][1] or 0)} if rows else {"n": 0, "at": 0}
 
-    def team_message_count(self, session_id: str) -> int:
-        """Số tin của một phiên nhóm (khối tóm tắt phần cũ, T4)."""
-        rows = self._read("SELECT COUNT(*) FROM messages WHERE session_id = ?", (session_id,))
+    def team_message_count(self, session_id: str, people: bool = True) -> int:
+        """Số tin của một phiên nhóm (khối tóm tắt phần cũ, T4). `people=False`: without people's messages (G1)."""
+        rows = self._read("SELECT COUNT(*) FROM messages WHERE session_id = ? " + ("" if people else _NOT_PEOPLE),
+                          (session_id,))
         return int(rows[0][0] or 0) if rows else 0
 
     @staticmethod
     def fold_text(text: str) -> str:
         """Chữ để so khi tìm: bỏ dấu tiếng Việt (cả đ), không phân biệt hoa thường. "Việt" khớp "viet", "VIỆT"."""
         import unicodedata
-        s = unicodedata.normalize("NFD", str(text or ""))
-        s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
-        return s.replace("đ", "d").replace("Đ", "D").casefold()
+        s = str(text or "")
+        if s.isascii():      # nothing to decompose and no mark to drop
+            return s.casefold()
+        # 2026-12-14: the marks are dropped by one compiled pattern built once, instead of a Python loop asking the
+        # category of every character. A search of a long team chat folds every message it walks. The pattern holds
+        # the marks of the Basic Multilingual Plane only (one fast lookup table); a text with characters past it (an
+        # emoji, a rare script) goes through the character loop as before, so the result is the same for any text.
+        s = unicodedata.normalize("NFD", s)
+        # 2026-12-14: Vietnamese first. Its eight marks (five tones, circumflex, breve, horn) and its đ go by plain
+        # replaces, which run about ten times faster than the pattern; a text that is plain ASCII after that has no
+        # mark left of any kind and is done. Any other text goes on through the pattern, which drops every mark.
+        for mark in _VI_MARKS:
+            if mark in s:
+                s = s.replace(mark, "")
+        s = s.replace("đ", "d").replace("Đ", "D")
+        if s.isascii():
+            return s.casefold()
+        global _MARKS
+        if _MARKS is None:
+            _MARKS = re.compile("[" + "".join(
+                chr(i) for i in range(0x10000) if unicodedata.category(chr(i)) == "Mn") + "]+")
+        s = _MARKS.sub("", s)
+        if len(s.encode("utf-16-le", "surrogatepass")) != 2 * len(s):
+            s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+        return s.casefold()
 
     def team_search(self, session_id: str, query: str, limit: int = 50, scan_max: int = 20000,
                     batch: int = 2000) -> List[Dict[str, Any]]:
@@ -980,23 +1310,29 @@ class SessionStore:
         want = max(1, min(int(limit), 200))
         hits: List[int] = []
         cursor, scanned = None, 0
+        # 2026-12-14: the walk follows the chat's own order, time then id (`get_team_messages_page`), which the index
+        # on (session_id, ts) serves a batch at a time. Walking by id alone had no index to follow: every batch read
+        # and sorted the whole chat, so a search with no match in a 100,000-message team took 15 s. Each message is
+        # folded once, not once per word of the query.
         while len(hits) < want and scanned < scan_max:
             n = max(1, min(int(batch), int(scan_max) - scanned))
             if cursor is None:
-                rows = self._read("SELECT id, content FROM messages WHERE session_id = ? ORDER BY id DESC LIMIT ?",
-                                  (session_id, n))
+                rows = self._read("SELECT id, content, ts FROM messages WHERE session_id = ? "
+                                  "ORDER BY ts DESC, id DESC LIMIT ?", (session_id, n))
             else:
-                rows = self._read("SELECT id, content FROM messages WHERE session_id = ? AND id < ? "
-                                  "ORDER BY id DESC LIMIT ?", (session_id, cursor, n))
+                rows = self._read("SELECT id, content, ts FROM messages WHERE session_id = ? "
+                                  "AND (ts < ? OR (ts = ? AND id < ?)) ORDER BY ts DESC, id DESC LIMIT ?",
+                                  (session_id, cursor[0], cursor[0], cursor[1], n))
             if not rows:
                 break
             for r in rows:
-                if all(w in self.fold_text(r[1] or "") for w in words):
+                text = self.fold_text(r[1] or "")
+                if all(w in text for w in words):
                     hits.append(int(r[0]))
                     if len(hits) >= want:
                         break
             scanned += len(rows)
-            cursor = int(rows[-1][0])
+            cursor = (float(rows[-1][2]), int(rows[-1][0]))
         return [m for m in (self.team_message(session_id, i) for i in hits) if m]
 
     def last_message_id_by(self, session_id: str, author_ref: str) -> int:
@@ -1013,10 +1349,14 @@ class SessionStore:
         return [self._team_msg(r) for r in reversed(rows)]
 
     def team_decisions(self, session_id: str, limit: int = 20) -> List[Dict[str, Any]]:
-        """Tin chủ nhóm ghim làm quyết định ("Sổ quyết định", spec 11.2), cũ trước, tối đa `limit` tin gần nhất."""
+        """Tin chủ nhóm ghim làm quyết định ("Sổ quyết định", spec 11.2), cũ trước, tối đa `limit` tin gần nhất.
+
+        G1: never a person's message. Pinned decisions are instructions every agent turn follows, with the owner's
+        rights, and the route refuses to pin one; this keeps any that slipped in out of the prompt too."""
         # Mẫu LIKE viết thẳng (không qua tham số) để SQLite dùng được chỉ mục từng phần `idx_messages_team_decision`.
         rows = self._read(f"SELECT {self._TEAM_COLS} FROM messages WHERE session_id = ? AND meta_json LIKE "
-                          f"'{TEAM_DECISION_LIKE}' ORDER BY id DESC LIMIT ?", (session_id, max(1, int(limit))))
+                          f"'{TEAM_DECISION_LIKE}' {_NOT_PEOPLE}ORDER BY id DESC LIMIT ?",
+                          (session_id, max(1, int(limit))))
         return [m for m in (self._team_msg(r) for r in reversed(rows)) if m["meta"].get("decision") is True]
 
     def update_team_message_meta(self, session_id: str, message_id: int, patch: Dict[str, Any]) -> bool:
@@ -1077,8 +1417,10 @@ class SessionStore:
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
         rows = self._read("SELECT s.*, COALESCE(c.input_tokens,0) AS last_context_input_tokens, "
-                          "COALESCE(c.provider,'') AS last_context_provider FROM sessions s "
-                          "LEFT JOIN subscription_request_context c ON c.session_id=s.id WHERE s.id = ?",
+                          "COALESCE(c.provider,'') AS last_context_provider, "
+                          "p.pinned_reasoning AS pinned_reasoning, p.pinned_by_owner AS pinned_by_owner FROM sessions s "
+                          "LEFT JOIN subscription_request_context c ON c.session_id=s.id "
+                          "LEFT JOIN session_prefs p ON p.session_id=s.id WHERE s.id = ?",
                           (session_id,))
         return dict(rows[0]) if rows else None
 
@@ -1120,7 +1462,7 @@ class SessionStore:
                 return False
             if expected_content is not None and row[2] != expected_content:
                 return False
-            conn.execute("UPDATE messages SET content = ? WHERE id = ?", (content, row[0]))
+            conn.execute("UPDATE messages SET content = ?, visual_content = NULL WHERE id = ?", (content, row[0]))
             return True
         return bool(self._write(_do))
 
@@ -1157,6 +1499,8 @@ class SessionStore:
             except Exception:
                 d["tool_calls"] = None
         d.pop("tool_calls_json", None)
+        if not d.get("visual_content"):
+            d.pop("visual_content", None)
         metadata = d.pop("voice_metadata", None)
         if metadata:
             d["voice_metadata"] = json.loads(metadata)
@@ -1201,7 +1545,8 @@ class SessionStore:
         """Đặt trọn trạng thái phản hồi của `reactor` trên một câu trả lời của chat riêng. Trả
         {"state": dòng reaction (None khi đã bỏ hết), "log_id", "replayed"}.
 
-        - Chỉ tin `role = assistant` của ĐÚNG phiên nhận reaction (404 không có, 409 không phải câu trả lời).
+        - Chỉ tin `role = assistant` của ĐÚNG phiên nhận reaction (404 không có, 409 không phải câu trả lời). Từ 2026-11-30
+          reactor `agent:<key>` (trợ lý của phiên) chỉ thả lên tin `role = user` của chủ, và chỉ emoji.
         - `content_sha` tính trên nội dung đã lưu; `seen_sha` lệch thì `stale = 1`, vẫn nhận.
         - `nonce` trùng cho cùng tin và người phản hồi: không ghi thêm, trả trạng thái hiện tại; trùng cho tin khác: 409.
         - Mỗi lần đổi ghi một dòng `dm_reaction_log` (trước/sau, `effect_state = 'pending'` cho bộ chiếu phản hồi)."""
@@ -1220,7 +1565,9 @@ class SessionStore:
                                (mid, session_id)).fetchone()
             if msg is None:
                 raise DmReactionError(404, "không có tin này trong phiên", "no such message in this session")
-            if msg["role"] != "assistant":
+            # Owner, 2026-11-30: the chat's assistant may put an emoji on the owner's message; the owner reacts to answers.
+            want = "user" if str(reactor).startswith("agent:") else "assistant"
+            if msg["role"] != want:
                 raise DmReactionError(409, "chỉ câu trả lời mới nhận reaction", "only replies take reactions")
             sha = content_sha(msg["content"])
             hit = conn.execute("SELECT id, session_id, message_id, reactor FROM dm_reaction_log WHERE nonce = ?",
@@ -1269,6 +1616,27 @@ class SessionStore:
             return {"state": self._dm_reaction(r) if r else None, "log_id": log_id, "replayed": hit is not None}
         return self._write(_do)
 
+    def dm_agent_reactions_for(self, session_id: str, message_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+        """{message_id: [reaction]} the chat's assistant put on the owner's messages (reactor `agent:...`), one read."""
+        ids = [int(x) for x in message_ids or []]
+        if not ids:
+            return {}
+        out: Dict[int, List[Dict[str, Any]]] = {}
+        for r in self._read(f"SELECT * FROM dm_reactions WHERE session_id = ? AND reactor LIKE 'agent:%' AND message_id IN "
+                            f"({','.join('?' * len(ids))}) ORDER BY updated_at", tuple([session_id] + ids)):
+            out.setdefault(int(r["message_id"]), []).append(self._dm_reaction(r))
+        return out
+
+    def last_user_message_id(self, session_id: str, before_id: Optional[int] = None) -> Optional[int]:
+        """Id of the owner's latest message in the chat (before `before_id` when given), None when there is none."""
+        q = "SELECT MAX(id) FROM messages WHERE session_id = ? AND role = 'user'"
+        args: list = [session_id]
+        if before_id:
+            q += " AND id < ?"
+            args.append(int(before_id))
+        rows = self._read(q, tuple(args))
+        return int(rows[0][0]) if rows and rows[0][0] is not None else None
+
     def dm_nonce_owner(self, nonce: str) -> Optional[Tuple[str, int, str]]:
         """(session_id, message_id, reactor) đã dùng `nonce`, None khi chưa dùng (route kiểm gửi lại TRƯỚC khi tra tác giả)."""
         rows = self._read("SELECT session_id, message_id, reactor FROM dm_reaction_log WHERE nonce = ?",
@@ -1310,18 +1678,35 @@ class SessionStore:
                           f"({','.join('?' * len(ids))})", tuple([session_id, reactor] + ids))
         return {int(r["message_id"]): self._dm_reaction(r) for r in rows}
 
-    def set_message_pinned(self, session_id: str, message_id: int, pinned: bool) -> bool:
-        """Pin or unpin one message of a chat. False when the message is not in that chat."""
+    def set_message_pinned(self, session_id: str, message_id: int, pinned: bool, top: bool = False) -> bool:
+        """Pin or unpin one message of a chat. False when the message is not in that chat.
+
+        `top` (2026-11-24, the pin bar's "Move to top"): a pinned message takes the newest pin time, so it leads the bar."""
         if self.message_row(session_id, int(message_id)) is None:
             return False
         if pinned:
-            self._write(lambda c: c.execute(
-                "INSERT OR IGNORE INTO message_pins (session_id, message_id, created_at) VALUES (?, ?, ?)",
-                (session_id, int(message_id), time.time())))
+            def _pin(c):
+                c.execute("INSERT OR IGNORE INTO message_pins (session_id, message_id, created_at) VALUES (?, ?, ?)",
+                          (session_id, int(message_id), time.time()))
+                if top:
+                    c.execute("UPDATE message_pins SET created_at = ? WHERE session_id = ? AND message_id = ?",
+                              (time.time(), session_id, int(message_id)))
+            self._write(_pin)
         else:
             self._write(lambda c: c.execute(
                 "DELETE FROM message_pins WHERE session_id = ? AND message_id = ?", (session_id, int(message_id))))
         return True
+
+    def pinned_messages(self, session_id: str, limit: int = 100, text_max: int = 600) -> List[Dict[str, Any]]:
+        """The pinned messages of a chat for the pin bar above it, newest pin first (2026-11-24): message id, role,
+        the start of the text, its time and when it was pinned."""
+        rows = self._read(
+            "SELECT m.id, m.role, substr(m.content, 1, ?) AS content, m.ts, p.created_at FROM message_pins p "
+            "JOIN messages m ON m.id = p.message_id AND m.session_id = p.session_id "
+            "WHERE p.session_id = ? ORDER BY p.created_at DESC, m.id DESC LIMIT ?",
+            (int(text_max), session_id, int(limit)))
+        return [{"message_id": int(r["id"]), "role": r["role"], "text": r["content"] or "", "ts": r["ts"],
+                 "pinned_at": r["created_at"]} for r in rows]
 
     def pinned_message_ids(self, session_id: str, message_ids: List[int]) -> set:
         """The ids among `message_ids` that are pinned in this chat (one read)."""
@@ -1485,7 +1870,7 @@ class SessionStore:
         column is not even read then, and the messages carry no `tool_calls` key.
         """
         limit = max(1, int(limit))
-        sql = ("SELECT id, role, content, ts, " + ("tool_calls_json, " if with_tools else "") +
+        sql = ("SELECT id, role, content, ts, " + ("tool_calls_json, " if with_tools else "visual_content, ") +
             "(SELECT json_object('utterance_id',utterance_id,'message_id',message_id,'response_policy',response_policy,'answer_requested',answer_requested,'state',state) FROM voice_receipts WHERE message_id=messages.id) AS voice_metadata FROM messages "
                "WHERE session_id = ?")
         params: List[Any] = [session_id]
@@ -1518,8 +1903,8 @@ class SessionStore:
 
         `channel`: None (mặc định) = danh sách cho thanh lịch sử trang Trò chuyện, loại các
         kênh cộng sự (`KENH_CONG_SU`) vì chúng đã có chỗ riêng ở trang Cộng sự; "*" = MỌI
-        kênh, không lọc gì cả (chỗ nào coi hội thoại cộng sự cũng là hội thoại của chủ thì
-        dùng giá trị này, ví dụ vòng tự học); còn lại = CHỈ đúng kênh đó.
+        kênh, không lọc gì cả; "owner" = every channel but a chatbot's customer chats (the
+        self-learning loop); còn lại = CHỈ đúng kênh đó.
 
         `also_channels` (0.65.0): kênh phụ được gộp vào khi đã chọn `channel`. Lịch sử của một Agent gồm cả
         hội thoại của các bot chuyên trách dùng Agent đó (`bot:<tên>`), nên trang Cộng sự truyền chúng vào đây.
@@ -1527,46 +1912,211 @@ class SessionStore:
 
         `archived_only` (2026-11-09): only the archived chats (the "Archived" view of the history column).
 
-        `unread_first` (2026-11-19, owner: "những tin chấm đỏ mà chưa đọc em sắp xếp kéo lên trên đầu"): unread chats
-        right after the pinned ones, so the first page of the history column holds every red dot. Only the history
-        column asks for it: "the latest chat to continue" (limit=1) and every other caller keep plain newest first.
+        `unread_first` (2026-11-19): unread chats right after the pinned ones, so the first page of the history column
+        holds every red dot. Only the history column asks for it: "the latest chat to continue" (limit=1) and every
+        other caller keep plain newest first.
+
+        Performance (2026-12-14): the cost follows `limit`, not the number of chats stored (_list_page).
         """
+        return self._hydrate(self._list_page(limit, brain, include_archived, project, channel, also_channels,
+                                             archived_only, unread_first))
+
+    # The list's own columns. `_rid` orders a merge (the rowid breaks a tie on updated_at) and never leaves the store.
+    _LIST_COLS = ("s.id, s.title, s.brain, s.engine, s.model, s.channel, s.cli_session_id, s.created_at, "
+                  "s.updated_at, s.msg_count, s.pinned, s.project_id, s.pinned_provider, s.pinned_model, s.archived, "
+                  "s.rowid AS _rid")
+    # Newest first; the rowid breaks a tie on updated_at (two writes in one time.time() tick): the row created later
+    # counts as newer, never left to SQLite's scan order.
+    _NEWEST = "ORDER BY s.updated_at DESC, s.rowid DESC"
+
+    def _list_page(self, limit, brain, include_archived, project, channel, also_channels, archived_only,
+                   unread_first) -> List[sqlite3.Row]:
+        """The rows of one page of list_sessions, in order, read in three parts so the work follows the PAGE, not the
+        store (performance, 2026-12-14; it was one ORDER BY over every chat of the brain, each with two subqueries
+        into `messages`):
+
+        1. pinned chats, in the order the owner dragged them into (0.454.0, table pin_order), unordered ones after;
+        2. with `unread_first`, the unread chats (a walk over `session_unread`, a handful of rows);
+        3. the rest newest first, read lazily from the index and stopped as soon as the page is full (_newest).
+        """
+        limit = int(limit)
+        if limit == 0:
+            return []
+        if limit < 0:               # SQLite reads a negative LIMIT as "no limit"; so did the single query this replaces
+            limit = 2 ** 62
         where_sql, params = self._list_where(brain, include_archived, project, channel, also_channels, archived_only)
-        params.append(limit)
-        chua_doc_truoc = ("CASE WHEN s.pinned = 1 THEN 0 ELSE %s END DESC," % UNREAD_SQL) if unread_first else ""
+        and_sql = (where_sql + " AND ") if where_sql else "WHERE "
         rows = self._read(
             f"""
-            SELECT s.id, s.title, s.brain, s.engine, s.model, s.channel, s.cli_session_id,
-                   s.created_at, s.updated_at, s.msg_count,
-                   s.pinned, s.project_id, s.pinned_provider, s.pinned_model, s.archived,
-                   (SELECT substr(content, 1, 80) FROM messages
-                    WHERE session_id = s.id AND role = 'user'
-                    ORDER BY ts, id LIMIT 1) AS preview,
-                   {UNREAD_SQL} AS unread
-            FROM sessions s
+            SELECT {self._LIST_COLS} FROM sessions s INDEXED BY idx_sessions_pinned
             LEFT JOIN pin_order po ON po.session_id = s.id
-            {where_sql}
-            -- rowid breaks a tie on updated_at (two writes in one time.time() tick): the
-            -- row created later counts as newer, never left to SQLite's scan order.
-            -- 0.454.0: pinned chats keep the order the owner dragged them into (table pin_order),
-            -- unordered pinned ones after them; chats that are not pinned stay newest first.
-            ORDER BY s.pinned DESC,
-                     CASE WHEN s.pinned = 1 THEN (po.pos IS NULL) ELSE 0 END,
-                     CASE WHEN s.pinned = 1 THEN po.pos ELSE 0 END,
-                     {chua_doc_truoc}
-                     s.updated_at DESC, s.rowid DESC
+            {and_sql}s.pinned = 1
+            ORDER BY (po.pos IS NULL), po.pos, s.updated_at DESC, s.rowid DESC
             LIMIT ?
             """,
-            tuple(params),
-        )
-        return [{**dict(r), "unread": bool(r["unread"]), "archived": bool(r["archived"])} for r in rows]
+            (*params, limit))
+        taken = {r["id"] for r in rows}
+        if unread_first and len(rows) < limit:
+            unread = self._read(
+                f"SELECT {self._LIST_COLS} FROM session_unread u CROSS JOIN sessions s ON s.id = u.session_id "
+                f"{_unread_where(and_sql)}s.pinned IS NOT 1 {self._NEWEST} LIMIT ?", (*params, limit - len(rows)))
+            rows += unread
+            taken.update(r["id"] for r in unread)
+        if len(rows) < limit:
+            rows += self._newest(self._streams(brain, include_archived, project, channel, also_channels, archived_only),
+                                 limit - len(rows), taken if unread_first else ())
+        return rows
+
+    def _streams(self, brain, include_archived, project, channel, also_channels, archived_only) -> List[Tuple[str, tuple]]:
+        """(sql, params) of the reads whose merge is every chat of the list that is not pinned, newest first. Each one
+        comes out of an index already in that order, so reading the first rows of each costs those rows only."""
+        if project and project != "none":
+            # One project: its own index, already by date. The other filters only drop rows of that project.
+            where_sql, params = self._list_where(brain, include_archived, project, channel, also_channels, archived_only)
+            return [(f"SELECT {self._LIST_COLS} FROM sessions s INDEXED BY idx_sessions_project {where_sql} "
+                     f"AND s.pinned IS NOT 1 {self._NEWEST}", tuple(params))]
+        states = (1,) if archived_only else ((0, 1) if include_archived else (0,))
+        ungrouped = " AND (s.project_id IS NULL OR s.project_id = '')" if project == "none" else ""
+        sql = (f"SELECT {self._LIST_COLS} FROM sessions s INDEXED BY idx_sessions_scope "
+               f"WHERE s.brain = ? AND s.channel = ? AND s.archived = ? AND s.pinned IS NOT 1{ungrouped} {self._NEWEST}")
+        return [(sql, (b, ch, a)) for b, ch in self._scopes(brain, channel, also_channels) for a in states]
+
+    def _scopes(self, brain, channel, also_channels) -> List[Tuple[str, str]]:
+        """Every (brain, channel) pair the list covers: the same chats as _list_where, written as index keys.
+
+        A named channel gives its pairs directly. The Chat page's list ("every channel but the partners', the bots',
+        the teams'...") has no fixed set, so the channels in use are read off the index, one seek per channel, and a
+        whole excluded family ("bot:" with its hundred thousand customer chats) is stepped over in one seek."""
+        _, keys = loc_brain(brain)
+        brains = keys or self._distinct_brains()
+        if channel and channel not in ("*", "owner"):
+            chs = list(dict.fromkeys([channel] + [c for c in (also_channels or []) if c]))
+            return [(b, c) for b in brains for c in chs]
+        skip = () if channel == "*" else self._list_skip_prefixes(channel)
+        return [(b, c) for b in brains for c in self._channels_of(b, skip)]
+
+    @staticmethod
+    def _list_skip_prefixes(channel) -> Tuple[str, ...]:
+        """Channel families a list without a named channel leaves out (shared by _list_where and _scopes)."""
+        if channel == "owner":
+            # Every chat the owner had: all channels but a chatbot's customer chats (self-learning, 2026-12-06).
+            return KENH_BOT + MEMBER_AGENT_CHANNELS
+        return KENH_CONG_SU + KENH_BOT + KENH_TEAM + INBOX_AGENT_CHANNELS + MEMBER_AGENT_CHANNELS
+
+    _SCAN_MAX = 20000    # distinct values one loose scan may walk; far above any real store, only stops a runaway loop
+
+    def _distinct_brains(self) -> List[str]:
+        out: List[str] = []
+        row = self._read("SELECT MIN(brain) FROM sessions")
+        while row and row[0][0] is not None and len(out) < self._SCAN_MAX:
+            out.append(row[0][0])
+            row = self._read("SELECT MIN(brain) FROM sessions WHERE brain > ?", (out[-1],))
+        return out
+
+    def _channels_of(self, brain_key: str, skip_prefixes: Tuple[str, ...]) -> List[str]:
+        """The channels `brain_key` has chats on, minus the families in `skip_prefixes`, by seeks on
+        idx_sessions_scope (never a walk over the chats). SQLite's LIKE ignores ASCII case, so does the match here."""
+        out: List[str] = []
+        row = self._read("SELECT MIN(channel) FROM sessions INDEXED BY idx_sessions_scope WHERE brain = ?", (brain_key,))
+        for _ in range(self._SCAN_MAX):
+            ch = row[0][0] if row else None
+            if ch is None:
+                break
+            ch = str(ch)
+            hit = next((p for p in skip_prefixes if ch.lower().startswith(p)), None)
+            if hit is not None and ch.startswith(hit):
+                # Step over the whole family: the smallest string after every "<prefix>...".
+                after, op = hit[:-1] + chr(ord(hit[-1]) + 1), ">="
+            else:
+                if hit is None:
+                    out.append(ch)
+                after, op = ch, ">"
+            row = self._read("SELECT MIN(channel) FROM sessions INDEXED BY idx_sessions_scope "
+                             f"WHERE brain = ? AND channel {op} ?", (brain_key, after))
+        return out
+
+    def _newest(self, streams: List[Tuple[str, tuple]], want: int, skip=()) -> List[sqlite3.Row]:
+        """The first `want` rows of the newest-first merge of `streams`, ids in `skip` left out.
+
+        Each stream is an open cursor stepped only as far as the merge needs: a page of 20 out of a history of
+        50,000 chats reads about 20 rows plus one per stream. The cursors share this thread's read connection (one
+        snapshot) and are closed before returning, so no read transaction outlives the call and holds the WAL."""
+        if want <= 0 or not streams:
+            return []
+        key = lambda r: (r["updated_at"], r["_rid"])  # noqa: E731
+        rc = self._read_conn()
+        if rc is not None:
+            cursors: List[sqlite3.Cursor] = []
+            try:
+                for sql, params in streams:
+                    cursors.append(rc.execute(sql, params))
+                out: List[sqlite3.Row] = []
+                for r in heapq.merge(*cursors, key=key, reverse=True):
+                    if r["id"] in skip:
+                        continue
+                    out.append(r)
+                    if len(out) >= want:
+                        break
+                return out
+            except sqlite3.OperationalError as exc:
+                # Same cases as _read: the shared connection below always sees the current schema.
+                if not any(w in str(exc).lower() for w in ("locked", "busy", "no such")):
+                    raise
+            finally:
+                for cur in cursors:
+                    try:
+                        cur.close()
+                    except sqlite3.Error:
+                        pass
+        # DELETE journal mode (some network disks): no cursor stays open across the shared lock, so each stream gives
+        # its first rows whole. Still bounded by the page: `want` rows per stream.
+        cap = min(want + len(skip), 2 ** 62)
+        rows: List[sqlite3.Row] = []
+        for sql, params in streams:
+            rows += self._read(sql + " LIMIT ?", (*params, cap))
+        rows.sort(key=key, reverse=True)
+        return [r for r in rows if r["id"] not in skip][:want]
+
+    def _hydrate(self, rows: List[sqlite3.Row]) -> List[Dict[str, Any]]:
+        """The rows of a page as the dicts list_sessions returns, with `preview` (the first words the person wrote)
+        and `unread`. Both are read here, for the rows of the page only: read inside the ordered query they were
+        computed for every chat it sorted."""
+        extra: Dict[str, Tuple[Any, bool]] = {}
+        ids = [r["id"] for r in rows]
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for r in self._read(
+                    "SELECT s.id, (SELECT substr(content, 1, 80) FROM messages WHERE session_id = s.id "
+                    f"AND role = 'user' ORDER BY ts, id LIMIT 1) AS preview, {UNREAD_SQL} AS unread "
+                    f"FROM sessions s WHERE s.id IN ({','.join('?' * len(part))})", tuple(part)):
+                extra[r["id"]] = (r["preview"], bool(r["unread"]))
+        out = []
+        for r in rows:
+            if r["id"] not in extra:        # deleted between the two reads
+                continue
+            d = dict(r)
+            d.pop("_rid", None)
+            d["archived"] = bool(d["archived"])
+            d["preview"], d["unread"] = extra[r["id"]]
+            out.append(d)
+        return out
 
     def count_archived(self, brain: Any = None, project: Optional[str] = None, channel: Optional[str] = None,
                        also_channels: Optional[List[str]] = None) -> int:
-        """How many archived chats the same list would have (the count on the history column's "Archived" row)."""
-        where_sql, params = self._list_where(brain, True, project, channel, also_channels, True)
-        rows = self._read(f"SELECT COUNT(*) AS n FROM sessions s {where_sql}", tuple(params))
-        return int(rows[0]["n"]) if rows else 0
+        """How many archived chats the same list would have (the count on the history column's "Archived" row).
+        Counted per (brain, channel) pair straight off the index, so it costs the archived chats, not the store."""
+        if project and project != "none":
+            where_sql, params = self._list_where(brain, True, project, channel, also_channels, True)
+            rows = self._read(f"SELECT COUNT(*) AS n FROM sessions s INDEXED BY idx_sessions_project {where_sql}",
+                              tuple(params))
+            return int(rows[0]["n"]) if rows else 0
+        ungrouped = " AND (s.project_id IS NULL OR s.project_id = '')" if project == "none" else ""
+        n = 0
+        for b, ch in self._scopes(brain, channel, also_channels):
+            rows = self._read("SELECT COUNT(*) FROM sessions s INDEXED BY idx_sessions_scope "
+                              "WHERE s.brain = ? AND s.channel = ? AND s.archived = 1" + ungrouped, (b, ch))
+            n += int(rows[0][0] or 0) if rows else 0
+        return n
 
     def _list_where(self, brain, include_archived, project, channel, also_channels, archived_only):
         """The WHERE of list_sessions and count_archived, so the list and its count never disagree."""
@@ -1587,7 +2137,7 @@ class SessionStore:
             params.append(project)
         if channel == "*":
             pass  # mọi kênh, không lọc gì thêm
-        elif channel:
+        elif channel and channel != "owner":
             chs = [channel] + [c for c in (also_channels or []) if c and c != channel]
             if len(chs) == 1:
                 where.append("s.channel = ?")
@@ -1595,7 +2145,7 @@ class SessionStore:
                 where.append("s.channel IN (%s)" % ",".join("?" * len(chs)))
             params += chs
         else:
-            for tien_to in KENH_CONG_SU + KENH_BOT + KENH_TEAM:
+            for tien_to in self._list_skip_prefixes(channel):
                 where.append("s.channel NOT LIKE ?")
                 params.append(tien_to + "%")
         where_sql = ("WHERE " + " AND ".join(where)) if where else ""
@@ -1608,23 +2158,55 @@ class SessionStore:
         skip_sql, skip_params = _skip_sql(skip)
         # With no channel, _list_where keeps only the Chat page's chats (partner, bot and team chats left out).
         where, params = self._list_where(brain, False, None, None, None, False)
-        rows = self._read(f"SELECT COUNT(*) FROM sessions s {where} AND {UNREAD_SQL} = 1{skip_sql}",
+        rows = self._read(f"SELECT COUNT(*) FROM {_UNREAD_FROM} {_unread_where(where)}{skip_sql}",
                           list(params) + skip_params)
         chat = int(rows[0][0] or 0) if rows else 0
         cond, bparams = loc_brain(brain)
         pre = " OR ".join("s.channel LIKE ?" for _ in KENH_CONG_SU)
-        q = (f"SELECT COUNT(*) FROM sessions s WHERE s.archived = 0 AND ({pre}) AND {UNREAD_SQL} = 1"
-             + (f" AND {cond}" if cond else "") + skip_sql)
+        q = (f"SELECT COUNT(*) FROM {_UNREAD_FROM} "
+             + _unread_where(f"WHERE s.archived = 0 AND ({pre})" + (f" AND {cond}" if cond else "")) + skip_sql)
         ws = self._read(q, [p + "%" for p in KENH_CONG_SU] + list(bparams) + skip_params)
         return {"chat": chat, "workspace": int(ws[0][0] or 0) if ws else 0}
 
-    def count_unread(self, brain: Any = None, project: Optional[str] = None, skip: Any = None) -> int:
+    def channel_unread(self, brain: Any, prefixes: Tuple[str, ...] = ("agent:", "workflow:"), skip: Any = None,
+                       cap: int = 99) -> Dict[str, Dict[str, int]]:
+        """{channel: {"chats": unread chats, "n": unread replies (at most `cap`)}} for the chats whose channel starts
+        with one of `prefixes`, archived ones left out. 2026-11-27 (owner: the dot hides in an assistant's history and
+        nothing says which assistant): the count on an assistant's row is built from the very dots of its history rows
+        (UNREAD_SQL, each chat's own read mark), not from a separate per-assistant read mark that opening ANY of its
+        chats cleared. `skip`: chats still running or open on screen (_skip_sql), the same ones the history leaves dotless."""
+        prefixes = tuple(p for p in (prefixes or ()) if p)
+        if not prefixes:
+            return {}
+        skip_sql, skip_params = _skip_sql(skip)
+        cond, bparams = loc_brain(brain)
+        pre = " OR ".join("s.channel LIKE ?" for _ in prefixes)
+        rows = self._read(
+            "SELECT s.id, s.channel, COALESCE((SELECT r.read_at FROM session_read r WHERE r.session_id = s.id), 0) AS ra "
+            f"FROM {_UNREAD_FROM} " + _unread_where(f"WHERE s.archived = 0 AND ({pre})" + (f" AND {cond}" if cond else ""))
+            + skip_sql,
+            [p + "%" for p in prefixes] + list(bparams) + skip_params)
+        cap = max(1, int(cap))
+        out: Dict[str, Dict[str, int]] = {}
+        for r in rows:
+            got = out.setdefault(str(r["channel"]), {"chats": 0, "n": 0})
+            got["chats"] += 1
+            if got["n"] >= cap:
+                continue
+            c = self._read("SELECT COUNT(*) FROM (SELECT 1 FROM messages WHERE session_id = ? AND role = 'assistant' "
+                           "AND ts > ? LIMIT ?)", (r["id"], float(r["ra"] or 0), cap))
+            got["n"] = min(cap, got["n"] + max(1, int(c[0][0] or 0) if c else 1))
+        return out
+
+    def count_unread(self, brain: Any = None, project: Optional[str] = None, skip: Any = None,
+                     channel: Optional[str] = None, also_channels: Optional[List[str]] = None) -> int:
         """Unread chats of the Chat page's history (archived ones left out), optionally in one project or, with
         `project="none"`, in no project. Feeds the dot on "Chưa xếp nhóm" in the project picker (2026-11-20).
-        `skip`: chat ids not counted, the ones still running or open on screen (_skip_sql)."""
+        `skip`: chat ids not counted, the ones still running or open on screen (_skip_sql).
+        `channel` / `also_channels`: the history of one assistant instead (as in list_sessions, 2026-11-30)."""
         skip_sql, skip_params = _skip_sql(skip)
-        where, params = self._list_where(brain, False, project, None, None, False)
-        rows = self._read(f"SELECT COUNT(*) FROM sessions s {where} AND {UNREAD_SQL} = 1{skip_sql}",
+        where, params = self._list_where(brain, False, project, channel, also_channels, False)
+        rows = self._read(f"SELECT COUNT(*) FROM {_UNREAD_FROM} {_unread_where(where)}{skip_sql}",
                           list(params) + skip_params)
         return int(rows[0][0] or 0) if rows else 0
 
@@ -1667,32 +2249,80 @@ class SessionStore:
     def moc_cap_nhat_theo_kenh(self, brain: Any, tien_to: str) -> Dict[str, float]:
         """{kênh: updated_at mới nhất} cho các kênh bắt đầu bằng `tien_to` (vd "agent:").
         Trang Cộng sự dùng để xếp trợ lý vừa chat gần nhất lên đầu và (0.142.0) hiện GIỜ NHẮN GẦN NHẤT trên thẻ. Chỉ
-        tính phiên đã có tin: bấm vào một trợ lý là trang tạo sẵn một phiên trống, phiên đó không phải "vừa nhắn"."""
-        cond, bparams = loc_brain(brain)
-        sql = "SELECT channel, MAX(updated_at) AS m FROM sessions s WHERE s.channel LIKE ? AND s.msg_count > 0"
-        params: list = [tien_to + "%"]
-        if cond:
-            sql += " AND " + cond
-            params += bparams
-        sql += " GROUP BY channel"
-        return {r["channel"]: float(r["m"] or 0) for r in self._read(sql, tuple(params))}
+        tính phiên đã có tin: bấm vào một trợ lý là trang tạo sẵn một phiên trống, phiên đó không phải "vừa nhắn".
 
-    def agent_activity(self, brain: Any, since: Dict[str, float], cap: int = 99) -> Dict[str, Dict[str, float]]:
+        Performance (2026-12-14): it was one GROUP BY over every chat of the store, asked by five requests of the
+        Partners page and by the app at start. Now the channels are read off the index (one seek each) and each one's
+        newest chat with a message is the first such row of its index range."""
+        _, keys = loc_brain(brain)
+        out: Dict[str, float] = {}
+        for b in (keys or self._distinct_brains()):
+            for ch in self._channels_with_prefix(b, tien_to):
+                for state in (0, 1):
+                    rows = self._read(
+                        "SELECT s.updated_at FROM sessions s INDEXED BY idx_sessions_scope WHERE s.brain = ? "
+                        "AND s.channel = ? AND s.archived = ? AND s.msg_count > 0 ORDER BY s.updated_at DESC LIMIT 1",
+                        (b, ch, state))
+                    if rows:
+                        out[ch] = max(out.get(ch, 0.0), float(rows[0][0] or 0))
+        return out
+
+    def _channels_with_prefix(self, brain_key: str, prefix: str) -> List[str]:
+        """The channels `brain_key` has chats on that start with `prefix` (as written: channel names are lowercase), by
+        seeks on idx_sessions_scope, never a walk over the chats."""
+        prefix = str(prefix or "")
+        out: List[str] = []
+        row = self._read("SELECT MIN(channel) FROM sessions INDEXED BY idx_sessions_scope WHERE brain = ? AND channel >= ?",
+                         (brain_key, prefix))
+        while row and row[0][0] is not None and len(out) < self._SCAN_MAX:
+            ch = str(row[0][0])
+            if not ch.startswith(prefix):
+                break
+            out.append(ch)
+            row = self._read("SELECT MIN(channel) FROM sessions INDEXED BY idx_sessions_scope "
+                             "WHERE brain = ? AND channel > ?", (brain_key, ch))
+        return out
+
+    def _channel_last_message(self, keys: List[str], channel: str) -> float:
+        """Time of the newest message in any chat of `channel` (0 when it has none).
+
+        A chat's newest message is never later than its `updated_at` (a message sets both to the same instant, and
+        every later write only moves `updated_at` forward), so the chats are read newest first and the walk stops at
+        the first chat whose `updated_at` is not past the newest message found. Usually that is the second chat. It
+        was a MAX over every message of every chat of the channel (performance, 2026-12-14)."""
+        streams = [("SELECT s.id, s.updated_at, s.rowid AS _rid FROM sessions s INDEXED BY idx_sessions_scope "
+                    f"WHERE s.brain = ? AND s.channel = ? AND s.archived = ? {self._NEWEST}", (b, channel, state))
+                   for b in (keys or self._distinct_brains()) for state in (0, 1)]
+        best, seen, want = 0.0, 0, 8
+        while True:
+            rows = self._newest(streams, want)
+            for r in rows[seen:]:
+                got = self._read("SELECT MAX(ts) FROM messages WHERE session_id = ?", (r["id"],))
+                best = max(best, float((got[0][0] if got else 0) or 0))
+            seen = len(rows)
+            if len(rows) < want or float(rows[-1]["updated_at"] or 0) <= best:
+                return best
+            want *= 4
+
+    def agent_activity(self, brain: Any, since: Dict[str, float], cap: int = 99,
+                       count: bool = True) -> Dict[str, Dict[str, float]]:
         """0.205.0, private partner chats: {slug: {"n": partner messages after since[slug] (at most `cap`), "last_at": the
         newest message of any side}} over every `agent:<slug>` chat of this brain. `last_at` reads the messages, not
-        sessions.updated_at, which also moves on a rename or an archive."""
+        sessions.updated_at, which also moves on a rename or an archive. `count=False` reads only `last_at` (n is 0):
+        the unread count of a partner's row now comes from channel_unread (2026-11-27)."""
         cond, bparams = loc_brain(brain)
         extra = (" AND " + cond) if cond else ""
         out: Dict[str, Dict[str, float]] = {}
         for slug, ts in since.items():
             ch = "agent:" + str(slug)
-            rows = self._read(
-                "SELECT (SELECT COUNT(*) FROM (SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id "
-                f"WHERE s.channel = ?{extra} AND m.role = 'assistant' AND m.ts > ? LIMIT ?)), "
-                f"(SELECT MAX(m.ts) FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.channel = ?{extra})",
-                tuple([ch] + list(bparams) + [float(ts or 0), max(1, int(cap)), ch] + list(bparams)))
-            n, last = (rows[0][0], rows[0][1]) if rows else (0, 0)
-            out[str(slug)] = {"n": int(n or 0), "last_at": float(last or 0)}
+            n = 0
+            if count:
+                rows = self._read(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM messages m JOIN sessions s ON s.id = m.session_id "
+                    f"WHERE s.channel = ?{extra} AND m.role = 'assistant' AND m.ts > ? LIMIT ?)",
+                    tuple([ch] + list(bparams) + [float(ts or 0), max(1, int(cap))]))
+                n = rows[0][0] if rows else 0
+            out[str(slug)] = {"n": int(n or 0), "last_at": self._channel_last_message(list(bparams), ch)}
         return out
 
     # ── ghim / icon / project của một hội thoại ──
@@ -1739,12 +2369,40 @@ class SessionStore:
             self.create_session(brain=brain, session_id=session_id)
         if not self.get_session(session_id):
             return False
-        self._write(lambda c: c.execute(
-            "UPDATE sessions SET project_id = ? WHERE id = ?", (pid, session_id)))
-        return True
+        return self._write(lambda c: c.execute(
+            "UPDATE sessions SET project_id = ? WHERE id = ? AND NOT EXISTS "
+            "(SELECT 1 FROM cloud_bindings WHERE sid=? AND locked_at IS NOT NULL)",
+            (pid, session_id, session_id)).rowcount == 1)
+
+    def frequent_chat_models(self, brain) -> list:
+        """One vote per manually pinned web chat of the current user. Recent activity breaks ties."""
+        where, args = loc_brain(brain)
+        if not where:
+            return []
+        rows = self._read(
+            "SELECT s.pinned_provider, s.pinned_model FROM sessions s "
+            "JOIN session_prefs p ON p.session_id=s.id AND p.pinned_by_owner=1 "
+            "LEFT JOIN session_users u ON u.session_id=s.id "
+            "WHERE s.channel='web' AND s.pinned_provider IS NOT NULL "
+            "AND COALESCE(u.user_id, '')=? "
+            f"AND {where} ORDER BY s.updated_at DESC, s.rowid DESC LIMIT 30", (identity.creator(), *args))
+        counts = {}
+        for row in rows:
+            pair = (row[0], row[1] or "")
+            counts[pair] = counts.get(pair, 0) + 1
+        return sorted(counts, key=counts.get, reverse=True)
+
+    def set_initial_model(self, session_id: str, provider: str, model: str, brain: str) -> bool:
+        """A delayed suggestion cannot replace a manual pick or change an existing conversation."""
+        self.create_session(brain=brain, session_id=session_id)
+        return self._write(lambda c: c.execute(
+            "UPDATE sessions SET pinned_provider=?, pinned_model=? "
+            "WHERE id=? AND brain=? AND channel='web' AND msg_count=0 AND pinned_provider IS NULL",
+            (provider, model.strip() or None, session_id, brain)).rowcount == 1)
 
     def set_pinned_model(self, session_id: str, provider: Optional[str],
-                         model: Optional[str], *, brain: Optional[str] = None) -> bool:
+                         model: Optional[str], *, brain: Optional[str] = None,
+                         by_owner: Optional[bool] = None) -> bool:
         """Ghim model riêng cho MỘT phiên (provider rỗng = gỡ ghim, phiên quay về mặc
         định chung). Cùng khuôn set_project: `brain` khác None thì tạo hàng nếu phiên
         chưa kịp tồn tại - dashboard mint id phía client, user có thể đổi model trước
@@ -1757,10 +2415,38 @@ class SessionStore:
             self.create_session(brain=brain, session_id=session_id)
         if not self.get_session(session_id):
             return False
-        self._write(lambda c: c.execute(
-            "UPDATE sessions SET pinned_provider = ?, pinned_model = ? WHERE id = ?",
-            (prov, mdl, session_id)))
-        return True
+        def save(c):
+            if c.execute("SELECT 1 FROM cloud_bindings WHERE sid=? AND locked_at IS NOT NULL",
+                         (session_id,)).fetchone():
+                return False
+            if by_owner is None:
+                # Repairing a broken web pin is automatic. Its replacement must not inherit a vote.
+                c.execute("UPDATE session_prefs SET pinned_by_owner=0 WHERE session_id=? AND pinned_by_owner=1 "
+                          "AND EXISTS (SELECT 1 FROM sessions WHERE id=? AND channel='web' "
+                          "AND (pinned_provider IS NOT ? OR pinned_model IS NOT ?))",
+                          (session_id, session_id, prov, mdl))
+            else:
+                c.execute("INSERT INTO session_prefs(session_id, pinned_by_owner) VALUES(?, ?) "
+                          "ON CONFLICT(session_id) DO UPDATE SET pinned_by_owner = excluded.pinned_by_owner",
+                          (session_id, int(bool(by_owner and prov))))
+            c.execute("UPDATE sessions SET pinned_provider = ?, pinned_model = ? WHERE id = ?",
+                      (prov, mdl, session_id))
+            return True
+        return self._write(save)
+
+    def set_pinned_reasoning(self, session_id: str, level: Optional[str], *,
+                             brain: Optional[str] = None) -> bool:
+        """Ghim mức suy nghĩ cho MỘT phiên (rỗng = gỡ, phiên theo lại cài đặt). Cùng khuôn set_pinned_model."""
+        lv = (level or "").strip() or None
+        if brain and not self.get_session(session_id):
+            self.create_session(brain=brain, session_id=session_id)
+        if not self.get_session(session_id):
+            return False
+        return self._write(lambda c: c.execute(
+            "INSERT INTO session_prefs(session_id, pinned_reasoning) SELECT ?, ? WHERE NOT EXISTS "
+            "(SELECT 1 FROM cloud_bindings WHERE sid=? AND locked_at IS NOT NULL) "
+            "ON CONFLICT(session_id) DO UPDATE SET pinned_reasoning = excluded.pinned_reasoning",
+            (session_id, lv, session_id)).rowcount == 1)
 
     # ── projects (nhóm hội thoại) ──
 
@@ -1775,22 +2461,34 @@ class SessionStore:
         ))
         return pid
 
-    def list_projects(self, brain: Optional[str] = None, skip: Any = None) -> List[Dict[str, Any]]:
-        """Projects with total chats and unread chats visible in the dashboard history.
+    def list_projects(self, brain: Optional[str] = None, skip: Any = None, channel: Optional[str] = None,
+                      also_channels: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Projects with the chats and unread chats of one history column.
 
-        Total chats include archived ones because deleting a project unlinks those too.
-        Unread counts use the history's channel/archive rules and cover every page, minus `skip` (chats still
+        `session_count`: the chats of the project that history lists once the project is picked (archived ones left
+        out, as the list leaves them out). Without `channel` that is the Chat page's own list; with `channel`
+        (+ `also_channels`) it is one assistant's history on the Partners page (2026-11-30, owner: one assistant working
+        on several projects). `total_count`: every chat of the project on every channel, archived included, because
+        deleting a project unlinks all of them.
+        Unread counts use the same history's channel/archive rules and cover every page, minus `skip` (chats still
         running or open on screen, see _skip_sql).
         """
-        where_sql, params = ("WHERE p.brain = ?", (brain,)) if brain else ("", ())
-        unread_where, unread_params = self._list_where(None, False, None, None, None, False)
+        keys = _project_brain_list(brain)
+        where_sql, params = (("WHERE p.brain IN (" + ",".join("?" * len(keys)) + ")", tuple(keys)) if keys
+                             else ("", ()))
+        count_where, count_params = self._list_where(None, False, None, channel, also_channels, False)
+        unread_where, unread_params = self._list_where(None, False, None, channel, also_channels, False)
+        # _list_where always holds a channel rule here; the fallback only keeps the SQL valid if that ever changes.
+        count_where = count_where or "WHERE 1 = 1"
+        unread_where = unread_where or "WHERE 1 = 1"
         skip_sql, skip_params = _skip_sql(skip)
         rows = self._read(
             f"""
             SELECT p.id, p.name, p.icon, p.brain, p.pinned, p.created_at, p.updated_at,
-                   (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count,
-                   (SELECT COUNT(*) FROM sessions s {unread_where}
-                    AND s.project_id = p.id AND {UNREAD_SQL}{skip_sql}) AS unread_count,
+                   (SELECT COUNT(*) FROM sessions s INDEXED BY idx_sessions_project_count
+                    WHERE s.project_id = p.id) AS total_count,
+                   (SELECT COUNT(*) FROM sessions s INDEXED BY idx_sessions_project_count {count_where}
+                    AND s.project_id = p.id) AS session_count,
                    (SELECT COUNT(*) FROM project_files f WHERE f.project_id = p.id) AS file_count,
                    (SELECT COUNT(*) FROM project_links l WHERE l.project_id = p.id) AS link_count,
                    -- Chỉ CÓ hay KHÔNG, không kéo cả 4000 ký tự về cho một danh sách bên trái.
@@ -1803,24 +2501,65 @@ class SessionStore:
             -- pinned first, then the most recent.
             ORDER BY (po.pos IS NULL), po.pos, p.pinned DESC, p.updated_at DESC, p.rowid DESC
             """,
-            (*unread_params, *skip_params, *params),
+            (*count_params, *params),
         )
-        return [dict(r) for r in rows]
+        # Unread chats per project: one walk over the unread set of this history, shared by every project.
+        unread = {r[0]: int(r[1] or 0) for r in self._read(
+            f"SELECT s.project_id, COUNT(*) FROM {_UNREAD_FROM} {_unread_where(unread_where)}{skip_sql} "
+            "GROUP BY s.project_id", (*unread_params, *skip_params))}
+        return [{**dict(r), "unread_count": unread.get(r["id"], 0)} for r in rows]
 
-    def set_project_order(self, brain: str, ids: List[str]) -> int:
+    def set_project_order(self, brain: Any, ids: List[str]) -> int:
         """The owner's order of the projects of `brain` (0.454.0). `ids` first to last; a project of the brain left out
-        of the list keeps no order (it goes after the ordered ones). Never touches `updated_at`. Returns rows ordered."""
+        of the list keeps no order (it goes after the ordered ones). Never touches `updated_at`. Returns rows ordered.
+        `brain` may be a list: every spelling of one brain, as `list_projects` takes it."""
         ids = [str(i) for i in (ids or []) if str(i or "").strip()]
+        keys = _project_brain_list(brain)
+        if not keys:
+            return 0
+        inn = "brain IN (" + ",".join("?" * len(keys)) + ")"
 
         def go(c):
-            c.execute("DELETE FROM project_order WHERE project_id IN (SELECT id FROM projects WHERE brain = ?)", (brain,))
+            c.execute("DELETE FROM project_order WHERE project_id IN (SELECT id FROM projects WHERE " + inn + ")", keys)
             n = 0
             for i, pid in enumerate(dict.fromkeys(ids)):
-                if c.execute("SELECT 1 FROM projects WHERE id = ? AND brain = ?", (pid, brain)).fetchone():
+                if c.execute("SELECT 1 FROM projects WHERE id = ? AND " + inn, (pid, *keys)).fetchone():
                     c.execute("INSERT OR REPLACE INTO project_order(project_id, pos) VALUES (?, ?)", (pid, i))
                     n += 1
             return n
         return int(self._write(go) or 0)
+
+    def rekey_project_brains(self, key_of: Callable[[str], str]) -> int:
+        """Store every project under the canonical path of its brain. Returns the projects moved.
+
+        `projects.brain` used to keep whatever the dashboard sent: the short name "brain" for the default brain, a path
+        for any other. The short name follows the default, so once another brain was made the default the projects of
+        the old default jumped to the new one, and the projects saved under the new default's path vanished from its
+        menu (GET /projects matched the string exactly). `key_of(raw)` gives the canonical path of a stored value, or
+        "" when it cannot tell (a folder that is gone: that project is left alone).
+
+        A project stored by the short name goes where its chats are (`sessions.brain` has been written canonical for
+        a long time), so a default switched before this repair still finds its projects; a project with no chat goes to
+        `key_of("brain")`, the default brain right now."""
+        moves = []
+        for r in self._read("SELECT id, brain FROM projects"):
+            raw = str(r["brain"] or "").strip()
+            target = ""
+            if not os.path.isabs(raw):
+                for v in self._read("SELECT brain, COUNT(*) AS n FROM sessions WHERE project_id = ? "
+                                    "GROUP BY brain ORDER BY n DESC", (r["id"],)):
+                    b = str(v["brain"] or "").strip()
+                    if os.path.isabs(b):
+                        target = key_of(b)
+                        if target:
+                            break
+            if not target:
+                target = key_of(raw or "brain")
+            if target and target != raw:
+                moves.append((target, r["id"]))
+        if moves:
+            self._write(lambda c: c.executemany("UPDATE projects SET brain = ? WHERE id = ?", moves))
+        return len(moves)
 
     def get_project(self, project_id: str) -> Optional[Dict[str, Any]]:
         rows = self._read("SELECT * FROM projects WHERE id = ?", (project_id,))
@@ -2265,13 +3004,38 @@ class SessionStore:
             ((title or "").strip()[:120], time.time(), session_id),
         ))
 
-    def delete(self, session_id: str) -> None:
+    def delete(self, session_id: str) -> bool:
         # ON DELETE CASCADE xoá messages; trigger dọn messages_fts.
         def _del(c):
+            import cloud_store
+            # Admission and deletion share this writer. A send can land during the route's file scan.
+            latest = c.execute("SELECT status FROM cloud_runs WHERE sid=? ORDER BY created_at DESC LIMIT 1",
+                               (session_id,)).fetchone()
+            if latest and latest["status"] in cloud_store.ACTIVE:
+                return False
             c.execute("DELETE FROM pin_order WHERE session_id = ?", (session_id,))   # 0.454.0
             c.execute("DELETE FROM session_read WHERE session_id = ?", (session_id,))
+            c.execute("DELETE FROM session_prefs WHERE session_id = ?", (session_id,))
+            c.execute("DELETE FROM session_users WHERE session_id = ?", (session_id,))
             c.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-        self._write(_del)
+            return True
+        return self._write(_del)
+
+    def message_texts(self, session_id: str) -> List[tuple]:
+        """(ts, text) of every message of one chat, its tool calls included (chat_delete_files reads the files it
+        brought)."""
+        rows = self._read("SELECT ts, content, tool_calls_json FROM messages WHERE session_id = ?", (session_id,))
+        return [(r[0], (r[1] or "") + "\n" + (r[2] or "")) for r in rows]
+
+    def texts_mentioning(self, needle: str, since: float = 0.0) -> List[tuple]:
+        """(ts, text) of the messages of EVERY chat written at or after `since` that contain `needle`, tool calls
+        included. The time test comes first, so only recent messages are searched for the text."""
+        if not needle:
+            return []
+        rows = self._read("SELECT ts, content, tool_calls_json FROM messages WHERE ts >= ? "
+                          "AND (instr(content, ?) > 0 OR instr(tool_calls_json, ?) > 0)",
+                          (float(since), needle, needle))
+        return [(r[0], (r[1] or "") + "\n" + (r[2] or "")) for r in rows]
 
     def archive(self, session_id: str, archived: bool = True) -> None:
         # updated_at stays (2026-11-09): archiving is not activity, so a chat brought back sits at its own date in the
@@ -2336,6 +3100,23 @@ class SessionStore:
     def clear_last_context_input_tokens(self, session_id: str, provider: str = "codex") -> None:
         self._write(lambda c: subscription_context_store.clear(c, session_id, provider))
 
+    def reply_activity(self, session_id: str) -> Tuple[float, int]:
+        """(time of the newest assistant message, characters of user and assistant text) of a conversation.
+
+        What the cold-cache rule (compaction.cold_cache_rotates) needs to decide without loading the transcript: how
+        long the thread has been idle, and how large a fresh thread seeded from the transcript would be. One indexed
+        aggregate, so it stays cheap on a chat with thousands of messages."""
+        rows = self._read(
+            "SELECT MAX(CASE WHEN role = 'assistant' THEN ts END), "
+            "COALESCE(SUM(LENGTH(content)), 0) FROM messages "
+            "WHERE session_id = ? AND role IN ('user', 'assistant')",
+            (session_id,),
+        )
+        if not rows:
+            return 0.0, 0
+        last, chars = rows[0][0], rows[0][1]
+        return float(last or 0.0), int(chars or 0)
+
     def mark_thread_rotated(self, session_id: str) -> None:
         """Ghi mốc msg_count lúc vừa xoay mạch. Xem cột thread_rotated_msg ở migration."""
         self._write(lambda c: c.execute(
@@ -2355,6 +3136,9 @@ class SessionStore:
             return
 
         def _ghi(c):
+            row = c.execute("SELECT cli_session_id FROM sessions WHERE id=?", (session_id,)).fetchone()
+            if row and row[0] != cli_session_id:
+                subscription_context_store.clear(c, session_id, "claude-code")
             ts = time.time()
             c.execute(
                 "UPDATE sessions SET cli_session_id = ?, updated_at = ? WHERE id = ?",
@@ -2390,27 +3174,12 @@ class SessionStore:
 
     def clear_cli_session_id(self, session_id: str) -> None:
         """Mạch Claude Code thành stale khi engine khác chen một lượt vào cùng hội thoại."""
-        self._write(lambda c: c.execute(
-            "UPDATE sessions SET cli_session_id = NULL "
-            "WHERE id = ? AND cli_session_id IS NOT NULL",
-            (session_id,),
-        ))
+        def clear(c):
+            c.execute("UPDATE sessions SET cli_session_id = NULL "
+                      "WHERE id = ? AND cli_session_id IS NOT NULL", (session_id,))
+            subscription_context_store.clear(c, session_id, "claude-code")
+        self._write(clear)
 
-    def set_gemini_session_id(self, session_id: str, gemini_id: str) -> None:
-        """Gắn mạch native của Gemini CLI vào hội thoại để lượt sau `--resume` đúng chỗ."""
-        if not gemini_id:
-            return
-        self._write(lambda c: c.execute(
-            "UPDATE sessions SET gemini_session_id = ?, updated_at = ? WHERE id = ?",
-            (gemini_id, time.time(), session_id),
-        ))
-
-    def clear_gemini_session_id(self, session_id: str) -> None:
-        self._write(lambda c: c.execute(
-            "UPDATE sessions SET gemini_session_id = NULL "
-            "WHERE id = ? AND gemini_session_id IS NOT NULL",
-            (session_id,),
-        ))
 
     def set_grok_session_id(self, session_id: str, grok_id: str) -> None:
         """Gắn mạch native của Grok Build CLI vào hội thoại để lượt sau `--resume` đúng chỗ."""
@@ -2428,15 +3197,33 @@ class SessionStore:
             (session_id,),
         ))
 
+    def set_agy_conversation_id(self, session_id: str, conversation_id: str) -> None:
+        """The Antigravity conversation of this chat, resumed by the next turn (agy_warm.py). Stored in
+        AGY_THREAD_COLUMN, the column Gemini CLI used before it was removed."""
+        if not conversation_id:
+            return
+        self._write(lambda c: c.execute(
+            f"UPDATE sessions SET {AGY_THREAD_COLUMN} = ?, updated_at = ? WHERE id = ?",
+            (conversation_id, time.time(), session_id),
+        ))
+
+    def clear_agy_conversation_id(self, session_id: str) -> None:
+        self._write(lambda c: c.execute(
+            f"UPDATE sessions SET {AGY_THREAD_COLUMN} = NULL "
+            f"WHERE id = ? AND {AGY_THREAD_COLUMN} IS NOT NULL",
+            (session_id,),
+        ))
+
     # ── mạch native của các engine giữ phiên ──
     #
-    # Nhãn engine -> cột giữ mạch. Engine KHÔNG có mặt ở bảng này (Antigravity CLI và mọi
-    # engine API) không giữ mạch riêng: chúng dựng lại ngữ cảnh từ transcript ở MỌI lượt nên
+    # Nhãn engine -> cột giữ mạch. Engine KHÔNG có mặt ở bảng này (mọi engine API; Antigravity
+    # CLI giữ mạch từ 2026-11-24) không giữ mạch riêng: chúng dựng lại ngữ cảnh từ transcript ở MỌI lượt nên
     # không bao giờ stale. Thêm engine giữ phiên mới thì thêm một dòng ở đây, đừng rải thêm
     # một lệnh clear nữa vào main.py - đó chính là cách bảng này bị bỏ sót hai engine.
     _MACH_NATIVE = {"cli": "cli_session_id",
                     "codex": "codex_thread_id",
-                    "grok-cli": "grok_session_id"}
+                    "grok-cli": "grok_session_id",
+                    "antigravity-cli": AGY_THREAD_COLUMN}
 
     def clear_native_threads(self, session_id: str, keep: str = "") -> List[str]:
         """Vô hiệu mạch native của MỌI engine, TRỪ engine `keep` đang chạy lượt này.
@@ -2456,6 +3243,8 @@ class SessionStore:
                 continue
             if cot == "codex_thread_id":
                 self.clear_codex_thread_id(session_id)    # also drops its request measurement
+            elif cot == "cli_session_id":
+                self.clear_cli_session_id(session_id)
             else:
                 self._write(lambda c, _cot=cot: c.execute(
                     f"UPDATE sessions SET {_cot} = NULL WHERE id = ? AND {_cot} IS NOT NULL",
@@ -2590,6 +3379,25 @@ class SessionStore:
 
 class _ReaderConn(sqlite3.Connection):
     """A per-thread read connection (SessionStore._read_conn). A subclass only so it can be weakly referenced."""
+
+
+class _ReaderKeeper:
+    """Lives in a thread's local storage next to its reader and closes the reader when the thread ends."""
+
+    __slots__ = ("store", "conn")
+
+    def __init__(self, store: "SessionStore", conn: sqlite3.Connection):
+        self.store = weakref.ref(store)
+        self.conn = conn
+
+    def __del__(self):
+        try:
+            self.conn.close()
+        except Exception:  # noqa: BLE001 - never raise from a finalizer
+            pass
+        st = self.store()
+        if st is not None:
+            st._reader_gone()
 
 
 # Singleton toàn process (1 connection + app-lock).

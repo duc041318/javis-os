@@ -23,7 +23,7 @@ Javis có thể chạy trên nhiều "engine" (nhà cung cấp AI) khác nhau. C
 | **Gọi API thẳng** | OpenRouter | Có - MCP qua hub + tool file vault + skill qua router | Không |
 | **Gọi API thẳng** | OpenAI (API) | Có - như trên | Không |
 | **Gọi API thẳng** | Anthropic (API) | Có - như trên | Không |
-| **Gọi API thẳng** | Google Gemini (API) | Có - như trên (từ 0.9.270 trang Kết nối cũng hết báo nhầm) | Không |
+| **Gọi API thẳng** | Google Gemini (API) | Có - như trên (từ 0.9.270 trang Ứng dụng cũng hết báo nhầm) | Không |
 | **Gọi API thẳng** | Groq (API) | Có - như trên | Không |
 | **Gọi API thẳng** | DeepSeek (API) | Có - như trên | Không |
 | **Gọi API thẳng** | Ollama Cloud | Có - như trên | Không |
@@ -83,18 +83,28 @@ Mỗi card provider hiển thị trạng thái **● Đã kết nối** hoặc *
 
 Đây là engine mặc định. Nó dùng được toàn bộ công cụ, skill và bộ nhớ, cộng thêm chạy lệnh máy. Không bắt buộc: nếu bạn không có gói Claude thì bỏ qua mục này và đi thẳng xuống mục B (ChatGPT) hoặc C (API key) - Javis chạy đủ chức năng như nhau, chỉ thiếu phần lệnh máy khi đi bằng API key.
 
-Từ 22/11/2026 thẻ Claude Code chỉ có một đường vào: **token dài hạn** của gói Claude. Kiểu đăng nhập cũ (`claude auth login`) có thể hết hạn giữa chừng, báo đăng nhập đã hết thời hạn và không gia hạn được, làm bot và việc nền dừng lại. Token thì không bao giờ bị đăng xuất giữa chừng.
+Từ 28/11/2026 bấm **Kết nối Claude** là Javis làm **2 bước liền nhau**:
+
+- **Bước 1: đăng nhập claude.ai đầy đủ** (`claude auth login`). Phiên này mang theo Gmail, Lịch, Drive... bạn đã thêm trên claude.ai, và Claude Code chạy bằng nó.
+- **Bước 2: token dài hạn làm dự phòng** (`claude setup-token`). Phiên đăng nhập có thể hết hạn giữa chừng, báo đã hết thời hạn và không gia hạn được. Khi đó Javis tự chuyển sang token, bot và việc nền không dừng.
+
+Không gộp được thành một lần đăng nhập: Anthropic chỉ cho token dài hạn quyền chat, không mang được kết nối claude.ai. Sang bước 2 thì claude.ai đã đăng nhập sẵn, chỉ cần bấm **Authorize** rồi dán mã. Trên **Mac** (phiên đăng nhập nằm trong Keychain, Javis không đọc được) thẻ chỉ có một đường vào là token, như trước. Trên **Windows** (từ 30/11/2026) **Kết nối Claude** là bước 1 đăng nhập claude.ai đầy đủ, không có bước 2 vì Windows không tự chạy được `setup-token`; token dự phòng thì tự lấy bằng lệnh rồi bấm **Dán token** (xem bên dưới).
+
+**Claude Code cũ tự được cập nhật lúc đăng nhập** (từ 30/11/2026). Đăng nhập trên thẻ cần Claude Code từ bản **2.1.126** trở lên (bản đầu tiên nhận mã dán vào khi đăng nhập). Máy còn bản cũ hơn thì thẻ hiện dòng vàng "Claude Code bản ... đã cũ", và bấm **Kết nối Claude** là Javis chạy `claude update` trước (1 đến 2 phút) rồi mới đưa link, dù công tắc **Tự cập nhật Claude Code mỗi ngày** đang tắt. Việc cập nhật chạy nền, thẻ tự hỏi lại vài giây một lần nên không bị ngắt giữa chừng. Không cập nhật được (Claude Code cài bằng Homebrew, npm thiếu quyền, máy đặt `JAVIS_CLAUDE_AUTO_UPDATE=0`) thì đăng nhập claude.ai dừng lại và thẻ nói đúng lệnh cần gõ; riêng lấy token dài hạn vẫn chạy tiếp, vì `setup-token` dùng được trên bản cũ.
 
 1. Vào **Models**, tìm card **Claude Code** (chưa kết nối thì nó nằm sau nút **＋ Kết nối thêm nhà cung cấp** ở cuối trang).
 2. Nếu chưa kết nối, card báo **○ Chưa đăng nhập** và có ô **Tên tài khoản** cùng các nút **Kết nối Claude**, **Dán token** và **↻ Kiểm tra lại**. Nếu máy chạy Javis chưa có lệnh `claude`, card báo **○ Chưa cài Claude Code**, hiện một khung hướng dẫn cài (bản Docker: cập nhật Javis; bản cài tay: một lệnh để chép) và chỉ có nút **↻ Kiểm tra lại**.
-3. Gõ một cái tên vào ô **Tên tài khoản** (ví dụ "Gmail công việc") cho khỏi lẫn về sau, rồi bấm **Kết nối Claude**. Javis tự chạy lệnh `claude setup-token` và hiện dòng "**1)** Mở link này, đăng nhập claude.ai để tạo token:" kèm đường link.
+3. Gõ một cái tên vào ô **Tên tài khoản** (ví dụ "Gmail công việc") cho khỏi lẫn về sau, rồi bấm **Kết nối Claude**. Thẻ hiện "**Bước 1/2: đăng nhập claude.ai**" kèm đường link.
 4. Mở link đó và đăng nhập tài khoản claude.ai của bạn.
-5. Nếu trang hiện **một mã code**, dán mã vào ô "Dán mã vào đây" rồi bấm **Xác nhận mã**. Trên máy có trình duyệt, trang có thể không hiện mã nào: cứ quay lại Javis, thẻ tự xong sau vài giây. Mã bị từ chối thì bấm **Lấy link mới** để làm lại.
-6. Khi xong, Javis lưu token (đã mã hoá) và Claude Code chạy bằng token đó. Card đổi sang **● Đã kết nối**, bên dưới có dòng **Token ••••** kèm bốn ký tự cuối của token.
+5. Nếu trang hiện **một mã code**, dán mã vào ô "Dán mã vào đây" rồi bấm **Xác nhận mã**. Trên máy có trình duyệt, trang có thể không hiện mã nào: cứ quay lại Javis, thẻ tự chuyển sau vài giây. Mã bị từ chối thì bấm **Lấy link mới** để làm lại.
+6. Thẻ tự sang "**Bước 2/2: token dự phòng, dùng 1 năm**" với một link mới. Mở link, bấm **Authorize**, dán mã như bước 5. Muốn làm sau thì bấm **Để sau**.
+7. Khi xong, Javis lưu token (đã mã hoá). Card đổi sang **● Đã kết nối**, bên dưới có dòng **Token ••••** kèm bốn ký tự cuối của token và dòng **Kết nối claude.ai đang bật**.
+
+Bấm **Để sau** ở bước 2 thì Claude Code vẫn chạy, nhưng thẻ hiện dòng vàng **Chưa có token dự phòng** kèm nút **Lấy token dự phòng**, và sau chừng 15 đến 25 phút Javis nhắc một lần trong chuông. Bước 1 hỏng (không lấy được link, phiên kết thúc, mã bị từ chối) thì cạnh lời báo lỗi có nút **Dùng token thay**: Claude Code chạy bằng token, chỉ thiếu kết nối claude.ai. Trên Mac các bước 3 đến 7 chỉ có phần token: thẻ hiện "**1)** Mở link này, đăng nhập claude.ai để tạo token:". Trên Windows chỉ có bước 1, không có dòng "Bước 1/2".
 
 Khi đã kết nối bằng token, card có các nút **Lấy token mới**, **Dán token** và **Ngắt**. Bấm **Ngắt** là ngắt kết nối và Javis quên luôn token. Nút **↻ Kiểm tra lại** chỉ có ở trạng thái chưa kết nối, dùng khi bạn vừa làm gì đó bằng terminal và muốn Javis nhìn lại.
 
-**Dán token làm ở nơi khác.** Nút nhỏ **Dán token** nhận một token bạn đã tạo bằng lệnh `claude setup-token` trên bất kỳ máy nào (token bắt đầu bằng `sk-ant-oat01-`). Dán vào ô rồi bấm **Lưu token**. Trên **Windows** không có bước tự động nên thẻ không có nút Kết nối Claude: mở terminal, gõ `claude setup-token`, làm theo, rồi dán token vào ô trên thẻ.
+**Dán token làm ở nơi khác.** Nút nhỏ **Dán token** nhận một token bạn đã tạo bằng lệnh `claude setup-token` trên bất kỳ máy nào (token bắt đầu bằng `sk-ant-oat01-`). Dán vào ô rồi bấm **Lưu token**. Trên **Windows** Javis không tự lấy được token: mở PowerShell trên chính máy đó, gõ `claude setup-token`, bấm **Authorize** trên trang vừa mở, chép token lệnh in ra rồi bấm **Dán token** trên thẻ. (Trước 30/11/2026 thẻ trên Windows vẫn hiện nút Kết nối Claude chạy `setup-token`, bấm vào chỉ báo "Máy này không chạy được bước lấy token tự động". Nay nút đó là đăng nhập claude.ai.)
 
 **Token dùng được 1 năm.** Anthropic cho mỗi token chạy một năm, Javis không đổi được điều đó. Thẻ hiện ngày hết hạn và số ngày còn lại, chuyển màu vàng trong hai tuần cuối, và từ một tuần trước Javis để một thông báo mỗi ngày trong chuông. Bấm **Lấy token mới** trên thẻ, đăng nhập claude.ai thêm một lần là có thêm một năm. Token vẫn chạy bằng gói Claude của bạn, nên lưu ý về chạy nền trên gói vẫn giữ nguyên.
 
@@ -151,7 +161,7 @@ Lưu ý: đây là kênh thử nghiệm (chạy nền Codex). Nếu cần ổn �
 
 Vài chỗ đáng biết:
 
-- **Tool của Javis đấu vào `<brain>/.grok/config.toml`**, mục `[mcp_servers.javis]`. Grok đọc cấu hình theo **thư mục làm việc**, mà Javis luôn chạy nó với thư mục làm việc là gốc brain - nên mỗi brain một hub riêng, và Javis **không đụng vào `~/.grok/config.toml`** cá nhân của bạn. Kiểm trong 10 giây: bấm **Kiểm tra lại** ở thẻ, nó ghi lại cấu hình rồi **đọc lại chính file đó** và báo *tool của Javis đã đấu* / *chưa đấu được tool của Javis* / *trung tâm kết nối đang tắt*.
+- **Tool của Javis đấu vào `<brain>/.grok/config.toml`**, mục `[mcp_servers.javis]`. Grok đọc cấu hình theo **thư mục làm việc**, mà Javis luôn chạy nó với thư mục làm việc là gốc brain - nên mỗi brain một hub riêng, và Javis **không đụng vào `~/.grok/config.toml`** cá nhân của bạn. Kiểm trong 10 giây: bấm **Kiểm tra lại** ở thẻ, nó ghi lại cấu hình rồi **đọc lại chính file đó** và báo *tool của Javis đã đấu* / *chưa đấu được tool của Javis* / *trung tâm kết nối đang tắt*. Dưới Toàn quyền, Grok đọc và ghi file của brain qua các tool này thay vì tool riêng của nó (luật lấy từ tài liệu của xAI, chưa đo trên CLI thật; bản Grok không hiểu luật đọc thì Javis bỏ riêng luật đó).
 - **File `config.toml` của bạn không bị đè hỏng.** Javis giữ nguyên mọi mục khác trong file (`[models]`, `[tools]`...). Và nếu file đang có lỗi cú pháp khiến Javis không đọc nổi, nó **không ghi đè** - thà chạy thiếu tool còn hơn xoá mất cấu hình của bạn; khi đó thẻ báo "chưa đấu được tool của Javis" chứ không báo xanh giả.
 - **Có nối lại mạch hội thoại của CLI** (khác thẻ Antigravity). `grok` tự sinh id phiên rồi phát ra trong dòng sự kiện, Javis chỉ đọc lại id đó chứ không tự bịa - nên không có chuyện lưu nhầm rồi lượt sau nối vào một mạch không tồn tại. Mạch dài quá ngưỡng thì Javis tự mở mạch mới và mồi lại bằng lịch sử đã lưu.
 - **Javis ĐO cờ của bản CLI đang cài, không đoán.** Trước mỗi lượt nó hỏi `grok --help` (nhớ 5 phút) rồi chỉ truyền những cờ mà binary tự khai. Bản cũ thiếu một cờ thì mất đúng tính năng đó, không làm hỏng cả lượt chat vì "unknown flag".
@@ -176,10 +186,12 @@ Vài chỗ đáng biết:
 
 Danh sách model **hỏi thẳng `agy models`** chứ Javis không giữ bảng chép tay, nên tài khoản bạn được cấp model nào là thấy đúng model đó, và Google đổi tên model cũng không làm picker lạc hậu. Model mới chỉ hiện khi chính `agy` đã lên bản biết model đó, nên từ 0.137.0 Javis tự chạy `agy update` mỗi ngày một lần, cả trong bản Docker (tắt bằng biến môi trường `JAVIS_AGY_AUTO_UPDATE=0`). `agy` đã mới nhất mà vẫn không thấy một model thì tài khoản Google của bạn chưa được cấp model đó.
 
+**Rủi ro tài khoản, đọc trước khi dùng.** FAQ của Google cho gói cá nhân ghi rằng bọc `agy` trong ứng dụng khác và tự động xoay vòng tài khoản là không được hỗ trợ. Javis chạy đúng binary `agy` chính chủ và không đụng vào token, nhưng vẫn gọi nó ngầm (loop, việc Kanban, nhóm, chatbot khách), nên cách dùng này nằm ở vùng chưa rõ ràng, và đã có người dùng Javis bị khoá. Tài khoản bị gắn cờ mất quyền dùng Antigravity cùng Gemini CLI và Gemini Code Assist, kháng nghị qua form trong email Google gửi; vi phạm lần hai thì bị khoá hẳn. Muốn chắc ăn: để việc nền và chatbot khách chạy bằng API key (**Google Gemini (API)** hoặc **OpenRouter**), và nếu thêm tài khoản Google phụ (mục D1) thì đừng dùng tài khoản chính.
+
 Vài chỗ đáng biết, nói trước cho khỏi hiểu nhầm:
 
 - **Đăng nhập làm trong terminal, dashboard không có nút** (từ 0.32.2). Bản 0.30.0 từng dựng một luồng đăng nhập ngay trên trang: Javis mở `agy` trong một terminal giả rồi làm người đưa thư giữa nó và trình duyệt của bạn. Nó chạy được trên Linux, nhưng cái hiện ra trên trang là một ô terminal bấm vào không ăn nên rốt cuộc vẫn phải mở terminal thật, còn Windows thì không có pseudo-terminal nên chưa bao giờ dùng được. Người dùng `agy` đều là dân code sẵn terminal trong tay, nên gõ một lệnh gọn hơn hẳn một luồng UI nửa vời. Đổi lại, Javis không cầm token của ai - nó nằm trong keyring hệ điều hành.
-- **Mức Chỉ đọc ở đây nhẹ hơn.** Bên Grok Build, mức `suggest` xuống thẳng cờ `--deny` nên chính CLI chặn. `agy` không có nấc tương đương, nên Javis siết bằng `--sandbox` cộng với lời dặn trong system prompt. Rào tiền/đơn/đăng bài vẫn nằm ở MCP Hub như mọi engine.
+- **Dưới Toàn quyền, việc nền và chat trên `agy` làm việc với file qua Javis.** `agy` không có cờ chặn từng công cụ như Grok Build, nên ở hai mức nhẹ Javis cho nó một thư mục nháp trống và chỉ nhận lời gọi qua MCP Hub: đọc, tìm, ghi file trong brain vẫn làm được, lệnh máy thì không. Việc được giao shell (Kanban loại code), chat ở trang Coding và mức Toàn quyền giữ nguyên. Cần `agy` bản có `agy acp`; bản cũ hơn làm được ít hơn ở hai mức này, vì việc nào nó phải hỏi thì không có ai duyệt: hãy cập nhật `agy`. Cách chạy này mới thử với CLI giả lập, chưa đo trên `agy` thật.
 - **Mức `auto` KHÔNG kèm `--sandbox`** (từ 0.59.44). Đo trên agy 1.2.7: `--sandbox` đi cùng `--dangerously-skip-permissions` làm tool shell của agy chạy như một việc nền rồi bị chính agy huỷ sau 5 giây khi thoát chế độ in một lượt, nên việc Kanban/Loop mức auto không đọc thư mục hay ghi file được mà không có lấy một dòng lỗi. Bỏ cờ này không mất lớp phòng vệ nào vì rào hành động ra ngoài nằm ở MCP Hub.
 - **Chưa nối lại mạch hội thoại của CLI.** Mỗi lượt mở mạch mới rồi mồi lại bằng lịch sử đã lưu, nên **không mất ngữ cảnh** nhưng tốn token hơn.
 - Javis không tự cài `agy` lúc cài đặt (khác ba engine npm): trình cài của Google là một script tải về chạy thẳng, nên để bạn tự chạy khi muốn.
@@ -293,7 +305,7 @@ Mỗi thẻ nhớ model và Effort riêng, nên đổi thứ tự không làm m�
 
 **Liên hệ với khung chat.** Khung chat vẫn chạy như cũ: chọn model ở chip model dưới khung chat là ghim cho phiên đó và đổi luôn model chính. Chọn model của **một nhà khác** ở đó thì thẻ nhà ấy **tự lên đầu** thành MAIN, các thẻ còn lại giữ thứ tự, MAIN cũ thành Dự phòng 1. Danh sách model ở khung chat nay **chỉ liệt kê nhà đã kết nối**.
 
-**Thẻ nhà chạy bằng gói** (Claude Code, ChatGPT, Grok Build, Antigravity) giữ nguyên phần kết nối ngay trong thẻ: các nút **Kết nối Claude**, **Lấy token mới**, **Dán token** và **↻ Cập nhật Claude Code** của thẻ Claude, nút **Kiểm tra lại**, **Ngắt**... như các mục A, B, B1a, B1b. Từ 0.353.0, thẻ ChatGPT, Grok Build và Claude Code nhận được nhiều tài khoản (xem mục D1), còn Antigravity vẫn một tài khoản; thẻ nhà API thì nhận được nhiều key (xem mục C).
+**Thẻ nhà chạy bằng gói** (Claude Code, ChatGPT, Grok Build, Antigravity) giữ nguyên phần kết nối ngay trong thẻ: các nút **Kết nối Claude**, **Lấy token mới**, **Dán token** và **↻ Cập nhật Claude Code** của thẻ Claude, nút **Kiểm tra lại**, **Ngắt**... như các mục A, B, B1a, B1b. Từ 0.353.0, thẻ ChatGPT, Grok Build và Claude Code nhận được nhiều tài khoản (xem mục D1), còn Antigravity chỉ nhận thêm tài khoản Google trên máy Linux và có rủi ro riêng (mục D1); thẻ nhà API thì nhận được nhiều key (xem mục C).
 
 Chưa có nhà nào đăng nhập thì khối này báo "Chưa có nhà nào đăng nhập. Bấm Kết nối thêm nhà cung cấp bên dưới."
 
@@ -301,22 +313,22 @@ Telegram cũng đi theo MAIN: đổi MAIN trên web là các cuộc trò chuyệ
 
 ### D1. Nhiều tài khoản cho một gói (từ 0.353.0)
 
-Thẻ của ba nhà chạy bằng gói **ChatGPT (Codex)**, **Grok Build** và **Claude Code** nhận được nhiều tài khoản. Tài khoản này hết lượt thì Javis chạy tiếp bằng tài khoản kế của cùng gói, rồi mới sang thẻ dự phòng.
+Thẻ của ba nhà chạy bằng gói **ChatGPT (Codex)**, **Grok Build** và **Claude Code** nhận được nhiều tài khoản. Tài khoản này hết lượt thì Javis chạy tiếp bằng tài khoản kế của cùng gói, rồi mới sang thẻ dự phòng. Thẻ **Antigravity** cũng nhận thêm tài khoản Google, chỉ trên máy Linux (VPS, Docker), và rủi ro bị khoá cao hơn: đọc mục **Riêng Antigravity** ở cuối phần này trước khi thêm.
 
 **Tài khoản 1** là đăng nhập sẵn có trên máy, đăng nhập bằng chính các nút ở phần trên của thẻ như mục A, B, B1a. Không có gì thay đổi với nó.
 
 **Thêm tài khoản.** Khi thẻ đã đăng nhập và nằm trong Thứ tự dùng, dưới phần đăng nhập có nút **＋ Thêm tài khoản**:
 
 1. Bấm **＋ Thêm tài khoản** và gõ tên cho tài khoản (ví dụ "Gói Pro 2" hay "Gói Max 200").
-2. Đọc dòng cảnh báo nhẹ: "Nhiều tài khoản cho một gói có nguy cơ bị khoá, dù Javis chưa ghi nhận ca nào. Nếu gặp, hãy báo cho nhà phát triển qua mục Issues trên GitHub của Javis."
+2. Đọc dòng cảnh báo nhẹ: "Nhiều tài khoản cho một gói có nguy cơ bị khoá, đã có người dùng Javis bị khoá vì chạy nền. Nếu gặp, hãy kháng nghị với nhà cung cấp gói và báo nhà phát triển qua Issues trên GitHub Javis."
 3. Bấm **Lấy link đăng nhập**, mở link trên máy nào cũng được, rồi đăng nhập đúng tài khoản cần thêm.
    - **ChatGPT** và **Grok Build**: thẻ hiện link kèm một mã. Đăng nhập xong là tự hoàn tất: trang kiểm tra mỗi 3 giây, chờ tối đa 15 phút.
-   - **Claude Code**: thẻ hiện link. Đăng nhập xong, dán mã hiện ra vào ô trên thẻ rồi bấm **Xác nhận**. Từ 22/11/2026 tài khoản phụ cũng nhận **token dài hạn** như tài khoản 1 (Javis chạy `claude setup-token` cho riêng tài khoản đó), nên không bị đăng xuất giữa chừng. Token lưu mã hoá trong thư mục của tài khoản; Gỡ tài khoản là xoá luôn token. Tài khoản phụ đăng nhập kiểu cũ vẫn chạy tới khi phiên hết hạn; bấm **Đăng nhập lại** là chuyển sang token.
+   - **Claude Code**: thẻ hiện link. Đăng nhập xong, dán mã hiện ra vào ô trên thẻ rồi bấm **Xác nhận**. Từ 22/11/2026 tài khoản phụ cũng nhận **token dài hạn** như tài khoản 1 (Javis chạy `claude setup-token` cho riêng tài khoản đó), nên không bị đăng xuất giữa chừng. Token lưu mã hoá trong thư mục của tài khoản; Gỡ tài khoản là xoá luôn token. Tài khoản phụ đăng nhập kiểu cũ vẫn chạy tới khi phiên hết hạn; bấm **Đăng nhập lại** là chuyển sang token. Trên **Windows** (từ 30/11/2026) tài khoản phụ đăng nhập claude.ai đầy đủ vào thư mục riêng của nó (`claude auth login`), vì Windows không tự chạy được `setup-token`.
 4. Muốn dừng một lần đăng nhập chưa xong thì bấm **Huỷ**.
 
 **Danh sách Tài khoản.** Có từ 2 tài khoản trở lên thì thẻ hiện khối **Tài khoản** kèm nút (i):
 
-- Mỗi dòng đánh số 1, 2, 3... kèm trạng thái: **Đã đăng nhập**, **Chưa đăng nhập**, **Đã tắt** hoặc **Hết lượt, mở lại HH:MM**. Tài khoản Claude chạy bằng token có thêm ngày hết hạn và số ngày còn lại; trước một tuần, chuông nhắc mỗi ngày một lần, kèm tên tài khoản.
+- Mỗi dòng đánh số 1, 2, 3... kèm trạng thái: **Đã đăng nhập**, **Chưa đăng nhập**, **Đã tắt**, **Hết lượt, mở lại HH:MM** hoặc **Bị khoá, đã tạm ngắt thẻ**. Tài khoản Claude chạy bằng token có thêm ngày hết hạn và số ngày còn lại; trước một tuần, chuông nhắc mỗi ngày một lần, kèm tên tài khoản.
 - Tài khoản đang gánh việc có nhãn xanh **Chat đang dùng** hoặc nhãn tím **Việc nền đang dùng**.
 - Đổi thứ tự bằng mũi tên lên / xuống, hoặc kéo dòng.
 - Nút **⋯** cuối dòng: **Tắt** / **Bật**; với các tài khoản khác tài khoản 1 có thêm **Đăng nhập lại** và **Gỡ**. Gỡ là xoá thư mục đăng nhập của tài khoản đó trên máy này. Tài khoản 1 không gỡ ở đây được.
@@ -327,17 +339,25 @@ Thẻ của ba nhà chạy bằng gói **ChatGPT (Codex)**, **Grok Build** và *
 - Từ trên xuống: tài khoản báo hết lượt thì nghỉ tới giờ mở lại và tài khoản kế chạy thay; hồi lượt thì nó lại được dùng trước.
 - Dùng hết các tài khoản của một thẻ rồi mới sang thẻ kế trong Thứ tự dùng. Thẻ chỉ tính là hết lượt khi không còn tài khoản nào của nó chạy được.
 - Áp như nhau cho chat (web và Telegram) và việc nền (mỗi tài khoản là một mắt dự phòng riêng).
+- **Tài khoản bị khoá thì không xoay tiếp** (từ 09/12/2026). Khi nhà cung cấp báo đã khoá một tài khoản (câu kiểu "disabled in this account for violation of Terms of Service" hay `account_deactivated`), Javis ngắt **cả thẻ**: không chạy tiếp bằng tài khoản kế của thẻ đó. Chat, chatbot, workflow và việc nền chuyển sang thẻ kế trong Thứ tự dùng, chuông báo một lần. Thẻ chạy lại khi bạn **Tắt** hoặc **Gỡ** tài khoản bị khoá (nút **⋯**), hoặc chọn lại thẻ làm model chính. Việc ngắt được nhớ qua lần khởi động lại. Với ChatGPT, cầu dao này giữ cả các đường gọi thẳng gói ChatGPT ngoài chat: đọc chữ từ giọng nói, xem ảnh, tạo ảnh và cuộc gọi ChatGPT Live. Khi thẻ đang ngắt, các đường đó không gọi tài khoản nào của thẻ mà chuyển sang cách kế tiếp (tai nghe khác, đường gọi khác) hoặc báo rõ thẻ đang tạm ngắt.
 
-**Bên dưới.** Mỗi tài khoản thêm có thư mục đăng nhập riêng trên máy (trong thư mục trạng thái của Javis, `accounts/<id>/codex`, `accounts/<id>/grok` hoặc `accounts/<id>/claude`), và CLI chạy trỏ vào đó (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`). Javis chép cài đặt của tài khoản 1 sang (cấu hình Codex và hồ sơ hub của Javis, `config.toml` của Grok, `settings.json` của Claude); đăng nhập thì không bao giờ được chép.
+**Bên dưới.** Mỗi tài khoản thêm có thư mục đăng nhập riêng trên máy (trong thư mục trạng thái của Javis, `accounts/<id>/codex`, `accounts/<id>/grok` hoặc `accounts/<id>/claude`), và CLI chạy trỏ vào đó (`CODEX_HOME`, `GROK_HOME`, `CLAUDE_CONFIG_DIR`). Javis chép cài đặt của tài khoản 1 sang (cấu hình Codex và hồ sơ hub của Javis, `config.toml` của Grok, `settings.json` của Claude); đăng nhập thì không bao giờ được chép. Từ 09/12/2026 các thư mục này chỉ người dùng đang chạy Javis mở được (quyền 700 trên Linux và macOS), và `server/accounts/` không bao giờ vào git.
 
 **Giới hạn cần biết:**
 
 - Dòng trạng thái đầu thẻ ghi tên, email và gói của **tài khoản đang được dùng** (tài khoản đầu tiên đang bật, đã đăng nhập và không nghỉ). Tài khoản thêm mà CLI của nó chưa ghi lại email hay gói thì dòng đó chỉ hiện tên bạn đặt.
 - Đổi tài khoản giữa cuộc trò chuyện thì lượt đó mở một mạch CLI mới, Javis tự nạp lại lịch sử.
-- Đồng hồ hạn mức, tạo ảnh, giọng nói và những đường ChatGPT không đi qua Codex CLI vẫn dùng tài khoản 1.
-- Antigravity vẫn chỉ một tài khoản (token nằm trong keyring của hệ điều hành).
+- Đồng hồ hạn mức, tạo ảnh, giọng nói và những đường ChatGPT không đi qua Codex CLI vẫn dùng tài khoản 1. Tài khoản 1 đã tắt vì bị khoá thì các đường này vẫn gọi nó và nhận lỗi (đọc chữ từ giọng nói chuyển sang tai nghe khác), nhưng không ngắt lại thẻ đang chạy bằng các tài khoản còn lại.
+- Antigravity chỉ nhận thêm tài khoản trên Linux: macOS và Windows giữ một đăng nhập Google duy nhất trong keyring của máy.
 - Máy nào trước đây đã đặt thẻ Claude Code chạy bằng API key Anthropic thì thẻ đó không có danh sách tài khoản. Muốn dùng nhiều key Anthropic thì thêm vào thẻ **Anthropic (API)** (mục C).
 - Trên macOS, một tài khoản Claude được tính là đã đăng nhập khi Javis thấy bước đăng nhập hoàn tất (token nằm trong Keychain).
+
+**Riêng Antigravity (rủi ro cao hơn).** Tài khoản Google phụ được thêm bằng một lệnh đăng nhập riêng, chạy trong trang Terminal của Javis, và giữ token trong file ở thư mục riêng (`accounts/<id>/agy`). Trước khi thêm, nên biết:
+
+- FAQ của Google cho gói cá nhân ghi rằng tự động xoay vòng tài khoản không được hỗ trợ. Javis vẫn cho xoay vòng, nhưng đó là rủi ro bạn tự chọn.
+- Các tài khoản cùng chạy từ một máy, nên một tài khoản bị khoá thì các tài khoản còn lại dễ bị khoá theo. Vi phạm lần hai thì bị khoá hẳn.
+- Chỉ thêm tài khoản Google bạn chấp nhận mất quyền dùng Antigravity. Đừng thêm tài khoản chính đang giữ Gmail, Drive, ảnh.
+- Một tài khoản bị khoá thì Javis tự ngắt cả thẻ Antigravity (cầu dao ở trên), không chạy tiếp bằng tài khoản Google kế. Việc của bạn: gửi kháng nghị theo email của Google, rồi **Tắt** hoặc **Gỡ** tài khoản bị khoá. Muốn chắc ăn hơn, tắt luôn các tài khoản Google còn lại và chuyển việc nền sang thẻ API key trước khi mở lại thẻ.
 
 ### D2. Hết lượt giữa một lượt chat (từ 0.354.0)
 
@@ -401,6 +421,8 @@ Tăng lên để model động não kỹ hơn trước khi trả lời: chính x
 
 Mỗi thẻ nhớ mức riêng đi cùng model của nó. Effort của thẻ MAIN là mức hiện trên chip Effort ở khung chat, đổi ở chỗ nào thì chỗ kia đổi theo. Trợ lý (agent) nào có mức riêng thì giữ mức của nó.
 
+**Mặc định là High** (từ 29/11/2026): thẻ mới đấu vào, chat chính, việc nền, Javis Core và trợ lý chưa chọn mức đều chạy ở High. Trước đó mặc định là Off (trợ lý là Medium), nên nhiều người chưa từng mở chip này nhận câu trả lời kém. Lần cập nhật đó nâng một lần mọi mức Off đang lưu lên High; sau đó bạn chọn lại Off thì Javis giữ nguyên. Model không có mức suy nghĩ thì vẫn chạy như Off.
+
 > **Ô Suy nghĩ chung đã bỏ ở 0.351.0.** Trước đó khối **◆ Suy nghĩ** có 4 nút Tắt, Thấp, Vừa, Cao áp cho mọi engine cùng lúc. Nay mỗi nhà một mức, nên đổi MAIN sang nhà khác không còn kéo theo một mức không hợp với model mới.
 
 Vài điều cần biết:
@@ -443,7 +465,7 @@ Từ bản 0.9.37, engine Claude của Javis chạy **duy nhất qua Claude Agen
 Đây là điểm dễ nhầm nhất, cần nắm rõ:
 
 - **MAIN = Claude Code**: mạnh nhất - đọc/ghi file native, chạy lệnh máy, gọi MCP, skill native, loop tự động, session resume. Chế độ khai thác hết sức mạnh Javis OS.
-- **MAIN = ChatGPT OAuth (Codex)**: gọi được toàn bộ kho Kết nối (hub tự đẩy sang Codex, gồm cả kết nối local như Zalo), có tool file của Codex, và dùng được skill qua router (Javis bơm danh sách skill vào system prompt + tool `javis_use_skill`; Codex chạy cwd=brain nên đọc thẳng `skills/<slug>/SKILL.md`). Ngoài ra Codex còn nạp kho MCP GỐC của chính nó (server bạn tự đăng ký bằng `codex mcp add`, xem trong khối gập "◆ Kết nối sẵn của Claude Code và Codex" ở trang Kết nối) - tương tự cách engine Claude dùng MCP gốc của Claude Code.
+- **MAIN = ChatGPT OAuth (Codex)**: gọi được toàn bộ kho Kết nối (hub tự đẩy sang Codex, gồm cả kết nối local như Zalo), có tool file của Codex, và dùng được skill qua router (Javis bơm danh sách skill vào system prompt + tool `javis_use_skill`; Codex chạy cwd=brain nên đọc thẳng `skills/<slug>/SKILL.md`). Ngoài ra Codex còn nạp kho MCP GỐC của chính nó (server bạn tự đăng ký bằng `codex mcp add`, xem trong khối gập "◆ Kết nối sẵn của Claude Code và Codex" ở trang Ứng dụng) - tương tự cách engine Claude dùng MCP gốc của Claude Code.
 - **MAIN = OpenRouter / OpenAI (API) / Anthropic (API) / Gemini**: từ bản 0.9 cả bốn đều gọi được kho Kết nối qua vòng gọi tool, kèm tool đọc/ghi file trong vault và kích hoạt skill (`javis_use_skill`). **Việc nền cũng chạy được bằng những provider này** (xem mục E). Khác biệt còn lại so với Claude Code: không có tool chạy lệnh máy (Bash), không có WebFetch, và không resume được session CLI.
 
 Kết luận thực dụng: để Javis "làm việc" trọn vẹn nhất, giữ thẻ **Claude Code** trên cùng (MAIN). Chuyển sang provider API khi bạn muốn thử một model cụ thể của hãng khác, hoặc muốn đẩy phần việc nền sang một gói rẻ hơn cho đỡ hạn mức Claude.
@@ -506,7 +528,9 @@ Từ 0.42.1 trở về trước có lỗi ở đúng chỗ này: chỉ mạch c�
 | **＋ Kết nối thêm nhà cung cấp (N)** | Cuối trang | Hiện N nhà chưa kết nối để đăng nhập / dán key |
 | **○ Chưa đăng nhập** | Card Claude Code | Claude Code chưa được kết nối trên máy này |
 | **○ Chưa cài Claude Code** | Card Claude Code | Máy chạy Javis chưa có lệnh `claude`, làm theo khung hướng dẫn cài trên card |
-| **Kết nối Claude** | Card Claude Code (chưa kết nối) | Javis chạy `claude setup-token` và hiện link đăng nhập claude.ai để lấy token dài hạn (dùng 1 năm) |
+| **Kết nối Claude** | Card Claude Code (chưa kết nối) | Bước 1 đăng nhập claude.ai đầy đủ (mang theo kết nối claude.ai), bước 2 lấy token dài hạn dùng 1 năm làm dự phòng. Mac: chỉ có phần token. Windows: chỉ có bước 1. Claude Code cũ hơn 2.1.126 thì Javis cập nhật trước |
+| **Dùng token thay** | Card Claude Code, khi bước 1 hỏng | Bỏ qua đăng nhập claude.ai, lấy token dài hạn (chạy được, chỉ thiếu kết nối claude.ai) |
+| **Lấy token dự phòng** / **Để sau** | Card Claude Code (đã đăng nhập, chưa có token) | Lấy token dài hạn làm dự phòng cho phiên đăng nhập; Để sau bỏ qua bước này, thẻ hiện dòng vàng nhắc |
 | **Xác nhận mã** | Card Claude Code, sau khi bấm Kết nối Claude | Gửi mã trang claude.ai đưa cho bạn |
 | **Dán token** / **Lưu token** | Card Claude Code | Dán token làm bằng `claude setup-token` ở nơi khác (bắt đầu bằng `sk-ant-oat01-`) rồi lưu |
 | **Token ••••** | Card Claude Code (đã kết nối bằng token) | Đang chạy bằng token dài hạn, kèm ngày hết hạn và số ngày còn lại |
@@ -539,7 +563,7 @@ Từ 0.42.1 trở về trước có lỗi ở đúng chỗ này: chỉ mạch c�
 - **Bấm chip model mà danh sách trống**: nhà đó chưa trả được danh sách model, hoặc chưa có model. Bấm **Kiểm tra lại** hoặc kết nối lại nhà đó, hoặc thêm model vào `settings.json` (mục `model.catalog`). Xem [Cấu hình .env](16-cau-hinh-env.md).
 - **Không thấy một nhà trong Thứ tự dùng**: nhà đó chưa kết nối (hoặc Claude Code chưa đăng nhập). Bấm **＋ Kết nối thêm nhà cung cấp** ở cuối trang.
 - **Model trả về rỗng**: thử lại hoặc chọn model khác bằng chip model trên thẻ MAIN. Với Anthropic API, thông báo còn kèm lý do (ví dụ hết max_tokens: nhắn "tiếp tục" để model viết tiếp).
-- **Trang Kết nối hiện dòng vàng "⚠ Main Model đang là ... - chưa hỗ trợ gọi công cụ. Đổi ở trang Models."**: từ 0.9.270 **không provider có sẵn nào** làm nổ dòng này nữa. Trước đó Google Gemini bị sót khỏi danh sách nên báo nhầm dù bên dưới đã chạy MCP qua hub bình thường. Dòng vàng giờ chỉ còn để chặn provider lạ. Sáu provider Claude Code, OpenRouter, OpenAI, Anthropic API, Gemini và Groq hiện thẻ XANH; riêng ChatGPT OAuth có thẻ xanh riêng nói rõ nó chạy qua Codex CLI.
+- **Trang Ứng dụng hiện dòng vàng "⚠ Main Model đang là ... - chưa hỗ trợ gọi công cụ. Đổi ở trang Models."**: từ 0.9.270 **không provider có sẵn nào** làm nổ dòng này nữa. Trước đó Google Gemini bị sót khỏi danh sách nên báo nhầm dù bên dưới đã chạy MCP qua hub bình thường. Dòng vàng giờ chỉ còn để chặn provider lạ. Sáu provider Claude Code, OpenRouter, OpenAI, Anthropic API, Gemini và Groq hiện thẻ XANH; riêng ChatGPT OAuth có thẻ xanh riêng nói rõ nó chạy qua Codex CLI.
 
 - **Banner đỏ "⚠ Bộ não claude mất đăng nhập" trên máy chưa từng cài Claude**: sửa ở 0.9.270. Đèn báo não giữ trạng thái trong RAM và không ai dọn, nên đèn đỏ thắp hồi Claude còn là Main Model treo mãi sau khi bạn đổi sang OpenRouter. Giờ đèn chỉ tính những bộ não bạn THẬT SỰ chọn (Main Model + model việc nền khi đặt rõ provider), và tự tắt ngay khi bạn đổi sang nhà cung cấp khác - không phải chờ vòng quét 10 phút.
 - **Bấm Ngắt (hoặc gỡ key cuối) của nhà đang là MAIN**: nhà đó rời Thứ tự dùng và thẻ kế tiếp lên làm MAIN để chat không gãy. Đây là hành vi cố ý, không phải lỗi.

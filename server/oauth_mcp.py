@@ -12,6 +12,7 @@ import base64
 import hashlib
 import ipaddress
 import json
+import os
 import re
 import secrets as _secrets
 import sys
@@ -123,20 +124,31 @@ def _meta_token_error(tk, redirect_uri=""):
         f"Admin/Developer/Tester of the app; (3) the App ID + App Secret are pasted correctly.")
 
 
-async def _meta_longlive(token_endpoint, client_id, client_secret, token):
-    """Đổi token ngắn hạn (~1-2h) → dài hạn (~60 ngày) qua fb_exchange_token. Trả dict token hoặc None."""
+async def _meta_longlive_detail(token_endpoint, client_id, client_secret, token):
+    """Short-lived token (~1-2 h) to a long-lived one (~60 days) via fb_exchange_token.
+    Returns (token dict, "") or (None, Meta's reason) so a failed exchange can be shown, not hidden (#1926)."""
     if not (token_endpoint and client_id and client_secret and token):
-        return None
+        return None, localefmt.chu("thiếu App ID, App secret hoặc mã", "App ID, App secret or token missing")
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(token_endpoint, params={
                 "grant_type": "fb_exchange_token", "client_id": client_id,
                 "client_secret": client_secret, "fb_exchange_token": token})
         d = r.json()
-        return d if isinstance(d, dict) and d.get("access_token") else None
+        if isinstance(d, dict) and d.get("access_token"):
+            return d, ""
+        e = (d or {}).get("error") if isinstance(d, dict) else None
+        reason = (e or {}).get("message") if isinstance(e, dict) else ""
+        return None, str(reason or json.dumps(d, ensure_ascii=False)[:200])
     except Exception as e:
         print(f"[oauth meta longlive] {e}", file=sys.stderr)
-        return None
+        return None, f"{type(e).__name__}: {e}"
+
+
+async def _meta_longlive(token_endpoint, client_id, client_secret, token):
+    """Same exchange, token dict or None (the silent renewal in `_refresh`)."""
+    d, _ = await _meta_longlive_detail(token_endpoint, client_id, client_secret, token)
+    return d
 
 
 def _prm_candidates(url):
@@ -237,6 +249,21 @@ def _same_resource(a, b):
             == (y.scheme.lower(), y.netloc.lower(), bare(y.path), y.query))
 
 
+def usable_endpoint(endpoint, mcp_url) -> bool:
+    """An address from OAuth metadata that Javis may open in the owner's browser or send the grant to: https with a host.
+    Plain http only when the endpoint is on this machine or the MCP url itself is plain http (a LAN server the owner
+    typed that way). The metadata comes from the MCP server, so any other scheme (`javascript:`, `data:`, `file:`) is
+    refused here: the dashboard would open it (2026-12-22)."""
+    try:
+        e = urllib.parse.urlsplit(str(endpoint or "").strip())
+        if not e.hostname or e.scheme not in ("http", "https"):
+            return False
+        return (e.scheme == "https" or is_loopback(endpoint)
+                or urllib.parse.urlsplit(str(mcp_url or "")).scheme == "http")
+    except ValueError:
+        return False
+
+
 async def _discover(url):
     """Tìm authorization server metadata cho 1 MCP url. Trả dict metadata hoặc None."""
     async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
@@ -323,7 +350,10 @@ async def _discover(url):
                 r = await client.get(c)
                 if r.status_code == 200:
                     md = r.json()
-                    if md.get("authorization_endpoint") and md.get("token_endpoint"):
+                    if (usable_endpoint(md.get("authorization_endpoint"), url)
+                            and usable_endpoint(md.get("token_endpoint"), url)):
+                        if not usable_endpoint(md.get("registration_endpoint"), url):
+                            md.pop("registration_endpoint", None)
                         md["_www_scope"], md["_prm_scopes"] = www_scope, prm_scopes
                         md["_prm_resource"] = prm_resource
                         return md
@@ -340,12 +370,25 @@ async def _discover(url):
 # (`blocked_scopes`, ghi lúc nhận invalid_scope) bị bỏ ở mọi nguồn; `scope_omit` = không gửi scope nào.
 # #1343: a connection set to read-only (`perm` "readonly") does not ask for the write scope the menu offers (impact.com:
 # `mcp:read`, `mcp:write`), so the provider itself refuses writes; the hub's tool-name check stays the main guard.
-# Only names ending in "write" are dropped, and only when a scope other than a sign-in one (openid, profile, email,
-# offline_access) is left, so a server whose only working scope is a write one still signs in. Other spellings
-# (`repo`, `Mail.ReadWrite`, `mcp:admin`) are not touched. Raising the connection above read-only later needs a new
-# sign-in for the write scope; nothing flags that yet.
-_WRITE_SCOPE = re.compile(r"(?:^|[:._/])write$", re.IGNORECASE)
+# Two rules drop a scope at read-only, and only when a scope other than a sign-in one (openid, profile, email,
+# offline_access) is left, so a server whose only working scope is a write one still signs in:
+#   1. its last segment is a write verb (`write`, `trade`, `manage`, `admin`, `delete`, `send`, `publish`, `transfer`,
+#      `withdraw`). Telegram Wallet's MCP offers `perps.trade` next to `perps.readonly`; ending in "write" alone let the
+#      trading scope through on a read-only connection.
+#   2. it shares a prefix with a read-marked scope (`perps.readonly` next to `perps.execute`): the provider named the
+#      read flavour of that family, so the other members are its write side.
+# Scopes outside both rules (`repo`, `Mail.ReadWrite`, `rewrite_rules`) are kept: guessing wrong would break a tool.
+# Raising the connection above read-only later needs a new sign-in for the write scope; nothing flags that yet.
+_WRITE_SCOPE = re.compile(
+    r"(?:^|[:._/])(?:write|trade|trading|manage|admin|delete|send|publish|transfer|withdraw)$", re.IGNORECASE)
+_READ_SCOPE = re.compile(r"(?:^|[:._/])(?:read|readonly|read_only|read-only)$", re.IGNORECASE)
+_SCOPE_TAIL = re.compile(r"[:._/][^:._/]*$")
 _SIGN_IN_SCOPES = {"openid", "profile", "email", "offline_access"}   # sign-in only, no tool works with these alone
+
+
+def _scope_family(scope):
+    """`perps.readonly` -> `perps`; a scope with no separator has no family."""
+    return _SCOPE_TAIL.sub("", scope) if _SCOPE_TAIL.search(scope) else ""
 
 
 def _pick_scopes(md, ent, perm=None):
@@ -357,7 +400,10 @@ def _pick_scopes(md, ent, perm=None):
         if source:
             picked = [str(x) for x in source if str(x).strip() and str(x) not in blocked]
             if perm == "readonly":
-                read_only = [x for x in picked if not _WRITE_SCOPE.search(x)]
+                read_families = {_scope_family(x) for x in picked if _READ_SCOPE.search(x)} - {""}
+                read_only = [x for x in picked if not _WRITE_SCOPE.search(x)
+                             and (_READ_SCOPE.search(x) or x.lower() in _SIGN_IN_SCOPES
+                                  or _scope_family(x) not in read_families)]
                 if any(x.lower() not in _SIGN_IN_SCOPES for x in read_only):
                     return read_only
             return picked
@@ -401,6 +447,130 @@ def _dcr_redirect_mismatch(reg, redirect_uri):
     return str(redirect_uri) not in {str(u) for u in uris}
 
 
+def is_loopback(uri) -> bool:
+    """The redirect address points at the machine the browser runs on (http://localhost, 127.0.0.1 or [::1])."""
+    try:
+        host = (urllib.parse.urlsplit(str(uri or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
+def _lands_here(redirect_uri, loop) -> bool:
+    """A browser whose own callback is `redirect_uri` also reaches the loopback callback `loop`: it runs on the Javis
+    machine at the same port. A dashboard reached through a tunnel on another port (ssh -L 8080:localhost:7777) is
+    loopback too, but nothing answers on 127.0.0.1:7777 there, so it still needs the paste box."""
+    if not (is_loopback(redirect_uri) and is_loopback(loop)):
+        return False
+    try:
+        a, b = urllib.parse.urlsplit(str(redirect_uri)), urllib.parse.urlsplit(str(loop))
+        return (a.port or 80) == (b.port or 80)
+    except ValueError:
+        return False
+
+
+def loopback_redirect() -> str:
+    """The callback on this machine's own loopback address, for a server that refuses Javis's public one.
+
+    Issue #2289: the Webcake Landing web sign-in (a third-party MCP server) answers DCR with invalid_redirect_uri for
+    https://<the VPS domain>/connect/oauth/callback: "redirect_uris must be a known MCP client callback (claude.ai,
+    chatgpt.com, gemini.google.com, ...) or an http loopback URI". Every OAuth server for native apps has to take a
+    loopback address (RFC 8252 section 7.3), so Javis registers that one instead. In a browser on the machine running
+    Javis the provider sends it straight back here; anywhere else the page fails to load and the owner pastes its
+    address into Javis (`finish_from_url`)."""
+    port = str(os.getenv("JAVIS_PORT", "7777") or "7777").strip()
+    return f"http://127.0.0.1:{port}/connect/oauth/callback"
+
+
+def short_callback_allowed(state, peer, headers):
+    """Only a local browser completing an opt-in, still pending loopback flow."""
+    uri = loopback_redirect().replace("/connect/oauth/callback", "/callback")
+    pending = _pending.get(state) or {}
+    return (peer == "127.0.0.1" and headers.get("host") == urllib.parse.urlsplit(uri).netloc
+            and not any(h.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip")) for h in headers)
+            and pending.get("redirect_uri") == uri and time.time() - pending["ts"] <= _PENDING_TTL)
+
+
+def _redirect_refused(error: str, detail: str) -> bool:
+    """A DCR refusal about the callback address itself, not about Javis registering at all."""
+    return str(error or "").lower() == "invalid_redirect_uri" or "redirect" in str(detail or "").lower()
+
+
+async def _register(endpoint, redirect_uri):
+    """One dynamic client registration (RFC 7591) for `redirect_uri`.
+    Returns (client_id, error, error_description, mismatch); client_id is "" when refused."""
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.post(endpoint, json={
+                "client_name": "Javis OS", "redirect_uris": [redirect_uri],
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"], "token_endpoint_auth_method": "none",
+            })
+    except Exception as e:
+        print(f"[oauth dcr] {e}", file=sys.stderr)
+        return "", "", "", False
+    try:
+        body = r.json()
+    except Exception:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    if r.status_code in (200, 201):
+        if _dcr_redirect_mismatch(body, redirect_uri):
+            return "", "", "", True
+        return str(body.get("client_id") or ""), "", "", False
+    return "", str(body.get("error") or ""), str(body.get("error_description") or ""), False
+
+
+def _other_ways(conn) -> list:
+    """Names of the other cards of the same service that sign in without a browser (a key or JWT pasted in), from
+    the catalog `group` both cards share (the two Webcake Landing cards: "webcake")."""
+    con = (conn or {}).get("connector") or {}
+    group = str(con.get("group") or "").strip()
+    if not group:
+        return []
+    try:
+        import mcp_catalog
+        cards = mcp_catalog.load().values()
+    except Exception:
+        return []
+    return [str(c.get("name") or c.get("id")) for c in cards
+            if c.get("group") == group and c.get("id") != con.get("id")
+            and str((c.get("auth") or {}).get("type") or "").lower() != "oauth"]
+
+
+def _sign_in_refused(conn, redirect_uri, redirect_refused, detail):
+    """What to tell the owner when the server registers no client for Javis. Meta Ads is named only for Meta Ads:
+    before #2289 every connector was told Meta was rolling out its beta, Webcake included."""
+    if redirect_refused:
+        msg = localefmt.chu(
+            "Máy chủ đăng nhập này không nhận địa chỉ quay về của Javis (" + redirect_uri + "), kể cả địa chỉ trên "
+            "chính máy: nó chỉ nhận ứng dụng của một số hãng đã được duyệt. Đây là giới hạn phía nhà cung cấp, không "
+            "phải lỗi máy bạn.",
+            "This sign-in server does not accept Javis's return address (" + redirect_uri + "), not even one on the "
+            "machine itself: it only accepts the apps of a few approved vendors. This is a provider-side limit, not a "
+            "problem with your machine.")
+    else:
+        msg = localefmt.chu(
+            "Máy chủ này chưa cho phép kết nối tự phục vụ: nó chỉ chấp nhận các ứng dụng được nhà cung cấp cấp phép "
+            "sẵn và đã TẮT tự đăng ký ứng dụng (DCR). Đây là giới hạn phía nhà cung cấp, không phải lỗi máy bạn.",
+            "This server does not allow self-service connections yet: it only accepts apps pre-approved by the "
+            "provider and has TURNED OFF dynamic client registration (DCR). This is a provider-side limit, not a "
+            "problem with your machine.")
+        if "meta" in str((conn or {}).get("connector_id") or "").lower():
+            msg += localefmt.chu(" Meta Ads đang mở beta dần theo tài khoản: thử lại sau khi tài khoản được mở.",
+                                 " Meta Ads is rolling out its beta account by account: try again once your account "
+                                 "is enabled.")
+    ways = _other_ways(conn)
+    if ways:
+        names = ", ".join(ways)
+        msg += localefmt.chu(f" Dùng thẻ {names} thay thế: cách đó chạy trên máy và dán key, không cần bước này.",
+                             f" Use the {names} card instead: it runs on the machine with a pasted key and does not "
+                             "need this step.")
+    if detail:
+        msg += localefmt.chu(f" (máy chủ báo: {detail})", f" (server says: {detail})")
+    return msg
+
+
 def _scope_bi_tu_choi(desc):
     """Tên phạm vi trong lời báo invalid_scope, vd Clerk: "... not allowed to request scope 'private_metadata'"."""
     return [x for x in re.findall(r"""['"`]([A-Za-z0-9_.:/-]+)['"`]""", str(desc or "")) if x.lower() != "scope"]
@@ -409,13 +579,16 @@ def _scope_bi_tu_choi(desc):
 _SCOPE_THU_LAI = 2   # tự bỏ phạm vi bị từ chối rồi mở lại trang đăng nhập tối đa ngần ấy lần, tránh vòng lặp
 
 
-async def start_auth(conn_id, redirect_uri, _retry=0):
+async def start_auth(conn_id, redirect_uri, _retry=0, after=None):
     """Bắt đầu OAuth cho 1 connection. Trả {ok, url?} hoặc {ok:False, error}.
 
     2 nhánh:
     - EXPLICIT (connector.auth khai authorize_url + token_url, vd Google): dùng cấu hình khai
       sẵn + client_id/secret user tự tạo (BYO). Dành cho provider KHÔNG hỗ trợ DCR như Google.
-    - DISCOVERY (còn lại, vd Meta): tự tìm metadata + tự đăng ký client (DCR) như chuẩn MCP."""
+    - DISCOVERY (còn lại, vd Meta): tự tìm metadata + tự đăng ký client (DCR) như chuẩn MCP.
+
+    `after`: what the callback does once the token is in, `{"enable": bool, "chat": "web:<sid>", "brain": str}`. A
+    sign-in link sent in chat carries it, so the connection switches itself on and the chat that asked hears back."""
     conn = _conn(conn_id)
     if not conn:
         return {"ok": False, "error": localefmt.chu("Kết nối không tồn tại", "Connection does not exist")}
@@ -423,6 +596,9 @@ async def start_auth(conn_id, redirect_uri, _retry=0):
     store = _load()
     ent = store.get(conn_id) or {}
     explicit = bool(auth.get("authorize_url") and auth.get("token_url"))
+    # The provider sends the browser back to a loopback address Javis does not serve here: the owner pastes the
+    # address of that page into Javis to finish (see loopback_redirect).
+    paste = False
 
     if explicit:
         creds = mcp_store.connection_secrets(conn_id)
@@ -464,27 +640,34 @@ async def start_auth(conn_id, redirect_uri, _retry=0):
         client_secret = ""
         dcr_detail = ""      # error_description máy chủ trả về khi DCR bị từ chối (để báo minh bạch)
         dcr_mismatch = False
+        redirect_refused = False
+        # Native MCP only. Never infer a short callback from a provider's response.
+        hosts = {s.strip().lower() for s in os.getenv("JAVIS_MCP_SHORT_CALLBACK_HOSTS", "").split(",") if s.strip()}
+        short = urllib.parse.urlsplit(conn["url"]).hostname in hosts and _lands_here(redirect_uri, loopback_redirect())
+        if short:
+            redirect_uri = loopback_redirect().replace("/connect/oauth/callback", "/callback")
+        previous = ent.get("loopback_redirect", "")
+        was_short = urllib.parse.urlsplit(previous or "").path == "/callback"
+        if (short and previous != redirect_uri) or (not short and was_short):
+            client_id = ""
+        if client_id and ent.get("loopback_redirect"):
+            # A client registered for the loopback callback (#2289) only ever gets its code there.
+            paste = not _lands_here(redirect_uri, ent["loopback_redirect"])
+            redirect_uri = ent["loopback_redirect"]
         if not client_id and md.get("registration_endpoint"):
-            try:
-                async with httpx.AsyncClient(timeout=20) as client:
-                    r = await client.post(md["registration_endpoint"], json={
-                        "client_name": "Javis OS", "redirect_uris": [redirect_uri],
-                        "grant_types": ["authorization_code", "refresh_token"],
-                        "response_types": ["code"], "token_endpoint_auth_method": "none",
-                    })
-                    if r.status_code in (200, 201):
-                        reg = r.json() or {}
-                        if _dcr_redirect_mismatch(reg, redirect_uri):
-                            dcr_mismatch = True
-                        else:
-                            client_id = reg.get("client_id", "")
-                    else:
-                        try:
-                            dcr_detail = (r.json() or {}).get("error_description", "") or ""
-                        except Exception:
-                            dcr_detail = ""
-            except Exception as e:
-                print(f"[oauth dcr] {e}", file=sys.stderr)
+            client_id, dcr_error, dcr_detail, dcr_mismatch = await _register(md["registration_endpoint"], redirect_uri)
+            ent.pop("loopback_redirect", None)
+            if client_id and short:
+                ent["loopback_redirect"] = redirect_uri
+            redirect_refused = not client_id and not dcr_mismatch and _redirect_refused(dcr_error, dcr_detail)
+            if redirect_refused and not is_loopback(redirect_uri):
+                loop = loopback_redirect()
+                loop_id, _, loop_detail, _ = await _register(md["registration_endpoint"], loop)
+                if loop_id:
+                    client_id, redirect_uri, paste, redirect_refused = loop_id, loop, True, False
+                    ent["loopback_redirect"] = loop
+                else:
+                    dcr_detail = loop_detail or dcr_detail
         if dcr_mismatch:
             return {"ok": False, "error": localefmt.chu(
                 "Nhà cung cấp trả về một ứng dụng đăng nhập dùng chung không chấp nhận địa chỉ quay về của Javis ("
@@ -499,18 +682,7 @@ async def start_auth(conn_id, redirect_uri, _retry=0):
             # Máy chủ MCP chỉ nhận ứng dụng được cấp phép sẵn + tắt tự đăng ký (DCR). Với Meta Ads
             # đây là beta giới hạn (allowlist client như ChatGPT/Claude/Perplexity) - không phải lỗi
             # máy user, và dán client_id thủ công cũng không qua được resource server. Báo trung thực.
-            msg = localefmt.chu(
-                "Máy chủ này chưa cho phép kết nối tự phục vụ: nó chỉ chấp nhận các ứng dụng "
-                "được nhà cung cấp cấp phép sẵn và đã TẮT tự đăng ký ứng dụng (DCR). Đây là giới "
-                "hạn phía nhà cung cấp (Meta Ads đang mở beta dần theo tài khoản), không phải lỗi "
-                "máy bạn - thử lại sau khi tài khoản được mở.",
-                "This server does not allow self-service connections yet: it only accepts apps "
-                "pre-approved by the provider and has TURNED OFF dynamic client registration (DCR). "
-                "This is a provider-side limit (Meta Ads is rolling out its beta account by account), "
-                "not a problem with your machine - try again once your account is enabled.")
-            if dcr_detail:
-                msg += localefmt.chu(f" (máy chủ báo: {dcr_detail})", f" (server says: {dcr_detail})")
-            return {"ok": False, "error": msg}
+            return {"ok": False, "error": _sign_in_refused(conn, redirect_uri, redirect_refused, dcr_detail)}
         scopes = _pick_scopes(md, ent, conn.get("perm"))
         scope_param, scope_sep = "scope", " "
         extra_params = {}
@@ -530,7 +702,8 @@ async def start_auth(conn_id, redirect_uri, _retry=0):
     _pending[state] = {"conn_id": conn_id, "verifier": verifier, "token_endpoint": token_endpoint,
                        "client_id": client_id, "client_secret": client_secret,
                        "redirect_uri": redirect_uri, "provider": provider, "ts": now,
-                       "discovery": not explicit, "retry": _retry, "resource": resource}
+                       "discovery": not explicit, "retry": _retry, "resource": resource,
+                       "after": dict(after or {})}
     q = {"response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri, "state": state}
     if not is_meta:                   # Meta classic flow KHÔNG dùng PKCE (client_secret đủ)
         q["code_challenge"] = challenge
@@ -553,7 +726,44 @@ async def start_auth(conn_id, redirect_uri, _retry=0):
         ent.pop("resource", None)
     store[conn_id] = ent
     _save(store)
-    return {"ok": True, "url": authorize_endpoint + "?" + urllib.parse.urlencode(q)}
+    out = {"ok": True, "url": authorize_endpoint + "?" + urllib.parse.urlencode(q)}
+    if paste:
+        out["paste"] = True
+    return out
+
+
+# A self-added (custom) connection that answers 401 is usually an OAuth server: the form and the chat tool both used to
+# stop at "check your key". These two pieces let both offer the sign-in instead.
+async def offers_sign_in(url):
+    """True when the MCP `url` publishes OAuth metadata Javis can sign in with (mcp_probe)."""
+    try:
+        return bool(await _discover(url))
+    except Exception:
+        return False
+
+
+_UNAUTHORIZED = re.compile(r"\b401\b|unauthori[sz]ed", re.IGNORECASE)
+
+
+def looks_unauthorized(error):
+    """True when a connection test failed because the server wants credentials (HTTP 401)."""
+    return bool(_UNAUTHORIZED.search(str(error or "")))
+
+
+async def begin_custom_sign_in(conn_id, redirect_uri, after=None):
+    """Switch a self-added connection to OAuth and return start_auth's answer ({ok, url} or {ok: False, error}).
+
+    On failure the connection goes back to header auth unless it already holds a token, so the owner's URL and headers
+    stay as typed and the edit form opens again (same rule as /connect/oauth/start)."""
+    conn = mcp_store.get_connection(conn_id) or {}
+    if not conn:
+        return {"ok": False, "error": localefmt.chu("Kết nối không tồn tại", "Connection does not exist")}
+    previous = conn.get("auth") or "header"
+    mcp_store.update_connection(conn_id, {"auth": "oauth"})
+    res = await start_auth(conn_id, redirect_uri, after=after)
+    if not res.get("ok") and not status(conn_id).get("connected"):
+        mcp_store.update_connection(conn_id, {"auth": previous if previous != "oauth" else "header"})
+    return res
 
 
 def _email_from_id_token(idt):
@@ -566,6 +776,26 @@ def _email_from_id_token(idt):
         return data.get("email") or ""
     except Exception:
         return ""
+
+
+def parse_return_address(text):
+    """(state, code, error, error_description) from the address the owner pasted after a loopback sign-in: the whole
+    URL from the address bar, or only its query string."""
+    t = str(text or "").strip()
+    if "://" in t or t.startswith("/"):
+        t = urllib.parse.urlsplit(t).query
+    params = urllib.parse.parse_qs(t.lstrip("?"))
+
+    def one(k):
+        return str((params.get(k) or [""])[0]).strip()
+    return one("state"), one("code"), one("error"), one("error_description")
+
+
+def awaits_paste(state) -> bool:
+    """A sign-in started here whose provider returns to the loopback address (`loopback_redirect`) and has not
+    finished. Only such a sign-in can be finished from a pasted address."""
+    p = _pending.get(str(state or ""))
+    return bool(p and is_loopback(p.get("redirect_uri")))
 
 
 async def handle_callback(state, code, error="", error_description=""):
@@ -587,7 +817,8 @@ async def handle_callback(state, code, error="", error_description=""):
                 ent["scope_omit"] = True   # không biết phạm vi nào sai: thử lại không xin phạm vi nào
             store[p["conn_id"]] = ent
             _save(store)
-            again = await start_auth(p["conn_id"], p["redirect_uri"], _retry=p.get("retry", 0) + 1)
+            again = await start_auth(p["conn_id"], p["redirect_uri"], _retry=p.get("retry", 0) + 1,
+                                     after=p.get("after"))
             if again.get("ok"):
                 return {"ok": False, "retry_url": again["url"], "conn_id": p["conn_id"]}
         detail = f"{error}: {error_description}" if error_description else error
@@ -605,10 +836,18 @@ async def handle_callback(state, code, error="", error_description=""):
             tk = r.json()
             if not (isinstance(tk, dict) and tk.get("access_token")):
                 return {"ok": False, "error": _meta_token_error(tk, p["redirect_uri"])}
-            # Nâng ngay lên token dài hạn ~60 ngày (short-lived chỉ 1-2h).
-            ll = await _meta_longlive(p["token_endpoint"], p["client_id"], p.get("client_secret", ""),
-                                      tk["access_token"])
-            tk = ll or tk
+            # Upgrade to the ~60-day token right away. A short-lived one lasts 1-2 h, and the Page tokens read with it
+            # die with it, so falling back to it silently made Page tools stop a few hours later with "Session has
+            # expired" (#1926). Refuse the sign-in with Meta's reason instead.
+            ll, why = await _meta_longlive_detail(p["token_endpoint"], p["client_id"], p.get("client_secret", ""),
+                                                  tk["access_token"])
+            if not ll:
+                return {"ok": False, "error": localefmt.chu(
+                    f"Facebook không cấp mã dài hạn ({why}). Mã ngắn hạn chỉ dùng được 1-2 giờ nên Javis không "
+                    f"lưu nó. Kiểm tra App secret khớp đúng app, rồi bấm Kết nối lại.",
+                    f"Facebook did not issue a long-lived token ({why}). A short-lived one lasts only 1-2 hours, so "
+                    f"Javis does not keep it. Check the App secret belongs to this app, then press Connect again.")}
+            tk = ll
         else:
             data = {"grant_type": "authorization_code", "code": code, "redirect_uri": p["redirect_uri"],
                     "client_id": p["client_id"], "code_verifier": p["verifier"]}
@@ -640,7 +879,7 @@ async def handle_callback(state, code, error="", error_description=""):
     store[p["conn_id"]] = ent
     _save(store)
     return {"ok": True, "conn_id": p["conn_id"], "first_auth": first_auth,
-            "email": _email_from_id_token(tk.get("id_token", ""))}
+            "email": _email_from_id_token(tk.get("id_token", "")), "after": p.get("after") or {}}
 
 
 async def _refresh(conn_id, ent):
@@ -780,6 +1019,52 @@ def credentials_env(conn_id, mapping):
         if part in OAUTH_ENV_PARTS and isinstance(env_name, str) and env_name.strip():
             out[env_name.strip()] = parts[part]
     return out
+
+
+def renewable(ent) -> bool:
+    """Whether the end date of this sign-in should be left alone (True) or shown and reminded (False). Only Meta is
+    reminded: its ~60-day token can only be re-exchanged while still valid, often with the same end date (issue #1926
+    follow-up). Other providers either hold a refresh token or store a guessed one-hour `expires_at` (no `expires_in`
+    in their reply) that says nothing about when the sign-in really stops, so reminding them raised false alarms."""
+    return (ent or {}).get("provider") != "meta"
+
+
+def expiry_info(conn_id) -> dict:
+    """{"expires_at": seconds, "renewable": bool} of a signed-in OAuth connection, {} when not signed in. Never holds a
+    token. A renewable sign-in's `expires_at` is only its short access token (often one hour), not a date to show."""
+    ent = _load().get(conn_id) or {}
+    if not ent.get("access_token"):
+        return {}
+    return {"expires_at": float(ent.get("expires_at") or 0), "renewable": renewable(ent)}
+
+
+async def try_extend(conn_id) -> dict:
+    """Try once to push back a non-renewable expiry (Meta: fb_exchange_token while the token is still valid). Returns
+    expiry_info afterwards. Shares the per-connection lock with auth_headers so it never races a refresh."""
+    ent = _load().get(conn_id)
+    if not ent or not ent.get("access_token"):
+        return {}
+    lock = _refresh_locks.setdefault(conn_id, asyncio.Lock())
+    async with lock:
+        ent = _load().get(conn_id) or ent
+        old_end = float(ent.get("expires_at") or 0)
+        if ent.get("provider") == "meta" and time.time() < old_end:
+            try:
+                cur = secrets_store.decrypt(ent.get("access_token", ""))
+                cs = mcp_store.connection_secrets(conn_id).get("client_secret")
+                ll = await _meta_longlive(ent.get("token_endpoint"), ent.get("client_id"), cs, cur)
+                # Move the end date only when Meta states a real, later one. Without `expires_in` the old code guessed
+                # 60 days, which silenced the reminder while the token still died on its old date; and the same
+                # remaining time measured again each day would shift the date by seconds and ring the bell daily.
+                new_end = time.time() + float(ll["expires_in"]) if ll and ll.get("expires_in") else 0
+                if ll and ll.get("access_token") and new_end > old_end + 86400:
+                    ent.update(access_token=secrets_store.encrypt(ll["access_token"]), expires_at=new_end)
+                    store = _load()
+                    store[conn_id] = ent
+                    _save(store)
+            except Exception as e:  # noqa: BLE001
+                print(f"[oauth extend] {type(e).__name__}", file=sys.stderr)
+    return expiry_info(conn_id)
 
 
 def status(conn_id):

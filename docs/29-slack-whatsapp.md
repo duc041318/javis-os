@@ -12,7 +12,7 @@ Từ 0.71.0 Javis nói chuyện được trên Slack và WhatsApp, theo đúng h
 | Javis kết nối thế nào | Socket Mode: Javis tự mở kết nối, **không cần tên miền** | Webhook: Meta gọi vào Javis, **cần tên miền HTTPS** |
 | Nhóm | Kênh (Javis trả lời khi được gọi tên, trong thread) | Chỉ chat riêng |
 | File | Ảnh và tài liệu, cả hai chiều | Ảnh và tài liệu, cả hai chiều |
-| Tin thoại | Chép thành chữ (cần key Groq ở trang Models) | Chép thành chữ (như trên) |
+| Tin thoại | Chép thành chữ (cần một bộ nghe: gói ChatGPT, key Groq/OpenAI/Gemini hoặc bộ nghe offline) | Chép thành chữ (như trên) |
 | Nhắn trước | Lúc nào cũng được | Chỉ trong 24 giờ kể từ tin cuối của người đó |
 
 ---
@@ -90,7 +90,9 @@ Lệnh bot trên Slack bắt đầu bằng `!` thay cho `/`, vì Slack giữ `/`
 
 ## WhatsApp
 
-WhatsApp chỉ chạy qua **WhatsApp Business Cloud API** chính thức của Meta. Javis không đăng nhập WhatsApp cá nhân (làm vậy là vi phạm điều khoản WhatsApp và số rất dễ bị khoá).
+WhatsApp chỉ chạy qua **WhatsApp Business Cloud API** chính thức của Meta. Bản thân Javis không đăng nhập WhatsApp cá nhân (làm vậy là vi phạm điều khoản WhatsApp và số rất dễ bị khoá).
+
+**WhatsApp cá nhân bằng quét QR** có ở gói `javis.whatsapp` trong Kho, từ Javis 0.681.0. Gói chạy trên thư viện Baileys không chính thức: ai cài thì đọc danh sách cảnh báo trên màn quét QR và tự nhận rủi ro bị khoá số. Hướng dẫn và cảnh báo đầy đủ: [whatsapp-ca-nhan.md](https://git.javisos.com/javis-store/blob/main/huong-dan/whatsapp-ca-nhan.md). Bot trả lời khách số lượng lớn thì vẫn dùng đường chính thức bên dưới.
 
 ### Trước khi bắt đầu
 

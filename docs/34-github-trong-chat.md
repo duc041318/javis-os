@@ -8,7 +8,7 @@ Thiết kế đầy đủ: [docs/dev/2026-10-github-trong-chat-spec.md](dev/2026
 
 ## 1. Kết nối GitHub (một lần)
 
-Mở **Kết nối**. Thẻ **GitHub** luôn nằm đầu danh sách, có sẵn trong Javis, không phải cài gói nào.
+Mở **Ứng dụng**. Thẻ **GitHub** luôn nằm đầu danh sách, có sẵn trong Javis, không phải cài gói nào.
 
 **Git đi trước.** Javis tải repo về bằng git, nên bấm **Kết nối** là Javis kiểm tra máy có git chưa. Thiếu thì Javis tự cài rồi mới mở bước đăng nhập, thường mất 1 đến 3 phút:
 
@@ -19,7 +19,7 @@ Mở **Kết nối**. Thẻ **GitHub** luôn nằm đầu danh sách, có sẵn 
 Không cài được thì hộp thoại hiện đúng lệnh để cài tay, nút **Thử lại** và nút **Bỏ qua, kết nối luôn**. Git cài tay trong lúc Javis đang chạy cũng được nhận ngay, không phải khởi động lại. Thẻ đã kết nối mà máy thiếu git có nút **Cài git** riêng.
 
 1. Trên github.com: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
-2. Chọn các repo cho Javis làm việc. Bật quyền: **Contents**, **Pull requests**, **Workflows** (Read and write); **Checks**, **Actions**, **Commit statuses**, **Metadata** (Read).
+2. Chọn các repo cho Javis làm việc. Bật quyền: **Contents**, **Pull requests**, **Workflows**, **Actions** (Read and write); **Checks**, **Commit statuses**, **Metadata** (Read). Actions cần Read and write để Javis đọc log CI đỏ và chạy lại job khi bạn bảo; chỉ có Read thì Javis vẫn đọc được log nhưng không chạy lại được.
 3. Dán token vào thẻ GitHub, bấm **Kết nối**.
 
 Đã bật [sao lưu brain lên GitHub](18-sao-luu-github.md)? Bấm **Dùng token sao lưu brain** để dùng chung, Javis kiểm quyền trước. Token cũ dạng `ghp_...` cần quyền `repo` và `workflow`.
@@ -42,6 +42,8 @@ Javis tự làm, không cần bạn nhắc:
 2. **Commit, đẩy lên, mở PR** (dạng nháp) dưới tên tài khoản GitHub của bạn.
 3. **Theo dõi CI** theo đúng commit vừa đẩy. Commit mới không bao giờ thừa hưởng kết quả xanh của commit cũ.
 4. **CI đỏ**: Javis mở lượt sửa ngay trong cuộc trò chuyện đó, kèm log. Tối đa **3 vòng**, quá thì báo kẹt kèm lý do. Đỏ cả trên nhánh chính thì báo không phải lỗi của việc này, không sửa lan.
+   - **Job không chạy hay máy chạy CI lỗi:** Javis tự chạy lại một lần. Job đỏ mà GitHub không có log (repo private hết phút Actions, chạm hạn mức chi tiêu) cũng tính là trường hợp này. Lượt sửa ghi rõ vì sao không có log để model không đoán bừa lỗi trong code.
+   - **Muốn chạy lại thêm:** nhắn "chạy lại CI". Javis chạy lại các job đỏ của PR và theo dõi tiếp, token cần quyền Actions là Read and write.
 5. **Review chéo (bạn quyết định, mặc định tắt)**: một model đọc diff và chỉ nêu lỗi có đường gây hỏng cụ thể. Javis không tự review nữa, trừ khi bạn bảo.
    - **Bật cho một repo:** thẻ GitHub, dấu ba chấm của repo, **Review chéo**, bật **Review trước khi merge**. Từ đó mỗi commit có CI xanh được review trước khi merge.
    - **Review một PR bất kỳ lúc nào:** bấm biểu tượng GitHub cạnh cuộc trò chuyện, chọn model rồi bấm **Review ngay**. Hoặc nhắn "review PR này", "review bằng DeepSeek". PR chưa merge cho tới khi review xong.
@@ -50,7 +52,7 @@ Javis tự làm, không cần bạn nhắc:
    - **Không review được:** gói ChatGPT, Grok Build và Antigravity chạy qua CLI còn công cụ đọc ghi file, nên không được đọc diff. Đang chat bằng một trong ba gói đó thì Javis dùng thẻ kế tiếp trên trang Models (Claude, hoặc một nhà dùng API key). Model review lỗi thì khung chat báo rõ model và lý do, rồi bỏ qua lần đó.
 6. **Merge**: CI xanh thì Javis **tự merge** theo kiểu merge repo cho phép. Không tự merge khi: tắt công tắc của repo, có thay đổi "ăn gian" cần người xem, repo không có CI, hay repo còn đòi người duyệt.
 
-Lệnh kiểm tra của từng repo sửa được ở thẻ GitHub trên trang Kết nối, nút **Lệnh kiểm tra**. Công tắc **Tự merge khi CI xanh** cũng ở đó, mặc định bật. **Review chéo** nằm trong dấu ba chấm của repo, mặc định tắt.
+Lệnh kiểm tra của từng repo sửa được ở thẻ GitHub trên trang Ứng dụng, nút **Lệnh kiểm tra**. Công tắc **Tự merge khi CI xanh** cũng ở đó, mặc định bật. **Review chéo** nằm trong dấu ba chấm của repo, mặc định tắt.
 
 ## 4. Bốn biểu tượng cạnh cuộc trò chuyện
 
@@ -75,5 +77,5 @@ Giao nhiều việc một lúc ("xong cái này thì làm cái kia")? Javis xế
 ## 7. Gỡ repo
 
 - **Bỏ khỏi cuộc trò chuyện** (bỏ tích trong dấu cộng → Repo GitHub): bản tải về vẫn giữ.
-- **Gỡ khỏi brain** (thẻ GitHub trên trang Kết nối): xoá bản trên máy, repo trên GitHub giữ nguyên. Javis từ chối khi còn sửa đổi chưa lưu, commit chưa đẩy, hay việc đang chạy.
+- **Gỡ khỏi brain** (thẻ GitHub trên trang Ứng dụng): xoá bản trên máy, repo trên GitHub giữ nguyên. Javis từ chối khi còn sửa đổi chưa lưu, commit chưa đẩy, hay việc đang chạy.
 - Xoá một cuộc trò chuyện: thư mục làm việc sạch của nó bị dọn, thư mục còn việc dở được giữ lại.

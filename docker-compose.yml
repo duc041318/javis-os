@@ -11,7 +11,8 @@
 #   2) docker compose up -d
 #
 # ⚠️ BẢO MẬT: chạy public (0.0.0.0) tự BẬT JAVIS_REQUIRE_LOGIN → mở app ra là màn TẠO TÀI KHOẢN
-#    / ĐĂNG NHẬP, không ai vào điều khiển Claude được khi chưa có mật khẩu.
+#    / ĐĂNG NHẬP. Khi CHƯA có tài khoản nào thì ai mở link trước, người đó thành chủ. Nên điền sẵn
+#    JAVIS_ADMIN_PASSWORD trong .env trước khi chạy, hoặc tạo tài khoản ngay sau khi cài.
 #
 # Muốn build từ source thay vì pull image:  docker compose -f docker-compose.build.yml up -d --build
 #
@@ -21,7 +22,7 @@
 # ============================================================================
 services:
   javis:
-    image: ghcr.io/blogminhquy/javis-os:latest
+    image: git.javisos.com/javis-os:latest
     # Tên container LẤY TỪ BIẾN, không đóng cứng: hai bản Javis trên cùng một VPS mà cùng tên
     # container là con thứ hai chết ngay lúc `up` ("name is already in use"), kể cả khi đã chạy ở
     # thư mục khác - Docker đặt tên container theo phạm vi TOÀN MÁY chứ không theo project.
@@ -34,10 +35,14 @@ services:
       WATCHTOWER_TOKEN: ${WATCHTOWER_TOKEN:-javis-update}   # để nút "Cập nhật" gọi được Watchtower
       # Tài khoản quản trị đặt SẴN lúc deploy. Điền hai dòng này vào file `.env` nằm cạnh
       # compose là xong: server boot lên đã có admin, không còn khoảng trống nào.
-      # Bỏ trống thì lần đầu mở app sẽ ra màn tạo tài khoản, và trên server public ai mở link
-      # trước sẽ tạo được admin - phải tạo ngay sau khi deploy. Vào được rồi nên bật 2FA.
+      # Bỏ trống thì mở link Javis và tạo tài khoản NGAY sau khi cài, không cần mã: ai mở link trước
+      # sẽ thành chủ. Muốn bắt buộc mã kích hoạt thì đặt JAVIS_REQUIRE_SETUP_CODE=1 trong `.env`.
+      # JAVIS_RESET_2FA=1 gỡ xác thực 2 lớp một lần khi bị khoá (docs/14-bao-mat-tai-khoan.md). Bỏ trống = không làm gì.
+      # Container chỉ thấy biến có tên ở đây, nên hai dòng này phải có mặt thì `.env` mới có tác dụng.
       JAVIS_ADMIN_USER: ${JAVIS_ADMIN_USER:-}
       JAVIS_ADMIN_PASSWORD: ${JAVIS_ADMIN_PASSWORD:-}
+      JAVIS_REQUIRE_SETUP_CODE: ${JAVIS_REQUIRE_SETUP_CODE:-}
+      JAVIS_RESET_2FA: ${JAVIS_RESET_2FA:-}
     ports:
       # Cổng MÁY CHỦ lấy từ biến (trong container vẫn luôn là 7777). Bản thứ hai đặt
       # JAVIS_HOST_PORT=7778 là hết đụng cổng.
@@ -123,6 +128,7 @@ services:
     command: ${JAVIS_NAME:-javis}
 
   # Brings Javis back when an update leaves it gone or stopped (owner report 2026-11-13).
+  # Also restarts a Javis that runs but stays unhealthy (a hung server) for 2 minutes, at most once per 15.
   #
   # Watchtower replaces Javis by stopping it, removing it, then creating the new one. If the stop or
   # the removal returns an error (a timeout on a slow disk), it gives up and never creates the new
@@ -162,6 +168,8 @@ services:
         STORE = os.environ.get("JAVIS_GUARD_DIR") or "/guard"
         EVERY = float(os.environ.get("JAVIS_GUARD_EVERY") or 15)
         GRACE = float(os.environ.get("JAVIS_GUARD_GRACE") or 120)
+        SICK_GRACE = float(os.environ.get("JAVIS_GUARD_UNHEALTHY_GRACE") or 120)
+        SICK_COOLDOWN = float(os.environ.get("JAVIS_GUARD_UNHEALTHY_COOLDOWN") or 900)
         def log(msg):
           print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "[guard]", msg, flush=True)
         class DockerConnection(http.client.HTTPConnection):
@@ -293,6 +301,8 @@ services:
             self.now = now
             self.snap = load_snapshot()
             self.since = None
+            self.sick_since = None
+            self.last_restart = None
           def check(self):
             status, c = api("GET", "/containers/" + NAME + "/json")
             if status == 404:
@@ -308,12 +318,32 @@ services:
                 self.snap = {"container": c, "image": (img or {}).get("Config") if s == 200 else None}
                 save_snapshot(self.snap)
                 log("watching " + NAME + " (" + c["Id"][:12] + ")")
+              health = ((c.get("State") or {}).get("Health") or {}).get("Status")
+              if state == "running" and health == "unhealthy":
+                return self.unhealthy(c)
+              self.sick_since = None
               return "ok"
             return self.not_running(c, state)
           def waited(self):
             if self.since is None:
               self.since = self.now()
             return self.now() - self.since >= GRACE
+          def unhealthy(self, c):
+            if self.sick_since is None:
+              self.sick_since = self.now()
+            if self.now() - self.sick_since < SICK_GRACE:
+              return "unhealthy"
+            if self.last_restart is not None and self.now() - self.last_restart < SICK_COOLDOWN:
+              return "unhealthy-cooldown"
+            log(NAME + " has been unhealthy for " + str(int(self.now() - self.sick_since)) + "s (not answering): restarting it")
+            self.sick_since = None
+            self.last_restart = self.now()
+            status, resp = api("POST", "/containers/" + c["Id"] + "/restart?t=30", timeout=300)
+            if status == 204:
+              log("restarted " + NAME)
+              return "restarted"
+            log("restart failed: HTTP " + str(status) + " " + str(resp))
+            return "failed"
           def missing(self):
             if not self.snap or not self.waited():
               return "waiting" if self.snap else "no-snapshot"

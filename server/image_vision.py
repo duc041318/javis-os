@@ -208,6 +208,11 @@ def not_connected_reason() -> str:
         "try again - it uses your ChatGPT plan, no API key needed.")
 
 
+def _owner_upload(path) -> bool:
+    import mcp_hub   # here, not at the top: mcp_hub loads the plugins that import this module
+    return mcp_hub.owner_upload(path)
+
+
 async def describe_images(paths: List[str], question: str = "", vault_root: Optional[str] = None,
                           labels: Optional[List[str]] = None, timeout_s: float = 180.0) -> dict:
     """Send up to MAX_IMAGES brain images to ChatGPT and return `{ok, text, count}` or `{ok: False, error}`."""
@@ -217,13 +222,19 @@ async def describe_images(paths: List[str], question: str = "", vault_root: Opti
     if len(paths) > MAX_IMAGES:
         return {"ok": False, "error": localefmt.chu(f"Xem tối đa {MAX_IMAGES} ảnh một lượt (đang gửi {len(paths)}).",
                                                 f"At most {MAX_IMAGES} images per look (sending {len(paths)}).")}
+    import plan_ban
+    stop = plan_ban.refusal("openai-oauth")
+    if stop:
+        return {"ok": False, "error": stop}   # 2026-12-09: the card is paused after a lock; account 1 is not asked
     creds = openai_oauth.valid_creds()
     if not creds or not creds.get("access_token"):
         return {"ok": False, "error": not_connected_reason()}
     # Read every file BEFORE spending a network call: a wrong path is reported by name, not as a vague model answer.
     data_urls = []
     for p in paths:
-        r = image_gen.read_reference_image(p, vault_root)
+        # 2026-12-16: an image the owner just dropped into the chat sits outside the brain (the upload area); the owner's
+        # own turn may show it too, nothing else may.
+        r = image_gen.read_reference_image(p, vault_root, allow_outside=_owner_upload)
         if not r.get("ok"):
             return {"ok": False, "error": r.get("error") or localefmt.chu(f"Không đọc được ảnh '{p}'.", f"Could not read image '{p}'.")}
         data_urls.append(r["data_url"])
@@ -242,9 +253,11 @@ async def describe_images(paths: List[str], question: str = "", vault_root: Opti
         if (parts or final) or not image_gen.model_rejected(status, err):
             break
     if status not in (0, -1) and not (parts or final):
+        plan_ban.note_error("openai-oauth", err)   # the provider's refusal of account 1, never the model's words
         return {"ok": False, "error": err}
     text = ("".join(parts) or final).strip()
     if err and not text:
+        plan_ban.note_error("openai-oauth", err)
         return {"ok": False, "error": f"ChatGPT: {err}"}
     if not text:
         return {"ok": False, "error": localefmt.chu("ChatGPT không trả lời gì về ảnh này.", "ChatGPT said nothing about this image.")}

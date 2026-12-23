@@ -47,12 +47,16 @@
     // 0.422.0: the Tasks page (tasks.js) replaces Kanban and Scheduled under Work.
     tasks: "list-checks",
     terminal: "terminal",
+    // The Browser page (browser-panel.js): a real Chromium on the Javis machine, shown here.
+    browser: "globe",
     // </> chứ không phải "một file mã": trang này là chỗ SAI VIỆC cho engine trên một thư
     // mục, không phải chỗ mở một file. Ký hiệu </> ai nhìn cũng hiểu ngay là lập trình.
     coding: "code-xml",
     models: "cpu",
+    resources: "gauge",
     channels: "send",
-    mcp: "plug",
+    // 2026-12-14 (owner): the page is named Apps, so it wears the app grid, not the plug.
+    mcp: "layout-grid",
     plugins: "toolbox",
     packs: "package",
     logs: "scroll-text",
@@ -76,13 +80,14 @@
 
   // Icon cho TẦNG 1 (nhãn nhóm) - chỉ dùng ở header nhóm rail. Khoá theo `id` nhóm trong
   // RAIL_GROUPS, không theo tên nhóm: tên là chữ hiện ra, đã nằm ở từ điển (nav.group.*).
-  const GICON = {
-    bo_nao: ic("brain"),
-    nang_luc: ic("lightbulb"),
-    viec: ic("clipboard-check"),
-    ket_noi: ic("link"),
-    he_thong: ic("sliders-horizontal"),
+  const GICON_NAME = {
+    bo_nao: "brain",
+    nang_luc: "lightbulb",
+    viec: "clipboard-check",
+    ket_noi: "link",
+    he_thong: "sliders-horizontal",
   };
+  const GICON = Object.fromEntries(Object.entries(GICON_NAME).map(([id, name]) => [id, ic(name)]));
   // Icon nút thu/mở sidebar: kiểu "panel sidebar". Tĩnh, không xoay.
   const COLLAPSE_ICON = ic("panel-left");
 
@@ -110,7 +115,7 @@
   // tiếng Việt khi thiếu key, nên một bản dịch làm dở không bao giờ để lại key trần trên rail.
   const RAIL_ITEMS = [
     "home", "chat", "settings", "workspace", "teams", "skills", "chatbots", "conversations", "files",
-    "terminal", "coding", "tasks", "webhooks", "learn", "models", "channels", "mcp", "plugins",
+    "terminal", "coding", "browser", "tasks", "webhooks", "learn", "models", "resources", "channels", "mcp", "plugins",
     "packs", "logs", "account", "usage", "logins", "pet", "share",
   ].map(id => ({ id, icon: ICON[id], get label() { return t(`page.${id}.label`); } }));
 
@@ -118,52 +123,199 @@
   // Nhóm cuối (foot:true) được ghim xuống ĐÁY rail; các nhóm còn lại cuộn ở giữa.
   // Thứ tự & thành viên đổi ở đây; RAIL_ITEMS vẫn là nguồn icon/label + tra cứu cho go().
   const RAIL_GROUPS = [
-    // `id` là tên máy đọc của nhóm, dùng cho lệnh bằng lời (`javis_ui` action open_group).
-    // Nhãn đổi theo ngôn ngữ nên KHÔNG dùng nhãn làm khoá tra cứu được.
-    // Nhóm "Trợ lý" đã BỎ ở 0.58.0: nó chỉ chứa Đồ thị + Trò chuyện, mà cả hai đều là cách
-    // NHÌN vào chính bộ não (đồ thị là khoang não, trò chuyện là nói với bộ não đó), nên
-    // đứng thành một tầng riêng ngang hàng với Bộ não là thừa một bậc. Hai mục dồn xuống
-    // "Bộ não" và đứng đầu nhóm, vì đó là hai trang được mở nhiều nhất.
+    // Voice commands use stable group ids. Keep Work first and System pinned at the bottom.
+    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "workspace", "teams", "conversations", "share"] },
+    // 2026-12-21: Sharing moved from Brain to Work. It lists everything handed to other people (public links, and
+    // what a plugin shared with a team or a person), which is part of working with others, not of the brain.
     { id: "bo_nao", get label() { return t("nav.group.bo_nao"); },      icon: GICON.bo_nao,      ids: ["home", "files", "learn"] },
-    // 0.61.0: Chatbot gộp vào trang Hội thoại (tab thứ ba); id "chatbots" giữ làm bí danh
-    // (lệnh nói "mở chatbot", bookmark cũ) và được navigateTo đổi hướng sang tab đó.
     // 0.347.0: the "Code" group is gone (owner, 27/10/2026): every chat now works in a folder and
     // can code, so a separate Coding area is redundant. Terminal lives here; Coding stays a real
     // page (old links, voice commands) but is hidden from the rail, see RAIL_AN.
-    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["workspace", "teams", "conversations", "skills", "plugins", "terminal"] },
-    { id: "viec", get label() { return t("nav.group.viec"); },        icon: GICON.viec,        ids: ["tasks", "webhooks"] },
-    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins"] },
-    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "settings", "share", "account"], foot: true },
+    { id: "nang_luc", get label() { return t("nav.group.nang_luc"); },    icon: GICON.nang_luc,    ids: ["skills", "plugins", "terminal", "browser"] },
+    { id: "ket_noi", get label() { return t("nav.group.ket_noi"); },     icon: GICON.ket_noi,     ids: ["mcp", "packs", "channels", "logins", "webhooks"] },
+    { id: "he_thong", get label() { return t("nav.group.he_thong"); },    icon: GICON.he_thong,    ids: ["models", "resources", "settings", "account"], foot: true },
   ];
+  // 2026-12-14 (owner): one group open at a time. Opening a group folds the others, so the menu never grows longer than
+  // the window. The saved value is the id of the open group ("" when the owner folded them all); the key is new because
+  // the value of the day before (one true/false per group) means something else.
+  const RAIL_OPEN_KEY = "javis_rail_open_one";
+  const RAIL_OPEN_DEFAULT = "viec";
+  function railOpenSaved() {
+    try {
+      const v = localStorage.getItem(RAIL_OPEN_KEY);
+      if (v === null) return RAIL_OPEN_DEFAULT;
+      return RAIL_GROUPS.some(g => g.id === v) ? v : "";
+    } catch (e) { return RAIL_OPEN_DEFAULT; }
+  }
+  const railGroupByLabel = (label) => RAIL_GROUPS.find(g => g.label === label);
   const RAIL_BY_ID = Object.fromEntries(RAIL_ITEMS.map(i => [i.id, i]));
+  // 2026-12-20: own profile picture as the Account icon.
+  Object.defineProperty(RAIL_BY_ID.account, "icon", { get() {
+    const u = typeof window !== "undefined" && window.JavisAccount ? window.JavisAccount.avatar() : "";
+    return u ? '<img class="rail-av" src="' + esc(u) + '" alt="">' : ICON.account;
+  } });
   // Rows that stand ALONE at the very top of the rail, outside every group: no header, never folded, always on screen.
   // 2026-11-05 (owner): "phần trò chuyện tách luôn ra làm mục đầu tiên". Not a group, so voice commands that open a
   // group (ui_targets.GROUPS) never see it; opening the page itself works as before.
   const RAIL_TOP = ["chat"];
 
-  // Trang CÓ THẬT nhưng KHÔNG hiện trên thanh bên. Bỏ hẳn khỏi `RAIL_ITEMS` thì không dùng
-  // được, vì đó mới là nguồn icon và nhãn; nên chỗ ẩn nằm ở đây.
-  //
-  // Rỗng từ 0.55.37. Trước đó Javis Store bị ẩn với lý do "nó không phải một chức năng ngang
-  // hàng với Trợ lý hay Kỹ năng, đường vào đúng là cái tab trên chính trang bạn đang đứng".
-  // Lập luận đó đúng khi kho chỉ có vài gói và ai cũng tới nó từ một trang năng lực. Nó sai
-  // ngay khi kho thành chỗ chứa PHẦN LỚN kết nối của Javis (0.55.36 dọn 16 khuôn ra kho):
-  // một người mới cài, chưa đấu gì, không có trang nào để mà bấm tab - họ cần thấy lối vào
-  // ngay trên thanh bên. Chủ dự án yêu cầu đưa ra, và đặt cạnh Kết nối.
-  //
-  // "chatbots" (0.61.0): trang Chatbot gộp vào trang Hội thoại làm tab thứ ba. Id còn đó để
-  // lệnh nói / bookmark cũ đi tới đúng tab, nhưng không còn là một mục trên thanh bên.
-  // Các id cũ vẫn dùng được qua lệnh UI và lối tắt, nhưng mở tab trong Cài đặt.
-  // "coding" (0.347.0): coding happens in any chat with a folder attached, so the Coding page left
-  // the rail with the Code group; its id still opens it.
+  // Hidden pages keep their ids, icons and labels for voice commands, old links and settings tabs.
   const RAIL_AN = new Set(["chatbots", "usage", "pet", "logs", "coding"]);
+  // E2 (2026-12-17): the plugins' items (one per plugin, in one of the five groups), from GET /ui/plugin-menu through
+  // rail-layout.js. Each opens the plugin's own page inside the Javis frame (renderPluginPage). None: the menu is as
+  // it always was.
+  let _railPlugins = [];
+  const _pluginRailItems = {};
+  // 2026-12-21: the owner's locked items for paid features (server/locked_slots.py, rail-layout.js lockedItems). A tap
+  // opens the slot's intro page (locked-page.js); a plugin item that unlocks the slot takes its place.
+  let _railLocked = [];
+  const _lockRailItems = {};
+  function railItem(id) {
+    if (RAIL_BY_ID[id]) return RAIL_BY_ID[id];
+    const l = _railLocked.find(x => x.id === id);
+    if (l) {
+      if (!_lockRailItems[id] || _lockRailItems[id].src !== l) {
+        _lockRailItems[id] = { id, src: l, locked: true, icon: ic(l.icon), get label() { return t(`lock.${this.src.slot}.label`); } };
+      }
+      return _lockRailItems[id];
+    }
+    const p = _railPlugins.find(x => x.id === id);
+    if (!p) return null;
+    if (!_pluginRailItems[id] || _pluginRailItems[id].src !== p) {
+      _pluginRailItems[id] = {
+        id, src: p, plugin: true, path: p.path, icon: ic(p.icon),
+        get label() {
+          const k = this.src.labelKey;
+          const s = k ? t(k) : "";
+          return s && s !== k ? s : this.src.label;
+        },
+      };
+    }
+    return _pluginRailItems[id];
+  }
+  // D7 (2026-12-17): an account that is not the owner keeps its own order inside each group (GET /me/prefs,
+  // `menu_order`). The owner keeps the app's order: null here.
+  let _menuOrder = null;
+  // Member dashboard (2026-12-17): an account that is not the owner sees and opens only the pages it can use
+  // (rail-layout.js MEMBER_PAGES, plugin items). Known at once from the page (account-mode.js), so the owner's menu is
+  // never drawn first for them. The owner: every page, exactly as before.
+  const isMember = () => !!(typeof window !== "undefined" && window.JavisAccount && window.JavisAccount.member());
+  function pageOpen(id) {
+    if (!isMember()) return true;
+    const L = window.JavisRailLayout;
+    return L ? L.memberPage(id) : id === "chat" || id === "account";
+  }
+  function railGroupIds(useOrder = true) {
+    const L = typeof window !== "undefined" ? window.JavisRailLayout : null;
+    if (!L) return RAIL_GROUPS.map(g => ({ id: g.id, ids: (g.ids || []).filter(pageOpen) }));
+    const base = L.groupIds(RAIL_GROUPS, _railPlugins, isMember() ? [] : _railLocked);
+    const out = useOrder && _menuOrder ? L.applyOrder(base, _menuOrder) : base;
+    return isMember() ? L.memberGroups(out) : out;
+  }
+  function _railTick() { try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {} }
+  async function loadMenuOrder() {
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (!who || !who.member) return;
+    let me = null;
+    try {
+      const r = await fetch("/me/prefs", { credentials: "same-origin" });
+      me = r.ok ? await r.json() : null;
+      const order = ((me || {}).prefs || {}).menu_order;
+      _menuOrder = Array.isArray(order) && order.length ? order : null;
+    } catch (e) { return; }
+    _railTick();
+    memberLang(me);
+  }
+  // A member's language (2026-12-17): its account's `ui_lang`, saved there by the rail box. I.init, not setLang, which
+  // writes the browser's shared key (the owner's on a shared device).
+  function memberLang(me) {
+    const I = window.JavisI18n, langs = (me && me.ui_langs) || [];
+    const mine = String(((me || {}).prefs || {}).ui_lang || (me || {}).default_language || "");
+    if (I && mine && langs.some(l => l.ma === mine) && mine !== I.lang()) I.init(mine);
+    const wrap = document.getElementById("railLangWrap"), sel = document.getElementById("railLang");
+    if (!wrap || !sel || langs.length < 2) return;
+    const cur = mine || (I && I.lang()) || "vi";
+    sel.innerHTML = langs.map(l => `<option value="${esc(l.ma)}"${l.ma === cur ? " selected" : ""}>${esc(l.ten)}</option>`).join("");
+    sel.onchange = async () => {
+      const pick = sel.value;
+      try { if (I) await I.init(pick); } catch (e) { /* noop */ }
+      // As picked: /me/prefs checks the same list, only the dashboard reads it (no uiLangForServer).
+      fetch("/me/prefs", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ui_lang: pick }) }).catch(() => {});
+    };
+    wrap.hidden = false;
+  }
+  // The box that orders the menu (reorder-dialog.js with groups), opened from the account's Account page. Rows move
+  // inside their group, Chat stays first, the groups keep their order; "Back to the default order" and Save.
+  function openMenuOrder() {
+    const R = window.JavisReorder, L = window.JavisRailLayout;
+    if (!R || !L) return;
+    const toBox = (gs) => gs.map(g => {
+      const def = RAIL_GROUPS.find(x => x.id === g.id) || {};
+      const items = g.ids.filter(id => !RAIL_AN.has(id)).map(railItem).filter(Boolean)
+        .map(it => ({ id: it.id, label: it.label, icon: it.plugin ? it.src.icon : (VIEW_ICON[it.id] || "") }));
+      return { id: g.id, label: def.label || g.id, icon: GICON_NAME[g.id] || "", items };
+    }).filter(g => g.items.length);
+    const info = "<ul><li>" + esc(t("menu_order.tip_1")) + "</li><li>" + esc(t("menu_order.tip_2")) + "</li><li>" +
+      esc(t("menu_order.tip_3")) + "</li></ul>";
+    R.open({
+      title: t("menu_order.title"), info,
+      groups: toBox(railGroupIds()), defaults: toBox(railGroupIds(false)),
+      fixed: RAIL_TOP.map(id => ({ label: t(`page.${id}.label`), icon: VIEW_ICON[id] || "" })),
+      fixedLabel: t("menu_order.always_first"),
+      save: async (ids, groups) => {
+        const mine = groups.map(g => ({ id: g.id, ids: g.items.map(x => x.id) }));
+        // Both sides without hidden pages, so the default order still saves as null.
+        const shown = railGroupIds(false).map(g => ({ id: g.id, ids: g.ids.filter(id => !RAIL_AN.has(id)) }));
+        const order = L.orderToSave(mine, shown);
+        try {
+          const r = await fetch("/me/prefs", { method: "POST", credentials: "same-origin",
+            headers: { "Content-Type": "application/json" }, body: JSON.stringify({ menu_order: order.length ? order : null }) });
+          const d = await r.json().catch(() => ({}));
+          if (!r.ok || !d.ok) return d.error || t("reorder.save_err");
+        } catch (e) { return t("reorder.save_err"); }
+        _menuOrder = order.length ? order : null;
+        _railTick();
+        toast(t("menu_order.saved"));
+        return "";
+      },
+    });
+  }
+  // C6: a member holding a customer inbox gets the Chatbot page.
+  async function loadMemberInbox() {
+    const L = window.JavisRailLayout, who = window.JavisAccount && await window.JavisAccount.ready;
+    if (!who || !who.member || !L) return;
+    try {
+      const r = await fetch("/me/customer-inbox?limit=1", { credentials: "same-origin" }), d = r.ok && await r.json();
+      L.setMemberExtra(d && d.ok && (d.accounts || []).length ? ["conversations"] : []);
+    } catch (e) { return; }
+    _railTick();
+  }
+  let _pluginMenuP = null;
+  function loadPluginMenu() { return (_pluginMenuP = _loadPluginMenu()); }
+  async function _loadPluginMenu() {
+    const L = window.JavisRailLayout;
+    if (!L) return;
+    let raw = [], locked = [];
+    try {
+      const r = await fetch("/ui/plugin-menu", { credentials: "same-origin" });
+      const d = r.ok ? ((await r.json()) || {}) : {};
+      raw = d.items || [];
+      locked = d.locked || [];
+    } catch (e) { return; }
+    _railPlugins = L.pluginItems(raw);
+    _railLocked = isMember() ? [] : L.lockedItems(locked, _railPlugins);
+    _railPlugins.forEach(p => { try { if (window.JavisI18n && JavisI18n.addStrings) JavisI18n.addStrings(p.strings); } catch (e) {} });
+    try { const s = Alpine.store("nav"); s.i18nTick++; } catch (e) {}
+  }
   // Trả về [{label, foot, items:[...]}], bỏ id không tồn tại. Mục nào chưa xếp nhóm → dồn vào "Khác".
   function railGroups() {
     const seen = new Set(RAIL_TOP);
-    const top = RAIL_TOP.map(id => RAIL_BY_ID[id]).filter(Boolean);
+    const top = RAIL_TOP.filter(pageOpen).map(id => RAIL_BY_ID[id]).filter(Boolean);
+    const idsOf = Object.fromEntries(railGroupIds().map(g => [g.id, g.ids]));
     const groups = RAIL_GROUPS.map(g => {
-      const items = (g.ids || [])
-        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : RAIL_BY_ID[id]; })
+      const items = (idsOf[g.id] || g.ids || [])
+        .map(id => { seen.add(id); return RAIL_AN.has(id) ? null : railItem(id); })
         .filter(Boolean);
       return { label: g.label, icon: g.icon || "", foot: !!g.foot, items };
     }).filter(g => g.items.length);
@@ -172,7 +324,7 @@
     // nào, nên `seen` không bao giờ chứa nó, nên nó rơi vào nhánh "dồn vào nhóm cuối" và
     // hiện ra ở cuối nhóm Hệ thống - đúng chỗ chẳng ai ngờ (chủ repo thấy 21/09). Chú thích
     // của RAIL_AN thì vẫn khẳng định nó đã bị ẩn.
-    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id) && !RAIL_AN.has(i.id));
+    const rest = RAIL_ITEMS.filter(i => !seen.has(i.id) && !RAIL_AN.has(i.id)).filter(i => pageOpen(i.id));
     if (rest.length) {
       const foot = groups.find(g => g.foot);
       if (foot) foot.items.push(...rest); else groups.push({ label: t("nav.group.khac"), foot: false, items: rest });
@@ -185,8 +337,9 @@
   function groupLabelOf(id) {
     if (RAIL_TOP.includes(id)) return "";   // a top row belongs to no group: leave the open group as it is
     if (["pet", "usage", "logs", "runtime"].includes(id)) id = "settings";
-    const g = RAIL_GROUPS.find(gr => (gr.ids || []).includes(id));
-    return g ? g.label : (RAIL_GROUPS[0] && RAIL_GROUPS[0].label) || "";
+    const p = _railPlugins.find(x => x.id === id) || _railLocked.find(x => x.id === id);
+    const g = RAIL_GROUPS.find(gr => (p ? gr.id === p.group : (gr.ids || []).includes(id)));
+    return g ? g.label : (RAIL_GROUPS.find(gr => gr.id === "bo_nao") || RAIL_GROUPS[0] || {}).label || "";
   }
 
   // icon lấy từ VIEW_ICON ở đầu file - đừng khai icon riêng ở đây, hai bảng
@@ -196,17 +349,75 @@
   //
   // `page.<id>.title` cho phép tiêu đề trang KHÁC nhãn trên rail khi cần (rail chật nên
   // "Việc", trang rộng nên "Việc (Kanban)"); thiếu key đó thì tự rơi về `page.<id>.label`.
-  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "teams", "skills", "files", "terminal", "coding", "tasks", "webhooks", "chatbots", "conversations", "learn", "models", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "pet", "share", "logins"].map(id => [id, {
+  const VIEW_META = Object.fromEntries(["home", "chat", "settings", "workspace", "teams", "skills", "files", "terminal", "coding", "browser", "tasks", "webhooks", "chatbots", "conversations", "learn", "models", "resources", "channels", "mcp", "plugins", "packs", "logs", "account", "usage", "pet", "share", "logins"].map(id => [id, {
     icon: VIEW_ICON[id],
     get label() {
       const rieng = t(`page.${id}.title`);
       return rieng === `page.${id}.title` ? t(`page.${id}.label`) : rieng;
     },
-    get sub() {
-      const v = t(`page.${id}.sub`);
-      return v === `page.${id}.sub` ? "" : v;
-    },
   }]));
+
+  // E2 (2026-12-17): a plugin's page, opened from its menu item, inside the Javis frame (top bar, bell and menu stay).
+  // The page is the plugin's own, same origin, so it reads the dashboard's theme and font itself (javis.gate 2.2.2
+  // shows how); a theme change here is passed on to it at once. The page draws no title: the menu item is lit.
+  function renderPluginPage(el, id) {
+    const item = railItem(id);
+    el.classList.add("cview-flush");
+    _pageLeave = () => { el.classList.remove("cview-flush"); };
+    if (!item) {
+      el.innerHTML = '<div class="plugin-gone">' + esc(window.t("rail.plugin_gone")) + "</div>";
+      return;
+    }
+    el.innerHTML = '<iframe class="plugin-frame" src="' + esc(item.path) + '" title="' + esc(item.label) + '"></iframe>';
+    const frame = el.querySelector("iframe");
+    const passTheme = () => {
+      try {
+        const doc = frame.contentDocument;
+        if (doc && doc.documentElement) {
+          doc.documentElement.setAttribute("data-theme",
+            document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+        }
+      } catch (e) {}
+    };
+    // A page that forbids being framed (X-Frame-Options: DENY, like the Javis Gate sign-in pages) loads as an error
+    // the dashboard cannot read: say so and offer the page in a tab of its own, never a blank area.
+    frame.addEventListener("load", () => {
+      let own = false;
+      try { own = !!(frame.contentDocument && frame.contentDocument.location.pathname.indexOf("/ext/") === 0); } catch (e) {}
+      if (own || el.querySelector(".plugin-gone")) return;
+      el.insertAdjacentHTML("afterbegin", '<div class="plugin-gone">' + esc(window.t("rail.plugin_no_frame")) +
+        ' <a href="' + esc(item.path) + '" target="_blank" rel="noopener">' + esc(window.t("rail.plugin_open_tab")) + "</a></div>");
+    });
+    window.addEventListener("javis-theme-change", passTheme);
+    _pageLeave = () => { window.removeEventListener("javis-theme-change", passTheme); el.classList.remove("cview-flush"); };
+  }
+
+  // 2026-12-21: a locked item's intro page (locked-page.js, lazy group "locked"): what the paid feature does and either
+  // "Tell me when it is out" or "Upgrade". Pure intro, no permission screen. Once a plugin unlocks the slot, its own
+  // page opens instead (an old link, a bell notice).
+  async function renderLockPage(el, id) {
+    const gen = _renderGen;
+    el.innerHTML = `<div class="pg-loading pg-page">${esc(window.t("common.loading"))}</div>`;
+    // Read the menu again (the server answers from caches, no network): the Store check may have found the pack
+    // after the first load, and the bell notice it rang opens this page expecting the Upgrade state (review 2026-12-21).
+    if (_pluginMenuP) { try { await _pluginMenuP; } catch (e) {} }
+    try { await _loadPluginMenu(); } catch (e) {}
+    if (!window.JavisLockedPage && window.JavisNapCham) { try { await window.JavisNapCham.cho(["locked"]); } catch (e) {} }
+    if (gen !== _renderGen) return;
+    const slot = String(id).slice(5);
+    const opener = _railPlugins.find(p => p.unlocks === slot);
+    if (opener) { Alpine.store("nav").go(opener.id); return; }
+    const item = _railLocked.find(x => x.id === id);
+    if (!item || !window.JavisLockedPage) {
+      el.innerHTML = '<div class="plugin-gone">' + esc(window.t("lock.gone")) + "</div>";
+      return;
+    }
+    window.JavisLockedPage.render(el, item, {
+      back: () => Alpine.store("nav").go(_pagePrev && _pagePrev !== id && _pagePrev !== OWNER_ONLY_PAGE ? _pagePrev : "chat"),
+      packs: () => Alpine.store("nav").go("packs"),
+    });
+  }
+  let _pagePrev = "";
 
   // Trang tách từ Studio cũ - render container rồi gọi loader trong studio.js (window.JavisStudio).
   const STUDIO_PAGES = ["skills"];
@@ -223,7 +434,11 @@
   // yên thì cũng không tốn gì, nên điện thoại chạy như máy tính; chỉ công tắc Đồ thị trong Cài đặt tắt được nó.
   const liteMode = () => !graphEnabled;
 
+  const SECRET_ATTRS = 'type="text" data-secret autocomplete="off" autocapitalize="off" spellcheck="false"';
   const esc = (s) => (s || "").toString().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  // After an automatic rollback the updater keeps the failed start's error line (updater.record_startup_failure), so the
+  // screen says why instead of only "the new version failed" (Python 3.15, 27/11/2026).
+  const _updCause = (st) => (st && st.cause ? " " + esc(window.t("cs.upd_rb_cause")) + " <code>" + esc(st.cause) + "</code>." : "");
   // (i) button (info-tip.js, 0.214.0): long explanations hide behind it. Without info-tip.js
   // (Node tests) the text is drawn open so nothing is lost.
   const _infoLabel = () => (typeof window.t === "function" ? window.t("info.more") : "i");
@@ -376,10 +591,30 @@
     const m = /^#task=([kmr]:[\w.-]{1,80})$/.exec(String(hash == null ? "" : hash));
     return m ? m[1] : "";
   }
+  // `#ht=<id>` names one conversation of the Inbox (Hộp thư), so a report about a customer can carry a button that opens
+  // that chat. Only a plain positive number counts.
+  function deepLinkConv(hash) {
+    const m = /^#ht=([1-9][0-9]{0,11})$/.exec(String(hash == null ? "" : hash));
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  // conversations.js loads lazily: go to its page, wait (up to ~15 s) until it is there, then open the chat.
+  async function openConvLink(id) {
+    Alpine.store("nav").go("conversations");
+    // A member cannot open that page (it shows the "only the owner" line): no wait for a module that never loads.
+    if (!pageOpen("conversations")) return false;
+    if (isMember()) return false;   // C6: no deep link
+    for (let i = 0; i < 150; i++) {
+      const C = window.JavisConversations;
+      if (C && typeof C.mo === "function") { C.mo({ tab: "inbox", conv: id }); return true; }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    return false;
+  }
   // Open the Tasks page, then that item. tasks.js loads lazily, so wait (up to ~15 s: a slow VPS or a phone on a weak line) until it has its data. An id
   // this brain does not have leaves the reader on the Tasks page with a line saying so, never on a blank screen.
   async function openTaskLink(id) {
     Alpine.store("nav").go("tasks");
+    if (!pageOpen("tasks")) return false;   // a member: the "only the owner" line, no wait and no "link missing" toast
     for (let i = 0; i < 150; i++) {
       const nv = window.JavisTasks;
       if (nv && typeof nv.ready === "function" && nv.ready() && typeof nv.openItem === "function") {
@@ -393,16 +628,53 @@
     return false;
   }
   const TRANG_CUOI_KEY = "javis_last_page";
+  // The pseudo page a member lands on for a page only the owner can use (navigateTo, renderPage).
+  const OWNER_ONLY_PAGE = "owner-only";
+  function renderOwnerOnly(el) {
+    // data-i18n: on a cold load this can draw before the dictionary is in; applyDom fills the words in then.
+    el.innerHTML = '<div class="owner-only"><p data-i18n="rail.owner_only">' + esc(window.t("rail.owner_only")) + '</p>' +
+      '<button type="button" class="owner-only-back">' + ic("message-circle") + ' <span data-i18n="rail.back_to_chat">' +
+      esc(window.t("rail.back_to_chat")) + "</span></button></div>";
+    const b = el.querySelector(".owner-only-back");
+    if (b) b.onclick = () => Alpine.store("nav").go("chat");
+  }
   function khoiPhucTrang() {
-    let id = "home";
+    let id = isMember() ? "chat" : "home";
     try {
       const saved = localStorage.getItem(TRANG_CUOI_KEY);
       const resolved = TRANG_GOP[saved] || saved;
-      if (resolved === "chat" || resolved === "workspace") id = resolved;
+      // A member's saved page that it cannot open (an owner's "workspace" on a shared browser) lands on Chat.
+      if ((resolved === "chat" || resolved === "workspace") && pageOpen(resolved)) id = resolved;
     } catch (e) {}
     const store = Alpine.store("nav");
-    store.openGroup = groupLabelOf(id) || groupLabelOf("home");   // Chat stands alone: keep the Brain group open
-    navigateTo(id, true);
+    // The menu shows where the owner lands. Chat stands alone, so it keeps the group that was open last.
+    const landGroup = groupLabelOf(id); if (landGroup) store.openGroup = landGroup;
+    navigateTo(id);
+  }
+  // Local diagnostic ring: time to the first frame after a page renderer returns.
+  // This is not INP. Async panels may still update. Never store URLs, account or brain names.
+  const navigationSamples = [];
+  window.JavisPagePerformance = { samples: () => navigationSamples.map(x => ({ ...x })) };
+  // Reuse the viewport together with the fetch cache, without retaining handlers or forms.
+  const viewports = new Map();
+  function saveViewport(id, view) {
+    if (!view || !["mcp", "share", "learn", "models", "plugins", "skills"].includes(id)) return;
+    viewports.delete(id);
+    if (view.scrollTop > 0) viewports.set(id, view.scrollTop);
+    if (viewports.size > 4) viewports.delete(viewports.keys().next().value);
+  }
+  function restoreViewport(id, view) {
+    if (view && viewports.has(id) && !view.scrollTop) view.scrollTop = viewports.get(id);
+  }
+  function trackNavigation(id, start, rendered) {
+    if (!Object.prototype.hasOwnProperty.call(RAIL_BY_ID, id) || document.hidden) return;
+    const gen = _renderGen;
+    Promise.resolve(rendered).then(() => requestAnimationFrame(() => {
+      if (gen !== _renderGen || document.hidden || Alpine.store("nav").active !== id) return;
+      if (!_pageTouched) restoreViewport(id, body());
+      navigationSamples.push({ page: id, ms: Math.round(performance.now() - start) });
+      if (navigationSamples.length > 80) navigationSamples.shift();
+    })).catch(() => {});
   }
   function navigateTo(id) {
     // Trang Chatbot là TAB của trang Hội thoại từ 0.61.0: nhớ tab rồi đi tới trang đó.
@@ -418,12 +690,17 @@
     let tab = oldTab || (id === "settings" ? arguments[2] || "general" : null);
     if (tab && !["general", "voice", "pet", "usage", "updates"].includes(tab)) tab = "general";
     if (oldTab) id = "settings";
+    // A page a member cannot use (a link, a voice command, an old bookmark): the "only the owner" line in its place.
+    if (!pageOpen(id)) { id = OWNER_ONLY_PAGE; tab = null; }
     if (store.active === id && (!tab || store.settingsTab === tab)) return;
     // A page holding unsaved edits (the mascot menu card) asks first: OK drops them, Cancel stays on the page.
     if (window.JavisLeaveGuard && !window.JavisLeaveGuard.ok()) return;
+    const start = window.performance?.now();
     const swap = () => {
       const leave = _pageLeave; _pageLeave = null;
+      if (start != null) saveViewport(store.active, body());
       if (leave) { try { leave(); } catch (e) {} }   // dọn trang cũ trước khi thay nội dung
+      if (store.active !== id) _pagePrev = store.active;
       // (Trước 0.12.4 ở đây còn một nhát thu lớp chat phóng to. Lớp nổi đó đã bỏ - phóng to
       // giờ là chuyển hẳn sang trang Trò chuyện, và _pageLeave ở trên đã trả node về HUD.)
       store.active = id;
@@ -440,14 +717,18 @@
       document.body.classList.toggle("in-console", id !== "home");
       // Rời trang Cài đặt → cất #quickSet về holder TRƯỚC khi cviewBody bị ghi đè (giữ node + handler).
       if (id !== "settings") parkQuickSet(true);
-      if (id !== "home") renderPage(id);
+      if (id !== "home") {
+        const rendered = renderPage(id);
+        if (start != null) trackNavigation(id, start, rendered);
+      }
       recomputeGraph();
     };
-    // Dính tab Trò chuyện thì bỏ View Transition: nó chụp snapshot đồ thị của home rồi
-    // cross-fade → loé orb ~1s (bitmap chụp trước cả khi ẩn graph). Swap thẳng cho sạch, tức thì.
-    const skipVT = arguments[1] === true || id === "chat" || store.active === "chat";
-    if (document.startViewTransition && !skipVT) document.startViewTransition(swap);
-    else swap();
+    // The page changes at once, with no cross-fade (2026-12-13). A View Transition on the document made the browser
+    // restyle every element of the app twice and hold the new page back until its snapshots were taken. Measured on a
+    // simulated phone (CPU slowed 4 times, 16 page changes): 490 ms until the new page was settled with the
+    // transition, 76 ms without, and three times fewer long tasks. Making the fade shorter changed nothing (505 ms at
+    // 0.1 s): the cost is the snapshot, not the fade. tests/js/test_page_switch_instant.js keeps it out.
+    swap();
   }
 
   // `#L66`, `#L66-L75`, `#L66-75`, `#L66C3-L70C1` at the end of a file link (issue 1390). Not a heading anchor.
@@ -526,13 +807,19 @@
   // Hai đường vào giống hệt link file: cú bấm thường (chat-render.js) và deep-link "#cs=".
   function moCongSu(spec) {
     const m = /^(agent|workflow):([^:]+)(?::(.+))?$/.exec(String(spec == null ? "" : spec).trim());
-    if (!m || !window.JavisWorkspace) return false;
-    window.JavisWorkspace.openCommand(m[1], m[2]).then((ok) => {
-      if (ok && m[3] && window.JavisSessions) window.JavisSessions.open(m[3]);
+    // 2026-11-23: workspace.js is a lazy file, so "not loaded yet" is no longer "no such page": load, then open.
+    if (!m || !(window.JavisWorkspace || window.JavisNapCham)) return false;
+    _goiNhom("congviec", () => {
+      if (!window.JavisWorkspace) return;
+      window.JavisWorkspace.openCommand(m[1], m[2]).then((ok) => {
+        if (ok && m[3] && window.JavisSessions) window.JavisSessions.open(m[3]);
+      });
     });
     return true;
   }
   if (typeof window !== "undefined") window.JavisOpenCongSu = moCongSu;
+  if (typeof window !== "undefined") window.JavisOpenConv = openConvLink;
+  if (typeof window !== "undefined") window.JavisOpenTask = openTaskLink;
   // Mở note trong editor cây từ đường dẫn TƯƠNG ĐỐI GỐC BRAIN (như openNodePopup). Người gọi: click node
   // đồ thị (app.js onGraphNodeClick) VÀ wikilink [[..]] trong chat-render.js - đều truyền MỘT chuỗi path.
   // ĐỪNG gán đè hàm này bằng openNote thô: mất bước suy tên/đuôi file → note .md rơi nhánh "hãy tải về"
@@ -556,8 +843,7 @@
     // trúng nhầm note, và trình sửa mở ra rồi thì thanh nút tràn khỏi màn hẹp nên khó thoát.
     // Mở nhầm một note rồi mắc kẹt trong đó tệ hơn hẳn là không mở.
     if (isNarrow()) {
-      if (window.JavisToast) window.JavisToast(window.t("cs.note_mobile_off"));
-      else alert(window.t("cs.note_mobile_off_alert"));
+      toast(window.t("cs.note_mobile_off"));
       return;
     }
     const ceilingRel = _vtHome ? _vtHome + "/" + brainRel : brainRel;   // ghép tiền tố trần như cây
@@ -606,15 +892,34 @@
   // ============================================
   // Trang nào cần nhóm code nạp chậm nào (nap-cham.js, khối javis-lazy trong index.html).
   const NHOM_TRANG = {
-    workspace: ["congviec"], teams: ["congviec", "teams"], packs: ["packs"], plugins: ["packs"], mcp: ["packs"],
-    conversations: ["hoithoai"], chatbots: ["hoithoai"], usage: ["usage"], webhooks: ["webhooks"],
+    workspace: ["congviec"], teams: ["congviec", "teams"], packs: ["packs"], plugins: ["packs"], mcp: ["packs", "apps"],
+    conversations: ["hoithoai"], chatbots: ["hoithoai"], usage: ["usage", "settings"], webhooks: ["webhooks"],
     tasks: ["nhiemvu"],
+    // 2026-11-23: studio.js and workspace.js load with "congviec", so every page in STUDIO_PAGES waits for it too.
+    skills: ["congviec"],
+    browser: ["browser"],
+    // 2026-12-13: three more files that only their own page draws left the start-up code: login-vault.js (Cookies),
+    // code-term.js (Terminal) and backup-link.js (the sync box of the Self-learning page). mcp-form-parse.js joined
+    // "packs", which the Apps page already waits for.
+    logins: ["logins"], terminal: ["terminal"], learn: ["learn"],
+    // 2026-12-13: the Settings page, the Mascot page and the Usage and Updates pages are drawn by console-settings.js.
+    settings: ["settings"], pet: ["settings"], logs: ["settings"],
+    // 2026-12-14: the Models page is drawn by console-models.js, which joined the group its two helper files (the
+    // provider presets and the CLI updates) were already in; the Apps page (mcp, above) by console-apps.js.
+    models: ["models"],
+    resources: ["resources"],
+    // 2026-12-21: the Sharing page is drawn by share-page.js.
+    share: ["share"],
   };
+  // C6: a member's Chatbot page is member-inbox.js.
+  Object.defineProperty(NHOM_TRANG, "conversations", { enumerable: true, get: () => isMember() ? ["memberinbox"] : ["hoithoai"] });
+  // 2026-12-21: every locked item's intro page ("lock:<slot>") is drawn by locked-page.js. Never for a member.
+  const pageGroupsOf = (id) => NHOM_TRANG[id] || (String(id).indexOf("lock:") === 0 && !isMember() ? ["locked"] : null);
   // Performance (2026-11-05): pointing at (or touching) a page in the side rail starts loading that page's code, so by the
   // time the click lands it is usually there. Costs nothing on a group that is already loaded.
   document.addEventListener("pointerover", (e) => {
     const b = e.target && e.target.closest ? e.target.closest(".rail-item[data-page]") : null;
-    const nhom = b && NHOM_TRANG[b.dataset.page];
+    const nhom = b && pageGroupsOf(b.dataset.page);
     if (nhom && window.JavisNapCham && !window.JavisNapCham.daXong(nhom)) window.JavisNapCham.cho(nhom);
   }, { passive: true });
   // Tab Hội thoại cần chọn khi conversations.js còn chưa nạp (navigateTo("chatbots") lúc đầu): renderPage chọn hộ sau khi nạp.
@@ -625,7 +930,7 @@
   // 2026-11-08: pages drawn from the copy of the last visit (fetch-gop.js) are drawn again once the server's answer
   // differs, unless the owner has already clicked or typed on the page (a redraw would undo that). Only pages that are
   // plain lists and cards; chat pages, the file editor and the live Tasks board keep their own refresh.
-  const REDRAW_PAGES = new Set(["learn", "skills", "plugins", "mcp", "packs", "channels", "logins", "models", "settings",
+  const REDRAW_PAGES = new Set(["learn", "skills", "plugins", "mcp", "packs", "channels", "logins", "models", "resources", "settings",
     "usage", "share", "account", "webhooks"]);
   let _pageTouched = false, _redrawTimer = 0;
   ["click", "keydown", "input", "change"].forEach((ev) => document.addEventListener(ev, (e) => {
@@ -647,6 +952,37 @@
     }, 120);
   });
 
+  // ---- Naming a new file or folder, renaming one (2026-12-13) ----
+  // "New file" used to send an empty save: a name already taken lost its whole content. Creating now goes through
+  // create=1, which the server refuses for a taken name, and the refusal shows under the box with the typed name kept.
+  // POST one file operation: "" when the server did it, else the sentence to show.
+  async function _fileOpError(url, fd) {
+    try {
+      const r = await fetch(url, { method: "POST", body: fd });
+      const d = await r.json().catch(() => ({}));
+      return (r.ok && !d.error) ? "" : (d.error || window.t("app.err_net"));
+    } catch (e) { return window.t("app.err_net"); }
+  }
+  // One box for the name (text-edit-dialog.js). `send(name)` resolves to "" or to the error; resolves true once done.
+  // Without that box (it failed to load) the browser prompt stands in, and an error is still said out loud.
+  async function _askFileName(o, send) {
+    const TE = window.JavisTextEdit;
+    if (TE && TE.open) {
+      return TE.open({ title: o.title, value: o.value || "", placeholder: o.placeholder || "", saveLabel: o.saveLabel,
+                       singleLine: true, max: 200, save: (name) => send(name) });
+    }
+    const typed = (prompt(o.title, o.value || "") || "").trim();
+    if (!typed || typed === (o.value || "")) return false;
+    const error = await send(typed);
+    if (error) { alert(error); return false; }
+    return true;
+  }
+  function _newFileForm(path) {
+    const fd = new FormData();
+    fd.append("brain", fbrain()); fd.append("path", path); fd.append("content", ""); fd.append("create", "1");
+    return fd;
+  }
+
   async function renderPage(id) {
     let el = body();
     if (!el) return;
@@ -659,6 +995,10 @@
     // fetch) nếu ghi trễ (el.innerHTML=...) sẽ ghi vào node cũ ĐÃ THÁO RỜI → vô hại, không phá
     // nội dung/nút của trang mới. Đặc biệt bảo vệ các node chat mà tab Trò chuyện mượn vào
     // cviewBody (trước đây bị 1 render async trễ xoá mất → chat vỡ). Cũng hết nháy nội dung cũ.
+    // A direct Files redraw skips navigateTo. Return the borrowed editor before detaching its host.
+    if (id === "files") {
+      if (document.getElementById("fmEdit")) _fmRoiTrang();
+    }
     const fresh = el.cloneNode(false); el.parentNode.replaceChild(fresh, el); el = fresh;
     // #936: the clone keeps every attribute. The Teams page marks this node data-localdrop (its own drop zone), so after a
     // visit there the Chat page, which borrows the chat into this same node, ignored every dropped file. A new page starts
@@ -675,6 +1015,9 @@
     // 2026-11-09 (owner): the Account page's own Account | Security tabs sit at the very top, no page header above them.
     // The Webhook page does the same with its Webhook | Token API tabs.
     if (cv) cv.classList.toggle("cview-tk", id === "account" || id === "webhooks");
+    // 2026-12-05 (owner): the Browser page gives the page header's height to the web page; the rail already says
+    // Trình duyệt, and a blank tab shows its own address box in the middle.
+    if (cv) cv.classList.toggle("cview-brw", id === "browser");
     _renderGen++;   // đổi trang → vô hiệu mọi render async đang dở (guard bổ sung cho renderer đã có)
     // 0.417.0: code của trang này có thể chưa nạp (nap-cham.js). Chờ ĐỦ nhóm rồi mới vẽ; trong lúc chờ mà người dùng đã
     // sang trang khác thì dừng hẳn, đừng vẽ (renderWorkspace mượn khung chat: vẽ vào trang đã tháo là mất khung chat).
@@ -684,6 +1027,7 @@
       // 2026-11-09: the page's code is still on its way: the shared "Loading..." look, not the placeholder that read
       // "<page> - in development".
       el.innerHTML = `<div class="pg-loading pg-page">${esc(window.t("common.loading"))}</div>`;
+      if (window.JavisNapCham.remember && !isMember()) window.JavisNapCham.remember(nhomCan);
       await window.JavisNapCham.cho(nhomCan);
       if (gen !== _renderGen) return;
       el.innerHTML = "";
@@ -692,14 +1036,42 @@
       }
       _tabHoiThoaiCho = "";
     }
+    if (id === OWNER_ONLY_PAGE || !pageOpen(id)) return renderOwnerOnly(el);
+    if (id === "conversations" && isMember()) return window.JavisMemberInbox?.render(el);
     if (id === "chat")     return renderChat(el);
+    if (String(id).indexOf("ext:") === 0) return renderPluginPage(el, id);
+    if (String(id).indexOf("lock:") === 0) return renderLockPage(el, id);
+    if (id === "resources") {
+      if (!window.JavisResources) {
+        el.innerHTML = placeholder(id, window.t("res.error"));
+        return;
+      }
+      _pageLeave = window.JavisResources.mount(el);
+      return;
+    }
     if (id === "workspace") return renderWorkspace(el);
     if (STUDIO_PAGES.includes(id)) return renderStudioPage(el, id);
-    if (id === "settings") return renderSettingsPage(el);
-    if (id === "pet") return renderPetPage(el);
-    if (id === "share") return renderSharePage(el);
-    if (id === "models")   return renderModels(el);
-    if (id === "mcp")      return renderConnect(el);
+    // 2026-12-13: these four pages are drawn by console-settings.js (lazy group "settings", awaited above).
+    const CS = window.JavisConsoleSettings;
+    if (id === "settings" || id === "pet" || id === "logs" || id === "usage") {
+      if (!CS) { el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: "console-settings.js" })); return; }
+      if (id === "settings") return CS.renderSettingsPage(el);
+      if (id === "pet") return CS.renderPetPage(el);
+      if (id === "logs") return CS.renderLogs(el);
+      return CS.renderUsage(el);
+    }
+    if (id === "share") {
+      if (window.JavisSharePage) return window.JavisSharePage.render(el);
+      el.innerHTML = placeholder("share", window.t("cs.mod_not_ready", { ten: "share-page.js" }));
+      return;
+    }
+    // 2026-12-14: the Models page is drawn by console-models.js and the Apps page by console-apps.js (lazy groups
+    // "models" and "apps", awaited above).
+    if (id === "models" || id === "mcp") {
+      const P = id === "models" ? window.JavisConsoleModels : window.JavisConsoleApps;
+      if (!P) { el.innerHTML = placeholder(id, window.t("cs.mod_not_ready", { ten: id === "models" ? "console-models.js" : "console-apps.js" })); return; }
+      return id === "models" ? P.renderModels(el) : P.renderConnect(el);
+    }
     if (id === "plugins")  return renderPlugins(el);
     // Trang Gói do packs.js dựng, uỷ quyền y như renderStudioPage uỷ cho studio.js. Để riêng
     // file vì console.js đã ~7k dòng.
@@ -753,9 +1125,21 @@
       return window.JavisTeams.render(el);
     }
     if (id === "conversations") return renderConversations(el);
+    if (id === "browser") {
+      // The Browser page (browser-panel.js, lazy group "browser") fills the frame like the Code page: the page picture
+      // needs the real height, so .cview-flush; leaving closes its WebSocket and observers.
+      if (!window.JavisBrowser) {
+        el.innerHTML = placeholder("browser", window.t("cs.mod_not_ready", { ten: "browser-panel.js" }));
+        return;
+      }
+      el.classList.add("cview-flush");
+      _pageLeave = () => {
+        el.classList.remove("cview-flush");
+        try { window.JavisBrowser.leave(); } catch (e) {}
+      };
+      return window.JavisBrowser.render(el);
+    }
     if (id === "learn")    return renderLearn(el);
-    if (id === "logs")     return renderLogs(el);
-    if (id === "usage")    return renderUsage(el);
     el.innerHTML = placeholder(id);
   }
 
@@ -784,7 +1168,7 @@
       : [{ nhan: TEN_CUA_BAN[id] || window.t("store.tab_mine"), chon: true }];
     // Lớp RIÊNG `tab-kho`, KHÔNG dùng lại `.cat-chip`.
     //
-    // Trang Kết nối gán lại `onclick` cho MỌI `.cat-chip` trong trang để lọc danh mục dịch vụ
+    // Trang Ứng dụng gán lại `onclick` cho MỌI `.cat-chip` trong trang để lọc danh mục dịch vụ
     // (`el.querySelectorAll(".cat-chip")`). Hàng tab này nằm cùng trong `el`, nên dùng chung
     // lớp là handler của tab bị đè mất sạch: bấm tab chỉ thấy viên thuốc sáng lên rồi lưới
     // danh mục lọc lại, còn khối hiển thị thì không đổi. Mất nửa tiếng mới lần ra, vì trông
@@ -900,502 +1284,7 @@
     </div>`;
   }
 
-  // ============================================
-  // Trang Mức dùng (token & chi phí Javis tự đo, có đồ thị 14 ngày)
-  // ============================================
-  let _uzCss = false;
-  function _injectUsageCss() {
-    if (_uzCss) return; _uzCss = true;
-    const css = `
-    .uz-wrap{max-width:840px}
-    .uz-cards{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:24px}
-    .uz-card{flex:1 1 150px;background:var(--glass);border:1px solid var(--glass-brd);border-radius:12px;padding:14px 16px}
-    .uz-card .uz-k{font-size:12px;color:var(--text3);letter-spacing:.3px}
-    .uz-card .uz-v{font-size:23px;font-weight:700;color:var(--text);margin-top:4px;font-variant-numeric:tabular-nums}
-    .uz-card .uz-sub{font-size:12px;color:var(--text2);margin-top:4px}
-    .uz-card.accent .uz-v{color:var(--accent)}
-    .uz-sec-h{font-size:12px;color:var(--text3);text-transform:uppercase;letter-spacing:1px;margin:0 0 12px;font-weight:600}
-    .uz-chart{display:flex;align-items:flex-end;gap:5px;height:150px;padding:6px 2px 0}
-    .uz-bar-col{flex:1 1 0;display:flex;align-items:flex-end;justify-content:center;height:100%;min-width:0;cursor:default}
-    .uz-bar{width:64%;max-width:24px;background:linear-gradient(180deg,var(--accent),var(--accent-ink));border-radius:4px 4px 0 0;transition:opacity .15s;min-height:3px}
-    .uz-bar.empty{background:rgba(255,255,255,.07)}
-    .uz-bar-col:hover .uz-bar{opacity:.75}
-    .uz-xlabels{display:flex;gap:5px;border-top:1px solid var(--glass-brd);padding-top:5px;margin-bottom:26px}
-    .uz-xl{flex:1 1 0;text-align:center;font-size:9.5px;color:var(--text3);white-space:nowrap;overflow:hidden}
-    .uz-tbl{width:100%;border-collapse:collapse;font-size:13.5px}
-    .uz-tbl th{text-align:left;color:var(--text3);font-weight:600;font-size:12px;padding:6px 10px;border-bottom:1px solid var(--glass-brd)}
-    .uz-tbl td{padding:8px 10px;border-bottom:1px solid var(--surface-2);font-variant-numeric:tabular-nums}
-    .uz-tbl td.num{text-align:right;color:var(--link-ink)}
-    .uz-tbl .uz-prov{color:var(--text)}
-    .uz-tbl .uz-mdl{color:var(--text3);font-size:12px}
-    .uz-note{margin-top:20px;font-size:12px;color:var(--text3);line-height:1.55;max-width:640px}`;
-    const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
-  }
-  const _uzTok = (n) => { n = +n || 0; if (n >= 1e6) return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M"; if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k"; return "" + n; };
-  const _uzCost = (c) => (+c > 0 ? "$" + (+c).toFixed(+c < 0.01 ? 4 : 2) : "-");
-  const _UZ_PROV = { cli: "Claude Code", codex: "ChatGPT", openrouter: "OpenRouter", openai: "OpenAI", "anthropic-api": "Anthropic" };
-  const _uzModel = (m) => (m || "").split("/").pop().replace(/^(claude-|gpt-)/, "").slice(0, 26);
-
-  async function renderUsage(el) {
-    // Trang Token nâng cấp (usage.js): index log thô Claude+Codex + lọc kỳ/provider + insight.
-    // Ủy quyền sang module mới nếu đã nạp; nếu chưa thì rơi về bảng cũ (usage_store 30 ngày).
-    // Tab Thống kê trong Cài đặt cũng gọi hàm này mà không đi qua renderPage: tự chờ usage.js (0.417.0).
-    if (!window.JavisUsage && window.JavisNapCham) await window.JavisNapCham.cho("usage");
-    if (window.JavisUsage && window.JavisUsage.render) { try { return window.JavisUsage.render(el); } catch (e) {} }
-    _injectUsageCss();
-    el.innerHTML = `<div class="uz-wrap"><div class="cview-placeholder" style="min-height:200px"><div class="ph-ico">${ic("loader", { cls: "ic-xl ic-spin" })}</div><div class="dim">${window.t("cs.uz_loading")}</div></div></div>`;
-    let d;
-    try { d = await (await fetch("/usage")).json(); }
-    catch (e) { el.innerHTML = `<div class="uz-wrap"><div class="cview-placeholder"><div class="ph-ico">${ic("chart-column", { cls: "ic-xl ic-dim" })}</div><div>${window.t("cs.uz_err")}</div></div></div>`; return; }
-    const daily = d.daily || [];
-    const today = d.today || { items: [], total: { in: 0, out: 0, cost: 0, turns: 0 } };
-    const all = d.all_time || { items: [], total: { in: 0, out: 0, cost: 0, turns: 0 } };
-    const tt = today.total, at = all.total;
-
-    const orCard = (d.openrouter && d.openrouter.remaining != null)
-      ? `<div class="uz-card"><div class="uz-k">${window.t("cs.uz_or_left")}</div><div class="uz-v" style="color:var(--green)">$${(+d.openrouter.remaining).toFixed(2)}</div><div class="uz-sub">${window.t("cs.uz_used")} $${(+(d.openrouter.used || 0)).toFixed(2)}</div></div>` : "";
-    const cards = `<div class="uz-cards">
-      <div class="uz-card accent"><div class="uz-k">${window.t("cs.uz_today")}</div><div class="uz-v">${_uzTok(tt.in + tt.out)}</div><div class="uz-sub">${_uzTok(tt.in)}↑ ${_uzTok(tt.out)}↓ · ${window.t("cs.uz_turns", { count: tt.turns || 0 })}${tt.cost > 0 ? " · $" + tt.cost.toFixed(2) : ""}</div></div>
-      <div class="uz-card"><div class="uz-k">${window.t("cs.uz_total")}</div><div class="uz-v">${_uzTok(at.in + at.out)}</div><div class="uz-sub">${_uzTok(at.in)}↑ ${_uzTok(at.out)}↓${at.cost > 0 ? " · $" + at.cost.toFixed(2) : ""}</div></div>
-      ${orCard}
-    </div>`;
-
-    const maxv = Math.max(1, ...daily.map(x => x.in + x.out));
-    const bars = daily.map(x => {
-      const v = x.in + x.out, h = v > 0 ? Math.max(3, Math.round(v / maxv * 100)) : 0;
-      const tip = `${x.day}: ${_uzTok(v)} token${x.cost > 0 ? " · $" + x.cost.toFixed(2) : ""} · ${window.t("cs.uz_turns", { count: x.turns || 0 })}`;
-      return `<div class="uz-bar-col" title="${esc(tip)}"><div class="uz-bar ${v > 0 ? "" : "empty"}" style="height:${h}%"></div></div>`;
-    }).join("");
-    const xlabels = daily.map(x => `<div class="uz-xl">${esc(x.day.slice(8))}</div>`).join("");
-    const chart = daily.length ? `<div class="uz-sec-h">${window.t("cs.uz_chart_head", { so: daily.length })}</div>
-      <div class="uz-chart">${bars}</div><div class="uz-xlabels">${xlabels}</div>` : "";
-
-    const scope = today.items.length ? window.t("cs.uz_scope_today") : window.t("cs.uz_scope_all");
-    const items = today.items.length ? today.items : all.items;
-    const rows = items.length ? items.map(i => `<tr>
-        <td><span class="uz-prov">${esc(_UZ_PROV[i.provider] || i.provider)}</span> <span class="uz-mdl">${esc(_uzModel(i.model))}</span></td>
-        <td class="num">${_uzTok(i.in)}</td><td class="num">${_uzTok(i.out)}</td>
-        <td class="num">${i.turns || 0}</td><td class="num">${_uzCost(i.cost)}</td></tr>`).join("")
-      : `<tr><td colspan="5" style="padding:16px;color:var(--text3)">${window.t("cs.uz_no_turns")}</td></tr>`;
-    const table = `<div class="uz-sec-h">${window.t("cs.uz_by_provider", { pv: scope })}${infoBtn()}</div>
-      <table class="uz-tbl"><thead><tr><th>${window.t("cs.uz_th_provider")}</th><th style="text-align:right">${window.t("cs.uz_th_in")}</th><th style="text-align:right">${window.t("cs.uz_th_out")}</th><th style="text-align:right">${window.t("cs.uz_th_turns")}</th><th style="text-align:right">${window.t("cs.uz_th_cost")}</th></tr></thead><tbody>${rows}</tbody></table>`;
-
-    el.innerHTML = `<div class="uz-wrap">${cards}${chart}${table}
-      ${infoBody(esc(window.t("cs.uz_note")))}
-    </div>`;
-  }
-
-  // ============================================
-  // Trang Cập nhật (Nhật ký phiên bản / changelog)
-  // ============================================
-  let _clCss = false;
-  function _injectChangelogCss() {
-    if (_clCss) return; _clCss = true;
-    const css = `
-    .cl-wrap{max-width:820px;margin:0 auto}
-    .upd-card{margin-bottom:24px;padding:18px;border:1px solid rgba(255,107,43,.28);border-radius:16px;background:linear-gradient(135deg,rgba(255,107,43,.08),rgba(124,58,237,.05))}
-    .upd-card .gcard-btn{width:auto}
-    .upd-title{display:flex;align-items:center;justify-content:space-between;gap:12px}
-    .upd-name{font-family:var(--font);font-size:17px;font-weight:700;color:var(--text)}
-    .upd-changes{display:none;margin:10px 0;padding:10px 12px;border-left:3px solid var(--accent);background:rgba(120,140,160,.08);border-radius:7px;font-size:13px;line-height:1.55}
-    /* Lý do máy này không có nút cập nhật. Có lệnh để copy nên phải cho ngắt dòng và cho bôi
-       đen cả cụm - dòng lệnh mà đứt mất một chữ là chạy ra lỗi khó hiểu hơn cả lúc chưa có. */
-    .upd-why{margin-top:8px;line-height:1.6;font-size:13.5px}
-    /* Cách gỡ khi lệnh trên báo lỗi: cần có mặt, nhưng phải nhạt hơn lệnh chính để mắt đi đúng
-       thứ tự - làm trước, chỉ đọc phần này khi vấp. */
-    .upd-why-sub{margin-top:8px;padding-top:8px;border-top:1px solid var(--surface-3);
-      font-size:12.5px;color:var(--text2)}
-    .upd-why code{display:inline-block;margin:3px 0;padding:2px 7px;border-radius:6px;
-      background:var(--surface-2);border:1px solid var(--glass-brd);user-select:all;
-      overflow-wrap:anywhere;word-break:break-word}
-    .upd-progress{display:none;margin-top:10px}
-    .upd-rollback{display:none;margin-top:10px;padding:10px;border:1px solid var(--red);border-radius:8px;background:rgba(200,80,80,.08);font-size:13px;line-height:1.6}
-    .cl-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px}
-    .cl-cur{font-size:15px;color:var(--text)}
-    .cl-badge{padding:3px 11px;border-radius:20px;font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,.14)}
-    .cl-badge.up{background:rgba(120,180,255,.14);border-color:rgba(120,180,255,.5);color:var(--link-ink)}
-    .cl-badge.ok{background:rgba(44,122,75,.15);border-color:var(--green);color:var(--green)}
-    .cl-note{font-size:14px;color:var(--text3);margin:2px 0 18px}
-    .cl-note code{background:var(--surface-2);padding:1px 6px;border-radius:5px}
-    .cl-rel{position:relative;padding:0 0 6px 22px;border-left:2px solid rgba(120,180,255,.22);margin-left:6px}
-    .cl-rel:last-child{border-left-color:transparent}
-    .cl-rel:before{content:"";position:absolute;left:-8px;top:5px;width:12px;height:12px;border-radius:50%;background:var(--panel-solid);border:2px solid rgba(120,180,255,.5)}
-    .cl-rel.cur:before{background:var(--green);border-color:var(--green);box-shadow:0 0 0 4px rgba(63,220,134,.14)}
-    .cl-rel.new:before{background:var(--link-ink);border-color:var(--link-ink)}
-    .cl-rtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
-    .cl-ver{font-size:18px;font-weight:700;color:var(--text)}
-    .cl-date{font-size:13px;color:var(--text3)}
-    .cl-tag{font-size:12px;padding:2px 9px;border-radius:12px;font-weight:600}
-    .cl-tag.cur{background:rgba(63,220,134,.16);color:var(--green)}
-    .cl-tag.new{background:rgba(120,180,255,.16);color:var(--link-ink)}
-    .cl-sec{margin:0 0 12px}
-    .cl-sec h4{margin:8px 0 5px;font-size:14px;color:var(--text3);font-weight:600}
-    .cl-sec ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
-    .cl-sec li{font-size:14.5px;color:var(--text);line-height:1.5;padding-left:24px;position:relative}
-    /* Đoạn mã trong dòng nhật ký thường là đường dẫn dài (07%20-%20Wiki/...). Không cho ngắt
-       thì trên điện thoại nó đẩy ngang cả trang, mà trang đọc chữ thì tuyệt đối không được
-       cuộn ngang. */
-    .cl-sec li code,.upd-changes code{background:var(--surface-2);padding:1px 5px;border-radius:5px;
-      font-size:.9em;overflow-wrap:anywhere;word-break:break-word}
-    .cl-sec li strong{font-weight:650}
-    .cl-sec li:before{position:absolute;left:0;top:0}
-    .cl-sec li:before{content:"";display:inline-block;width:1em;height:1em;vertical-align:-.14em;background-color:currentColor;mask-position:center;mask-size:contain;mask-repeat:no-repeat;-webkit-mask-position:center;-webkit-mask-size:contain;-webkit-mask-repeat:no-repeat}
-    .cl-sec.feat li:before{mask-image:var(--ic-sparkles);-webkit-mask-image:var(--ic-sparkles)}
-    .cl-sec.fix li:before{mask-image:var(--ic-wrench);-webkit-mask-image:var(--ic-wrench)}
-    .cl-sec.imp li:before{mask-image:var(--ic-zap);-webkit-mask-image:var(--ic-zap)}
-    .cl-sec.sec li:before{mask-image:var(--ic-lock);-webkit-mask-image:var(--ic-lock)}
-    .cl-sec.doc li:before{mask-image:var(--ic-book-open);-webkit-mask-image:var(--ic-book-open)}
-    .cl-sec.other li:before{mask-image:none;content:"•";width:auto;height:auto;background:none}
-    .cl-empty{color:var(--text3);font-size:15px}
-    .cl-pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:24px 0 6px;padding-top:16px;border-top:1px solid rgba(255,255,255,.07)}
-    .cl-pg{background:var(--surface-2);border:1px solid var(--hairline);color:var(--text);font-size:13.5px;font-weight:600;padding:7px 15px;border-radius:9px;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
-    .cl-pg:hover:not(:disabled){background:rgba(120,180,255,.14);border-color:rgba(120,180,255,.45);color:var(--text)}
-    .cl-pg:disabled{opacity:.32;cursor:default}
-    .cl-pg-info{font-size:13px;color:var(--text3);min-width:130px;text-align:center}`;
-    const s = document.createElement("style"); s.textContent = css; document.head.appendChild(s);
-  }
-  function _clSecClass(title) {
-    const t = (title || "").toLowerCase();
-    if (t.includes("thêm") || t.includes("mới")) return "feat";
-    if (t.includes("sửa") || t.includes("lỗi") || t.includes("fix")) return "fix";
-    if (t.includes("cải thiện") || t.includes("improve")) return "imp";
-    if (t.includes("bảo mật") || t.includes("security")) return "sec";
-    if (t.includes("tài liệu") || t.includes("doc")) return "doc";
-    return "other";
-  }
-  // Phân trang nhật ký: server trả ĐÚNG một trang, trang đã xem thì giữ lại trong bộ nhớ.
-  //
-  // Vì sao không tải một lần cả danh sách như bản cũ (sửa 2026-09-21, chủ repo báo trang
-  // "load khá chậm và có vẻ bị lỗi"): CHANGELOG.md đã lên 680 phiên bản, tức 923 KB JSON cho
-  // một trang chỉ vẽ 20 dòng. Tệ hơn, trang gọi /changelog HAI lần nối đuôi - khung trên gọi
-  // một lần để khoe "có gì mới", danh sách gọi một lần nữa - nên phải đợi 1,8 MB về mới thấy
-  // gì, và trong lúc đó ô danh sách chỉ nằm im ở chữ "Đang tải nhật ký cập nhật...".
-  let _clData = null;              // {current, latest, update_available, total}
-  const _clPages = new Map();      // offset -> releases[] đã tải
-  const _clInflight = new Map();   // offset -> Promise đang bay (gộp hai người gọi cùng lúc)
-  const CL_PAGE_SIZE = 20;         // số phiên bản hiển thị mỗi trang
-
-  function _clReset() {
-    _clData = null; _clPages.clear(); _clInflight.clear();
-  }
-
-  // Một trang nhật ký. Hai chỗ cùng cần trang 0 (khung trên + danh sách) thì chia nhau ĐÚNG
-  // một lời gọi mạng, nhờ sổ _clInflight.
-  function _clFetchPage(offset, refresh) {
-    if (!refresh && _clPages.has(offset)) return Promise.resolve(_clPages.get(offset));
-    if (_clInflight.has(offset)) return _clInflight.get(offset);
-    const p = (async () => {
-      const q = `/changelog?offset=${offset}&limit=${CL_PAGE_SIZE}` + (refresh ? "&refresh=1" : "");
-      const r = await fetch(q, { cache: "no-store" });
-      const d = await r.json();
-      _clData = {
-        current: d.current, latest: d.latest, update_available: d.update_available,
-        // Server cũ chưa có `total` thì rơi về số bản nó trả (trang này vẫn vẽ được).
-        total: (d.total == null ? (d.releases || []).length : d.total),
-      };
-      const rels = d.releases || [];
-      _clPages.set(offset, rels);
-      return rels;
-    })();
-    _clInflight.set(offset, p);
-    p.catch(() => {}).then(() => _clInflight.delete(offset));
-    return p;
-  }
-
-  // CHANGELOG.md là markdown, nhưng trang này in bằng esc() nên người dùng đọc thấy nguyên
-  // `**Bấm vào link...**` kèm dấu sao và dấu huyền quanh mỗi tên file. Trên điện thoại thì
-  // nặng hẳn: dòng ngắn, dấu nhiều, mắt phải tự lọc (chủ repo báo 2026-08-12).
-  //
-  // KHÔNG dùng mdToHtml: hàm đó là bộ dựng khối, nó bọc <p>, và tệ hơn là biến mọi đường dẫn
-  // trông giống file trong vault thành link bấm mở - ở đây `dashboard/console.js` chỉ là tên
-  // file được nhắc tới, bấm vào chỉ tổ 404.
-  //
-  // esc() chạy TRƯỚC rồi mới dựng thẻ, nên dù CHANGELOG.md có chứa HTML cũng không có đường
-  // nào chèn vào trang. Một lượt quét với hai luật thay vì hai lượt: dấu sao nằm TRONG một
-  // đoạn mã bị nhánh code nuốt trước nên còn nguyên là dấu sao, khỏi cần chỗ giữ tạm.
-  function _clInline(s) {
-    return esc(String(s == null ? "" : s)).replace(
-      /`([^`]+)`|\*\*([^*]+)\*\*/g,
-      (_m, ma, dam) => ma != null ? "<code>" + ma + "</code>" : "<strong>" + dam + "</strong>");
-  }
-  function _clRelHtml(rel) {
-    const cls = rel.is_current ? "cur" : (rel.installed ? "" : "new");
-    const tag = rel.is_current ? `<span class="cl-tag cur">${window.t("cs.cl_current")}</span>`
-      : (!rel.installed ? `<span class="cl-tag new">${window.t("cs.cl_new")}</span>` : "");
-    const secs = (rel.sections || []).map(s => {
-      const items = (s.items || []).map(it => `<li>${_clInline(it)}</li>`).join("");
-      return `<div class="cl-sec ${_clSecClass(s.title)}"><h4>${esc(s.title)}</h4><ul>${items}</ul></div>`;
-    }).join("");
-    return `<div class="cl-rel ${cls}">
-      <div class="cl-rtop"><span class="cl-ver">v${esc(rel.version)}</span>${rel.date ? `<span class="cl-date">${esc(rel.date)}</span>` : ""}${tag}</div>
-      ${secs || `<div class="cl-empty">${window.t("cs.cl_no_detail")}</div>`}
-    </div>`;
-  }
-
-  async function _clRenderPage(el, page) {
-    const total0 = _clData ? _clData.total : 0;
-    const pages0 = Math.max(1, Math.ceil((total0 || 1) / CL_PAGE_SIZE));
-    const want = Math.min(Math.max(0, page | 0), pages0 - 1);
-    const offset = want * CL_PAGE_SIZE;
-    if (!_clPages.has(offset)) {
-      // Trang chưa tải: hiện chữ chờ rồi mới đi lấy, đừng để ô trống không nói gì.
-      el.innerHTML = `<div class="cl-note">${window.t("cs.cl_loading")}</div>`;
-      try { await _clFetchPage(offset); }
-      catch (e) { el.innerHTML = `<div class="cl-empty">${window.t("cs.cl_load_err")}</div>`; return; }
-    }
-    _clDrawPage(el, want);
-  }
-
-  function _clDrawPage(el, page) {
-    const d = _clData; if (!d) return;
-    const cur = d.current || "?";
-    const upBadge = d.update_available
-      ? `<span class="cl-badge up">${window.t("cs.cl_badge_new", { ver: esc(d.latest) })}</span>`
-      : `<span class="cl-badge ok">${window.t("cs.cl_badge_ok")}</span>`;
-    const upNote = d.update_available
-      ? `<div class="cl-note">${window.t("cs.cl_upnote_a")} <b>Redeploy</b> ${window.t("cs.cl_upnote_b")} <code>docker compose up -d --pull always</code>.</div>`
-      : "";
-    const total = d.total || 0;
-    const pages = Math.max(1, Math.ceil(total / CL_PAGE_SIZE));
-    page = Math.min(Math.max(0, page | 0), pages - 1);
-    const slice = _clPages.get(page * CL_PAGE_SIZE) || [];
-    const timeline = slice.length
-      ? slice.map(_clRelHtml).join("")
-      : `<div class="cl-empty">${window.t("cs.cl_empty_a")} <code>CHANGELOG.md</code> ${window.t("cs.cl_empty_b")}</div>`;
-    const pager = pages > 1 ? `<div class="cl-pager">
-      <button class="cl-pg" data-clpage="${page - 1}"${page === 0 ? " disabled" : ""}>‹ ${window.t("cs.cl_newer")}</button>
-      <span class="cl-pg-info">${window.t("cs.cl_pg_info", { trang: page + 1, tong: pages, so: total })}</span>
-      <button class="cl-pg" data-clpage="${page + 1}"${page >= pages - 1 ? " disabled" : ""}>${window.t("cs.cl_older")} ›</button>
-    </div>` : "";
-    el.innerHTML = `<div class="cl-wrap">
-      <div class="cl-head"><span class="cl-cur">${window.t("cs.cl_installed")} <b>v${esc(cur)}</b></span>${upBadge}</div>
-      ${upNote}
-      ${timeline}
-      ${pager}
-    </div>`;
-    el.querySelectorAll(".cl-pg[data-clpage]").forEach(b => {
-      if (b.disabled) return;
-      b.onclick = async () => {
-        await _clRenderPage(el, parseInt(b.dataset.clpage, 10) || 0);
-        let n = el; while (n && n.scrollHeight <= n.clientHeight + 1) n = n.parentElement;
-        if (n) n.scrollTop = 0;   // đổi trang → cuộn lên đầu cho dễ đọc
-      };
-    });
-  }
-
-  async function renderLogs(el) {
-    _injectChangelogCss();
-    // Mở lại trang là nạp lại: tab để mở qua đêm mà vẫn thấy danh sách của hôm qua thì vô
-    // duyên. Rẻ, vì server đã cache sẵn và mỗi trang chỉ còn ~30 KB.
-    _clReset();
-    const myGen = _renderGen;
-    el.innerHTML = `<div class="cl-wrap">
-      <section class="upd-card" aria-label="${window.t("cs.upd_aria")}">
-        <div class="upd-title"><span class="upd-name">Javis OS</span><span class="gcard-tag" id="updVerTag">…</span></div>
-        <div class="gcard-meta" id="updVerMeta">${window.t("cs.upd_checking")}</div>
-        <div class="upd-changes" id="updVerChangelog"></div>
-        <div class="js-actions">
-          <button class="gcard-btn ghost" id="updVerCheck">${window.t("qs.recheck")}</button>
-          <button class="gcard-btn" id="updVerUpdate" style="display:none">${ic("upload-cloud")} ${window.t("cs.upd_now")}</button>
-        </div>
-        <div class="upd-progress" id="updVerProgress"></div>
-        <div class="gcard-meta" id="updVerStatus"></div>
-        <div class="upd-rollback" id="updVerRollback"></div>
-        ${window.JavisStar ? window.JavisStar.theUngHo() : ""}
-      </section>
-      <div id="clTimeline"><div class="cl-note">${window.t("cs.cl_loading")}</div></div>
-    </div>`;
-    // Thẻ "Ủng hộ Javis" (star-nudge.js): ai muốn tặng sao lúc nào cũng tìm được ở đây.
-    const _snGo = el.querySelector(".sn-ho .sn-go");
-    if (_snGo) _snGo.onclick = () => window.JavisStar.open();
-    // Nút "Kiểm tra lại" PHẢI làm mới cả danh sách bên dưới, không chỉ khung trên.
-    wireUpdateManager(el, napTimeline);
-    await napTimeline();
-
-    async function napTimeline() {
-    try {
-      // cache: "no-store" nằm trong _clFetchPage - KHÔNG phải đề phòng suông. Mọi lời gọi khác
-      // ở trang này đều đã no-store; riêng dòng nạp danh sách phiên bản thì quên, nên nó là chỗ
-      // duy nhất có thể ăn bản cũ trong bộ nhớ đệm trình duyệt. Triệu chứng đúng như chủ repo
-      // báo (2026-08-12): khung trên báo có bản mới, mà danh sách bên dưới không thấy bản đó đâu.
-      await _clFetchPage(0);
-    } catch (e) {
-      if (myGen !== _renderGen) return;
-      const timeline = el.querySelector("#clTimeline");
-      if (timeline) timeline.innerHTML = `<div class="cl-empty">${window.t("cs.cl_load_err")}</div>`;
-      return;
-    }
-    if (myGen !== _renderGen) return;   // đã đổi trang trong lúc chờ
-    const timeline = el.querySelector("#clTimeline");
-    if (timeline) await _clRenderPage(timeline, 0);
-    }
-  }
-
-  const UPDATE_STEPS = [
-    ["preparing", "cs.upd_step_prepare"], ["pulling", "cs.upd_step_pull"], ["installing", "cs.upd_step_install"],
-    ["restarting", "cs.upd_step_restart"], ["health_check", "cs.upd_step_health"], ["done", "cs.upd_step_done"],
-  ];
-  // mode "native" chạy trên cả Linux lẫn Mac - nhãn lấy theo platform server báo về
-  const updateModeLabel = (j) => j.mode === "docker" ? "Docker / VPS"
-    : j.mode === "windows" ? "Windows"
-    : (j.platform === "mac" ? "macOS" : "Linux");
-
-  // Vì sao máy này không có nút "Cập nhật ngay". Chủ repo báo (2026-08-12): "một số máy VPS
-  // không có nút update, anh không hiểu vì sao", rồi báo lại (2026-09-08) với các bản cài
-  // Hostinger mới. Lần sau là lần quyết định: từ 0.55.56 Watchtower ĐI KÈM SẴN trong compose,
-  // nên máy nào rơi vào đây gần như chắc chắn đang chạy bằng một file compose CŨ.
-  //
-  // Vì vậy câu chữ dưới đây nói ra ĐÚNG MỘT việc cần làm - lấy compose mới rồi dựng lại - chứ
-  // không còn dạy cách bật thêm một service. Lệnh bật riêng vẫn giữ, làm đường lui cho ai chưa
-  // muốn đổi file, nhưng nó không còn là câu trả lời chính.
-  function _updVimSaoKhongCoNut(maLyDo) {
-    if (maLyDo === "watchtower_off") {
-      // Short reason stays visible; the how-to folds into the (i) block (0.214.0).
-      return window.t("cs.upd_wt_a") + " <b>" + window.t("cs.upd_wt_b") + "</b>" + infoBtn() + infoBody(window.t("cs.upd_wt_c")
-        + "<br><code>curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml</code>"
-        + "<br><code>docker compose up -d --pull always</code><br>"
-        + window.t("cs.upd_wt_d")
-        + "<br><code>docker compose --profile update up -d</code><br>"
-        + window.t("cs.upd_wt_e")
-        + " <code>docker compose up -d --pull always</code>."
-        // Chủ repo gõ lệnh trên rồi lãnh "no configuration file provided: not found" - đứng sai
-        // thư mục, vì tên thư mục tuỳ lúc clone (javis hay javis-os). Câu "ở thư mục chứa file
-        // compose" đúng nhưng vô dụng khi người ta KHÔNG BIẾT nó nằm đâu. Docker biết, nên hỏi nó.
-        + "<div class=\"upd-why-sub\">" + window.t("cs.upd_wt_f") + " <code>no configuration file provided: not found</code> "
-        + window.t("cs.upd_wt_g") + "<br>"
-        + "<code>docker ps --format '{{.Names}}\\t{{.Label \"com.docker.compose.project.working_dir\"}}'</code>"
-        + "</div>");
-    }
-    if (maLyDo === "no_token") {
-      return window.t("cs.upd_nt_a") + " <b>" + window.t("cs.upd_nt_b") + "</b>" + infoBtn()
-        + infoBody(window.t("cs.upd_nt_c") + " <b>Redeploy</b> " + window.t("cs.upd_nt_d")
-        + " <code>docker compose up -d --pull always</code>.");
-    }
-    // Rơi vào đây là mode lạ hoặc server cũ chưa trả mã lý do - giữ nguyên câu cũ, đừng đoán bừa.
-    return "↻ " + window.t("cs.upd_fb_a") + " <b>Redeploy</b>" + window.t("cs.upd_fb_b")
-      + " <code>docker compose up -d --pull always</code>.";
-  }
-
-  function wireUpdateManager(root, napLai) {
-    const q = (id) => root.querySelector("#" + id);
-    const progress = (phase, extra) => {
-      const box = q("updVerProgress"); if (!box) return;
-      box.style.display = "";
-      const normalized = phase === "rolling_back" ? "health_check" : phase;
-      let at = UPDATE_STEPS.findIndex(x => x[0] === normalized); if (at < 0) at = 0;
-      box.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px">${
-        UPDATE_STEPS.map((s, i) => `<span style="${i === at ? "font-weight:600" : "opacity:.7"}">${i < at ? OK_ICON : (i === at ? ic("loader", { cls: "ic-spin" }) : ic("circle", { cls: "ic-dim" }))} ${esc(window.t(s[1]))}</span>`).join('<span style="opacity:.4"> → </span>')
-      }</div>${phase === "rolling_back" ? `<div style="margin-top:6px;color:var(--red)">↩ ${window.t("cs.upd_rolling")}</div>` : ""}${extra ? `<div style="margin-top:6px;opacity:.85">${esc(extra)}</div>` : ""}`;
-    };
-    const loadChanges = async () => {
-      const box = q("updVerChangelog"); if (!box) return;
-      // Dùng CHUNG trang 0 với danh sách bên dưới: hai chỗ cùng cần đúng những bản mới nhất,
-      // nên gọi mạng hai lần là trả tiền hai lần cho một câu trả lời.
-      let rels = []; try { rels = await _clFetchPage(0); } catch (e) { return; }
-      const fresh = rels.filter(r => !r.installed).slice(0, 2);
-      if (!fresh.length) { box.style.display = "none"; return; }
-      box.style.display = "";
-      box.innerHTML = "<b>" + window.t("cs.upd_whatsnew") + "</b>" + fresh.map(r => {
-        const items = (r.sections || []).flatMap(s => s.items || []).slice(0, 3);
-        return `<div style="margin-top:5px">v${esc(r.version)}${r.date ? " · " + esc(r.date) : ""}</div><ul style="margin:2px 0 0 16px;padding:0">${items.map(it => `<li>${_clInline(it)}</li>`).join("")}</ul>`;
-      }).join("");
-    };
-    const loadVersion = async () => {
-      const tag = q("updVerTag"), meta = q("updVerMeta"), update = q("updVerUpdate"), changes = q("updVerChangelog");
-      if (!tag || !meta || !update) return;
-      meta.textContent = window.t("cs.upd_checking");
-      let j = {}; try { j = await (await fetch("/version", { cache: "no-store" })).json(); }
-      catch (e) { meta.innerHTML = WARN_ICON + " " + window.t("cs.upd_check_err"); return; }
-      tag.textContent = "v" + (j.current || "?");
-      root.dataset.currentVersion = j.current || "";
-      root.dataset.previousVersion = j.previous_version || "";
-      root.dataset.updateMode = j.mode || "";
-      if (changes) { changes.style.display = "none"; changes.innerHTML = ""; }
-      const mode = updateModeLabel(j) || j.mode || "";
-      if (j.update_available) {
-        const base = `🆕 ${window.t("cs.upd_have_new")} <b>v${esc(j.latest)}</b> ${window.t("cs.upd_running", { ver: esc(j.current) })} · ${esc(mode)}`;
-        if (j.can_self_update) { meta.innerHTML = base; update.style.display = ""; }
-        else {
-          meta.innerHTML = base + '<div class="upd-why">' + _updVimSaoKhongCoNut(j.self_update_off) + "</div>";
-          update.style.display = "none";
-        }
-        loadChanges();
-      } else {
-        meta.innerHTML = j.latest ? `${OK_ICON} ${window.t("cs.upd_latest", { ver: esc(j.current) })} · ${esc(mode)}` : `v${esc(j.current)} · ${esc(mode)}${j.error ? " · " + window.t("cs.upd_nocompare") : ""}`;
-        update.style.display = "none";
-      }
-    };
-    // Trước bản này nút chỉ gọi loadVersion, tức chỉ vẽ lại KHUNG TRÊN. Danh sách phiên bản
-    // bên dưới chỉ được nạp ĐÚNG MỘT LẦN lúc mở trang, nên bấm "Kiểm tra lại" bao nhiêu lần
-    // cũng không thấy bản mới hiện ra - phải rời trang rồi quay lại, hoặc F5. Chủ repo báo
-    // đúng triệu chứng đó (2026-08-12): "trên bản update anh chưa thấy bản 28".
-    const check = q("updVerCheck");
-    if (check) check.onclick = async () => {
-      // Dọn cache trang RỒI mới lấy lại trang 0 kèm refresh=1 (ép server bỏ cả bản GitHub nó
-      // đang giữ 10 phút). Phải đi TRƯỚC loadVersion, không thì loadChanges kịp nạp lại bản cũ
-      // vào cache và nút bấm bao nhiêu lần cũng ra y như cũ.
-      _clReset();
-      try { await _clFetchPage(0, true); } catch (e) {}
-      await loadVersion();
-      if (typeof napLai === "function") await napLai();
-    };
-    const update = q("updVerUpdate");
-    if (update) update.onclick = async () => {
-      if (!confirm(window.t("cs.upd_confirm"))) return;
-      const status = q("updVerStatus"), rollback = q("updVerRollback");
-      const oldCur = root.dataset.currentVersion || "";
-      update.disabled = true; if (rollback) { rollback.style.display = "none"; rollback.innerHTML = ""; }
-      progress("preparing", window.t("cs.upd_preparing")); status.textContent = "";
-      let resp; try { resp = await (await fetch("/update", { method: "POST" })).json(); }
-      catch (e) { resp = { ok: true }; }
-      if (resp && resp.ok === false) {
-        update.disabled = false; q("updVerProgress").style.display = "none";
-        status.innerHTML = WARN_ICON + " " + esc(resp.error || window.t("cs.upd_failed")) + (resp.manual ? " " + window.t("cs.upd_run") + " <code>" + esc(resp.manual) + "</code>" : "");
-        return;
-      }
-      status.innerHTML = ic("loader", { cls: "ic-spin" }) + " " + window.t("cs.upd_running_now");
-      window.__javisUpdating = true;
-      const t0 = Date.now();
-      let longNote = false;
-      const poll = setInterval(async () => {
-        const waited = Date.now() - t0;
-        if (waited >= UPD_LONG_MS && !longNote) {
-          longNote = true;
-          status.innerHTML = ic("loader", { cls: "ic-spin" }) + " " + window.t("cs.upd_pulling_long");
-        }
-        let state = null; try { state = await (await fetch("/update/status", { cache: "no-store" })).json(); } catch (e) {}
-        if (state && state.state && state.state.phase) {
-          const phase = state.state.phase, result = state.state.result;
-          const stash = state.state.stashed ? ic("package") + " " + window.t("cs.upd_stashed") : "";
-          progress(phase, stash);
-          if (result === "success") { clearInterval(poll); status.innerHTML = OK_ICON + " " + window.t("cs.upd_done_reload"); setTimeout(_taiLaiKhiSan, 1500); return; }
-          if (result === "rolled_back") { clearInterval(poll); window.__javisUpdating = false; status.innerHTML = "↩ " + window.t("cs.upd_rb_a") + " <b>" + window.t("cs.upd_rb_b") + "</b>."; update.disabled = false; return; }
-          if (["pull_failed", "rollback_failed", "error"].includes(result)) {
-            clearInterval(poll); window.__javisUpdating = false; q("updVerProgress").style.display = "none";
-            status.innerHTML = WARN_ICON + " " + esc(state.state.error || window.t("cs.upd_err")) + " " + window.t("cs.upd_see") + " <code>update.log</code>."; update.disabled = false; return;
-          }
-        }
-        try {
-          const v = await (await fetch("/version", { cache: "no-store" })).json();
-          const docker = root.dataset.updateMode === "docker";
-          if ((docker || !(state && state.state && state.state.phase)) && v.update_available === false && v.current && v.current !== oldCur) {
-            clearInterval(poll); status.innerHTML = OK_ICON + " " + window.t("cs.upd_done_reload"); setTimeout(_taiLaiKhiSan, 1500); return;
-          }
-        } catch (e) {}
-        if (waited >= UPD_WAIT_MS) {
-          clearInterval(poll); window.__javisUpdating = false;
-          status.innerHTML = WARN_ICON + " " + window.t("cs.upd_timeout");
-          if (rollback && root.dataset.updateMode === "docker") {
-            const prev = root.dataset.previousVersion || "";
-            rollback.style.display = "";
-            rollback.innerHTML = "<b>" + window.t("cs.upd_rb_docker") + "</b><br><code>docker compose pull && docker compose up -d</code>" + (prev ? `<br>${window.t("cs.upd_pin_a")} <code>ghcr.io/blogminhquy/javis-os:${esc(prev)}</code> ${window.t("cs.upd_pin_b")}` : "");
-          }
-          update.disabled = false;
-        }
-      }, 3000);
-    };
-    loadVersion();
-  }
+  // The Usage and Updates pages live in console-settings.js (lazy group "settings", 2026-12-13).
 
   const fbrain = () => (window.currentBrainPath ? currentBrainPath() : "brain");
 
@@ -1413,20 +1302,9 @@
   const _dlFileUrl = (rel) => `/files/raw?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}&dl=1`;
   const _dlZipUrl = (rel) => `/files/zip?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}`;
   const _dlFile = (rel) => _dlGo(_dlFileUrl(rel));
-  // Tải CẢ thư mục: hỏi /files/zip?probe=1 để ĐO trước (số file + dung lượng) rồi mới nén.
-  // Nhờ vậy thư mục quá lớn báo được bằng lời, và thư mục nặng thì xin xác nhận trước khi chờ.
-  async function _dlFolder(rel, name) {
-    let d = {};
-    try {
-      const r = await fetch(_dlZipUrl(rel) + "&probe=1");
-      d = await r.json().catch(() => ({}));
-    } catch (e) { alert(window.t("cs.dl_read_err") + e.message); return; }
-    if (d.error) { alert(d.error); return; }
-    if (!d.files) { alert(window.t("cs.dl_empty", { ten: name })); return; }
-    const mb = (d.bytes || 0) / 1048576;
-    if (mb > 200 && !confirm(window.t("cs.dl_confirm", { ten: name, so: d.files, mb: mb.toFixed(0) }))) return;
-    _dlGo(_dlZipUrl(rel));
-  }
+  // Download a WHOLE folder as a .zip. The measuring first (/files/zip?probe=1), the note while the server zips and the
+  // wait for the download to start live in folder-download.js (lazy group "folderdl", 2026-12-14).
+  const _dlFolder = (rel, name) => _goiNhom("folderdl", () => window.JavisFolderDownload.start({ url: _dlZipUrl(rel), name, go: _dlGo }));
 
   // ============================================
   // Trang Tệp tin (File Manager)
@@ -1448,23 +1326,6 @@
   function _injectExtraCss() {
     if (_fmCss) return; _fmCss = true;
     const css = `
-    .fm-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
-    .fm-crumb{flex:1;min-width:160px;font-size:15px;color:var(--text3)}
-    .fm-crumb a{color:var(--link-ink);cursor:pointer;text-decoration:none} .fm-crumb a:hover{text-decoration:underline}
-    .fm-actions{display:flex;gap:6px;flex-wrap:wrap}
-    .fm-search-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px}
-    .fm-search{flex:1 1 360px;max-width:700px;margin:0;padding:8px 11px;border-radius:10px}
-    .fm-search input{font-size:14px}
-    .fm-search-modes{margin:0;flex:none}
-    .fm-search-meta{min-width:130px;color:var(--text3);font-size:12px}
-    .fm-search-row{cursor:pointer}
-    .fm-search-main{flex:1;min-width:0}
-    .fm-search-name{display:flex;align-items:center;gap:8px;color:var(--text);font-size:15px}
-    .fm-search-path,.fm-search-snip{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .fm-search-path{margin-top:2px;color:var(--text3);font-size:12px}
-    .fm-search-snip{margin-top:3px;color:var(--text3);font-size:12px}
-    .fm-search-kind{flex:none;color:var(--text3);font-size:11px;border:1px solid var(--hairline);border-radius:99px;padding:2px 7px}
-    .fm-search-row .fm-row-act{opacity:1}
     .fm-uplabel{cursor:pointer}
     .fm-list{display:flex;flex-direction:column;border:1px solid var(--hairline);border-radius:10px;overflow:hidden}
     .fm-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-bottom:1px solid var(--surface-2);cursor:default}
@@ -1474,10 +1335,6 @@
     .fm-row.fm-target{box-shadow:inset 3px 0 0 var(--link-ink);background:rgba(120,180,255,.10);animation:fmFlash 1.7s ease}
     @keyframes fmFlash{0%,45%{background:rgba(120,180,255,.42)}100%{background:rgba(120,180,255,.10)}}
     .fm-size{color:var(--text3);font-size:13px;min-width:60px;text-align:right}
-    .fm-row-act{display:flex;gap:5px;opacity:.6;transition:.15s} .fm-row:hover .fm-row-act,.fm-row:focus-within .fm-row-act{opacity:1}
-    @media(hover:none){.fm-row-act{opacity:1}}
-    .fm-row-act button{background:var(--surface-2);border:1px solid var(--hairline);color:var(--text3);cursor:pointer;font-size:13px;padding:3px 9px;border-radius:6px;white-space:nowrap} .fm-row-act button:hover{color:var(--text-hi);border-color:rgba(120,180,255,.5)}
-    .fm-row-act button.danger:hover{color:var(--red);border-color:rgba(255,120,120,.5)}
     /* Mở file trong trang Tệp tin: trình sửa DÍNH vào đúng khung của trang, không popup nữa.
        Cùng một node #noteEditor mà trang Trò chuyện vẫn mượn - một trình sửa, một trải nghiệm. */
     .fm-edit{display:none;position:relative;min-height:0}
@@ -1561,22 +1418,84 @@
 
   // Rời trang Tệp tin: TRẢ trình sửa về khoang não trước khi #cviewBody bị ghi đè, y như trang
   // Trò chuyện vẫn làm. Không trả là mất luôn node #noteEditor, và lần sau mở file ra trắng trơn.
+  let disposeFileList = null;
   function _fmRoiTrang() {
+    if (disposeFileList) disposeFileList();
+    disposeFileList = null;
     _neHideLocationSide();
     document.body.classList.remove("on-files");
     _fmSauKhiDong = null;
     _returnNoteEditor();
   }
 
+  // Large folders share the page scrollbar. Fixed row slots retain the scroll range even
+  // when the visible nodes change. Keep overlapping rows (and their buttons) in place.
+  function folderWindow(view, list, items, build) {
+    const top = document.createElement("div"), bottom = document.createElement("div");
+    const rows = new Map();
+    let frame = 0, first = -1, last = -1, height = 0, target = -1;
+    list.classList.add("fm-window");
+    list.replaceChildren(top, bottom);
+    function draw(at) {
+      frame = 0;
+      if (!list.isConnected || !view.clientHeight) return;
+      const size = parseFloat(getComputedStyle(list).getPropertyValue("--fm-slot")) || 52;
+      const offset = view.getBoundingClientRect().top - list.getBoundingClientRect().top;
+      const start = Math.floor(offset / size);
+      const visible = Math.ceil(view.clientHeight / size) + 1;
+      const anchor = at == null ? start : at - Math.floor(visible / 2);
+      const lo = Math.max(0, Math.min(items.length - visible, anchor) - 8);
+      const hi = Math.min(items.length, Math.max(0, anchor) + visible + 8);
+      if (lo === first && hi === last && height === size) return;
+      first = lo; last = hi; height = size;
+      top.style.height = lo * size + "px";
+      bottom.style.height = (items.length - hi) * size + "px";
+      rows.forEach((node, i) => {
+        if (i < lo || i >= hi) { node.remove(); rows.delete(i); }
+      });
+      let next = bottom;
+      for (let i = hi - 1; i >= lo; i--) {
+        if (!rows.has(i)) {
+          const node = build(items[i]);
+          if (i === target) node.classList.add("fm-target");
+          list.insertBefore(node, next);
+          rows.set(i, node);
+        }
+        next = rows.get(i);
+      }
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(() => draw()); }
+    view.addEventListener("scroll", schedule, { passive: true });
+    const resize = window.ResizeObserver && new ResizeObserver(schedule);
+    if (resize) resize.observe(view);
+    draw();
+    return {
+      reveal(name) {
+        target = items.findIndex(item => item.name === name);
+        if (target >= 0) draw(target);
+      },
+      stop() {
+        if (frame) cancelAnimationFrame(frame);
+        if (resize) resize.disconnect();
+        view.removeEventListener("scroll", schedule);
+        list.classList.remove("fm-window");
+      }
+    };
+  }
+
   async function renderFiles(el) {
     _injectExtraCss();
     let cur = "";
-    // Vào LẠI trang này trong khi trình sửa đang mượn khung của bản render cũ (openFilesAt gọi
-    // thẳng renderPage("files") nên _pageLeave không chạy) → trả node về trước, kẻo el.innerHTML
-    // bên dưới xoá luôn cả trình sửa.
-    if (document.getElementById("fmEdit")) _fmRoiTrang();
     document.body.classList.add("on-files");
+    let folder = null;
+    function stopFolder() {
+      if (folder) folder.stop();
+      folder = null;
+    }
+    let searchMode = "name", searchTimer = null, searchSeq = 0;
+    disposeFileList = () => { stopFolder(); clearTimeout(searchTimer); searchSeq++; };
     _pageLeave = _fmRoiTrang;
+    const more = `<button class="s-btn-ghost fm-more" aria-label="${window.t("cs.vt_more")}">⋯</button>`;
     el.innerHTML = `<div class="fm-page">
       <div class="cview-section fm-browse">
       <div class="fm-search-tools">
@@ -1595,12 +1514,16 @@
         <div class="fm-crumb" id="fmCrumb"></div>
         <div class="fm-actions">
           <button class="s-btn-ghost" id="fmUp">↑ ${window.t("cs.fm_up")}</button>
-          <button class="s-btn-ghost" id="fmHome" title="${window.t("cs.fm_home_title")}">${ic("house")} Brain</button>
+          <span class="fm-grp">
           <button class="s-btn-ghost" id="fmNewDir">+ ${window.t("cs.fm_new_dir")}</button>
           <button class="s-btn-ghost" id="fmNewFile">+ File</button>
           <label class="s-btn-ghost fm-uplabel">⤒ ${window.t("cs.fm_upload")}<input type="file" id="fmUpload" hidden multiple></label>
+          </span><button class="s-btn-ghost fm-more" aria-label="${window.t("ws.new_item")}">+</button>
+          <span class="fm-grp">
+          <button class="s-btn-ghost" id="fmHome" title="${window.t("cs.fm_home_title")}">${ic("house")} Brain</button>
           <button class="s-btn-ghost" id="fmZipCur" title="${window.t("cs.fm_zip_title")}">⤓ ${window.t("cs.fm_zip_btn")}</button>
-          <button class="s-btn-ghost" id="fmRefresh">↻</button>
+          <button class="s-btn-ghost" id="fmRefresh">↻<i> ${window.t("store.refresh")}</i></button>
+          </span>${more}
         </div>
       </div>
       <div id="fmFix"></div>
@@ -1610,6 +1533,16 @@
       <div class="fm-edit" id="fmEdit"></div>
     </div>`;
     const listEl = el.querySelector("#fmList"), crumbEl = el.querySelector("#fmCrumb");
+    // 2026-12-14, phone: a row's buttons, and each toolbar group, are hidden (console.css) and open as one menu from
+    // the "more" button right after them, so a file's name has the row and the toolbar is one line.
+    const FM_ICON = { fmNewDir: "folder-plus", fmNewFile: "file-text", fmHome: "house", fmZipCur: "download", fmRefresh: "refresh-cw",
+      edit: "square-pen", view: "eye", open: "external-link", ren: "pencil", dl: "download", zip: "download", del: "trash-2", loc: "folder-open" };
+    el.firstChild.onclick = (e) => {
+      const b = e.target.closest(".fm-more");
+      if (b) _vtMenu(b, [...b.previousElementSibling.querySelectorAll("button,label")].map(x => ({
+        icon: FM_ICON[x.id || x.dataset.act] || "file-up", label: x.textContent.replace(/^[^\p{L}]+/u, "").trim(),
+        danger: x.classList.contains("danger"), run: () => x.click() })));
+    };
     const searchInput = el.querySelector("#fmSearch"), searchClear = el.querySelector("#fmSearchClear");
     const searchMeta = el.querySelector("#fmSearchMeta"), missEl = el.querySelector("#fmMiss");
     const fixEl = el.querySelector("#fmFix");
@@ -1617,7 +1550,6 @@
     const IMG_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];   // .svg = sửa text
     // URL tĩnh phục vụ file inline (ảnh hiện, pdf mở tab). dl=1 → ép tải về.
     const rawUrl = (rel, dl) => `/files/raw?brain=${encodeURIComponent(fbrain())}&path=${encodeURIComponent(rel)}${dl ? "&dl=1" : ""}`;
-    let searchMode = "name", searchTimer = null, searchSeq = 0;
     let homeRel = "";   // tiền tố nhà brain (server trả trong /files/list) - để cắt cho gọn khi hiện đường dẫn
 
     function resetSearchUi() {
@@ -1633,12 +1565,19 @@
     async function load(path) {
       // path === undefined → điểm vào mặc định (brain); "" = trần (ổ đĩa); chuỗi = tương đối trần
       resetSearchUi();
+      const seq = searchSeq;
+      stopFolder();
       missEl.innerHTML = "";
       listEl.innerHTML = `<div class="pg-loading">${esc(window.t("common.loading"))}</div>`;
       const qp = (path === undefined || path === null) ? "" : `&path=${encodeURIComponent(path)}`;
       let resp, d;
       try { resp = await fetch(`/files/list?brain=${encodeURIComponent(fbrain())}${qp}`); d = await resp.json().catch(() => ({})); }
-      catch (e) { listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_conn_err")} ${esc(e.message)}</div>`; return null; }
+      catch (e) {
+        if (seq !== searchSeq || !el.isConnected) return null;
+        listEl.innerHTML = `<div class="empty" style="padding:20px;color:var(--red)">${window.t("cs.fm_conn_err")} ${esc(e.message)}</div>`;
+        return null;
+      }
+      if (seq !== searchSeq || !el.isConnected) return null;
       if (!resp.ok || d.error) {
         const msg = d.error || (resp.status === 404
           ? window.t("cs.fm_err_404")
@@ -1661,7 +1600,8 @@
       crumb(d.root);
       const items = d.items || [];
       if (!items.length) listEl.innerHTML = `<div class="empty" style="padding:20px;text-align:center;color:var(--text3)">${window.t("cs.fm_empty_dir")}</div>`;
-      else { listEl.innerHTML = ""; items.forEach(it => listEl.appendChild(row(it))); }
+      else if (items.length > 120) folder = folderWindow(el, listEl, items, row);
+      else listEl.replaceChildren(...items.map(row));
       // Link trỏ vào chỗ không có gì: nói rõ đã tìm cái gì, đang đứng ở đâu, rồi tự đi tìm theo
       // TÊN (server khớp cả khi lệch dấu tiếng Việt) - tên trong chat hay khác tên trên đĩa.
       if (d.missing) khongThayFile(d.missing, d.home);
@@ -1760,6 +1700,8 @@
       parts.forEach(p => { acc = acc ? acc + "/" + p : p; html += ` / <a data-p="${esc(acc)}">${esc(p)}</a>`; });
       crumbEl.innerHTML = html;
       crumbEl.querySelectorAll("a").forEach(a => a.onclick = () => load(a.dataset.p));
+      crumbEl.scrollLeft = 9e9;   // phone: one line, the folder you are in stays in view
+      crumbEl.classList.toggle("cut", crumbEl.scrollLeft > 0);
     }
     function setSearchMode(mode) {
       if (searchTimer) clearTimeout(searchTimer);
@@ -1775,6 +1717,7 @@
       searchInput.focus();
     }
     async function runSearch() {
+      stopFolder();
       searchTimer = null;
       const q = searchInput.value.trim();
       searchClear.hidden = !q;
@@ -1817,7 +1760,7 @@
       const div = document.createElement("div"); div.className = "fm-row fm-search-row";
       const target = { name: it.name, ext: it.ext || "", type: "file", size: 0 };
       const editable = TEXT_EDIT_EXTS.includes(target.ext);
-      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf";
+      const viewable = IMG_EXTS.includes(target.ext) || target.ext === ".pdf" || VT_DOC_EXTS.includes(target.ext);
       const match = it.match === "content"
         ? `${window.t("cs.fm_in_content")}${it.line ? " · " + window.t("cs.fm_line", { so: it.line }) : ""}`
         : window.t("cs.fm_match_name");
@@ -1828,7 +1771,7 @@
           ${it.snippet ? `<span class="fm-search-snip">${esc(it.snippet)}</span>` : ""}
         </span>
         <span class="fm-search-kind">${esc(match)}</span>
-        <span class="fm-row-act"><button data-act="open">${window.t("cs.fm_open")}</button><button data-act="dl" title="${window.t("cs.fm_dl_title")}">⤓ ${window.t("cs.fm_dl")}</button><button data-act="loc">${window.t("cs.fm_loc")}</button></span>`;
+        <span class="fm-row-act"><button data-act="open">${window.t("cs.fm_open")}</button><button data-act="dl" title="${window.t("cs.fm_dl_title")}">⤓ ${window.t("cs.fm_dl")}</button><button data-act="loc">${window.t("cs.fm_loc")}</button></span>${more}`;
       const openHit = () => {
         if (editable || viewable) moTrongTrang(it.path, target);
         else window.open(rawUrl(it.path), "_blank");
@@ -1850,7 +1793,7 @@
       const div = document.createElement("div"); div.className = "fm-row" + (it.type === "dir" ? " is-dir" : "");
       const rel = cur ? cur + "/" + it.name : it.name;
       const editable = it.type === "file" && TEXT_EDIT_EXTS.includes(it.ext);
-      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf");
+      const viewable = it.type === "file" && (IMG_EXTS.includes(it.ext) || it.ext === ".pdf" || VT_DOC_EXTS.includes(it.ext));
       let acts = "";
       if (editable) acts += `<button data-act="edit" title="${window.t("cs.fm_edit_title")}">${window.t("common.edit")}</button>`;
       else if (viewable) acts += `<button data-act="view" title="${window.t("cs.fm_view_title")}">${window.t("cs.fm_view")}</button>`;
@@ -1864,7 +1807,7 @@
       div.innerHTML = `<span class="fm-ico">${it.type === "dir" ? ic("folder") : _fileIcon(it.ext)}</span>
         <span class="fm-name">${esc(it.name)}</span>
         <span class="fm-size">${it.type === "dir" ? "" : _humanSize(it.size)}</span>
-        <span class="fm-row-act">${acts}</span>`;
+        <span class="fm-row-act">${acts}</span>${more}`;
       // Click TÊN: thư mục → mở vào; ảnh/pdf/text → xem trước; file khác → mở tab mới.
       const nameGo = it.type === "dir" ? () => load(rel)
         : (editable || viewable) ? () => moTrongTrang(rel, it)
@@ -1899,9 +1842,11 @@
       openNote(rel, { name: ten, ext: duoi, type: "file" });
     }
     async function doRename(rel, oldname) {
-      const nn = prompt(window.t("cs.fm_new_name"), oldname); if (!nn || nn === oldname) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-      await fetch("/files/rename", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName({ title: window.t("cs.fm_rename_title"), value: oldname, saveLabel: window.t("cs.fm_rename_do") }, (nn) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
+        return _fileOpError("/files/rename", fd);
+      });
+      if (done) load(cur);
     }
     async function doDelete(rel, name) {
       if (!confirm(window.t("cs.fm_del_confirm", { ten: name }))) return;
@@ -1923,21 +1868,19 @@
     el.querySelector("#fmUp").onclick = () => { if (upTarget !== null && upTarget !== undefined) load(upTarget); };
     el.querySelector("#fmHome").onclick = () => load(undefined);   // undefined = về brain (điểm vào mặc định)
     el.querySelector("#fmRefresh").onclick = () => load(cur);
-    el.querySelector("#fmZipCur").onclick = async (e) => {
-      const b = e.currentTarget, old = b.textContent;
-      b.textContent = window.t("cs.fm_zipping"); b.disabled = true;
-      try { await _dlFolder(cur, cur.split("/").pop() || "brain"); }
-      finally { b.textContent = old; b.disabled = false; }
-    };
+    el.querySelector("#fmZipCur").onclick = () => _dlFolder(cur, cur.split("/").pop() || "brain");
     el.querySelector("#fmNewDir").onclick = async () => {
-      const n = prompt(window.t("cs.fm_ask_dir")); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", cur); fd.append("name", n);
-      await fetch("/files/mkdir", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (n) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", cur); fd.append("name", n);
+        return _fileOpError("/files/mkdir", fd);
+      });
+      if (done) load(cur);
     };
     el.querySelector("#fmNewFile").onclick = async () => {
-      const n = prompt(window.t("cs.fm_ask_file")); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", (cur ? cur + "/" : "") + n); fd.append("content", "");
-      await fetch("/files/write", { method: "POST", body: fd }); load(cur);
+      const done = await _askFileName(
+        { title: window.t("cs.fm_new_file_title"), placeholder: window.t("cs.fm_new_file_ph"), saveLabel: window.t("cs.fm_create_do") },
+        (n) => _fileOpError("/files/write", _newFileForm((cur ? cur + "/" : "") + n)));
+      if (done) load(cur);
     };
     el.querySelector("#fmUpload").onchange = async (e) => {
       for (const f of e.target.files) {
@@ -1948,6 +1891,7 @@
     };
     // Sau khi nạp thư mục: cuộn tới đúng file mục tiêu + tô sáng để "tìm thấy vị trí" ngay.
     function revealFile(name) {
+      if (folder) folder.reveal(name);
       let hit = null;
       listEl.querySelectorAll(".fm-row").forEach(r => {
         r.classList.remove("fm-target");
@@ -1956,7 +1900,7 @@
       });
       if (!hit) return;
       hit.classList.add("fm-target");
-      try { hit.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {}
+      try { hit.scrollIntoView({ block: "center", behavior: folder ? "instant" : "smooth" }); } catch (e) {}
     }
     // Mở đúng vị trí một mục tiêu từ chat: path trong chat tương đối GỐC BRAIN, còn load() tính theo
     // TRẦN duyệt → cần ghép tiền tố brain (home) mà /files/list trả về.
@@ -1993,8 +1937,8 @@
   // button also stays on its own beside it (owner: "bị thiếu nút cài file zip rồi"). Phone: the left column becomes a
   // row of chips, "+" floats in the corner and the drawer slides up from the bottom.
   // ============================================
-  // The left-column choice survives leaving the page and coming back. The Connections page sets it to "machine" when it
-  // sends someone here because Playwright has no browser (nhacCongCuThieu).
+  // The left-column choice survives leaving the page and coming back. The Apps page sets it to "machine" when it
+  // sends someone here because Playwright has no browser (warnMissingTool in console-apps.js).
   let _plView = "all";
   // Polls /tools/optional only while a download runs, so the progress line moves.
   let _ctTimer = null;
@@ -2572,7 +2516,7 @@
 
   // ============================================
   // Trang Webhook (0.204.0): tách khỏi trang Việc định kỳ. Webhook là cửa vào cho sự kiện từ bên ngoài
-  // (form, thanh toán), không phải việc chạy theo giờ, nên đứng thành một mục riêng trong nhóm Việc.
+  // (form, thanh toán), không phải việc chạy theo giờ, nên đứng thành một mục riêng trong nhóm Kết nối.
   // Phần ruột vẫn là dashboard/webhooks.js (0.198.0).
   // ============================================
   const WH_TAB_KEY = "javis.webhooks.tab";
@@ -2665,7 +2609,7 @@
 
       <div class="si-log" id="lnBackupBox">
         <h3 style="font-size:15px;color:var(--text)">⇅ ${esc(window.t("cs.bk_head"))}${infoBtn()}</h3>
-        ${infoBody(`<p style="margin:0 0 8px">${esc(window.t("bl.info_fast"))}</p><p style="margin:0 0 8px">${esc(window.t("cs.bk_p_a"))} <b>${esc(window.t("cs.bk_p_b"))}</b> ${esc(window.t("cs.bk_p_c"))} <b>${esc(window.t("cs.bk_p_d"))}</b>${esc(window.t("cs.bk_p_e"))} <code>.conflict-*</code> ${esc(window.t("cs.bk_p_f"))} <a href="https://github.com/blogminhquy/javis-os/blob/main/docs/18-sao-luu-github.md" target="_blank" style="color:var(--link-ink)">docs/18-sao-luu-github.md</a>.</p>
+        ${infoBody(`<p style="margin:0 0 8px">${esc(window.t("bl.info_fast"))}</p><p style="margin:0 0 8px">${esc(window.t("cs.bk_p_a"))} <b>${esc(window.t("cs.bk_p_b"))}</b> ${esc(window.t("cs.bk_p_c"))} <b>${esc(window.t("cs.bk_p_d"))}</b>${esc(window.t("cs.bk_p_e"))} <code>.conflict-*</code> ${esc(window.t("cs.bk_p_f"))} <a href="https://git.javisos.com/javis-os/blob/docs/18-sao-luu-github.md" target="_blank" style="color:var(--link-ink)">docs/18-sao-luu-github.md</a>.</p>
         <ol style="line-height:1.7;margin:0;padding-left:20px">
           <li>${esc(window.t("cs.bk_li1_a"))} <b>Private</b> ${esc(window.t("cs.bk_li1_b"))} <code>javis-brain-backup</code>.</li>
           <li>${esc(window.t("cs.bk_li2_a"))} <b>Fine-grained tokens</b> ${esc(window.t("cs.bk_li2_b"))} <b>Contents: Read and write</b> ${esc(window.t("cs.bk_li2_c"))} <code>github_pat_...</code>).</li>
@@ -2678,7 +2622,7 @@
         <div class="si-grid" id="bkManual" hidden>
           <div class="si-field"><label for="bkRepo">${esc(window.t("cs.bk_repo_label"))}</label><input id="bkRepo" placeholder="${esc(window.t("cs.bk_repo_ph"))}">
             <div class="dim" id="bkWarn" style="font-size:16px;margin-top:6px;color:var(--warn-ink)">${WARN_ICON} ${esc(window.t("cs.bk_warn"))}</div></div>
-          <div class="si-field"><label>${esc(window.t("cs.bk_token_label"))}</label><input id="bkToken" type="password" placeholder="${esc(window.t("cs.bk_token_ph"))}"></div>
+          <div class="si-field"><label>${esc(window.t("cs.bk_token_label"))}</label><input id="bkToken" ${SECRET_ATTRS} placeholder="${esc(window.t("cs.bk_token_ph"))}"></div>
           <div class="si-field"><label>${esc(window.t("cs.bk_branch"))}</label><input id="bkBranch" value="main" style="max-width:120px"></div>
           <div class="si-actions">
             <button class="s-btn" id="bkSave">${SAVE_ICON} ${esc(window.t("cs.ln_save_cfg"))}</button>
@@ -2884,7 +2828,13 @@
         // cũng đã được sao lưu, tới lúc mất máy mới biết là không.
         const mq = r.media_bo_qua
           ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_skipped", { so: r.media_bo_qua }))}${r.media_bytes ? " (" + _humanSize(r.media_bytes) + ")" : ""} ${esc(bkAnhOn ? window.t("cs.bk_skip_why_img") : window.t("cs.bk_skip_why_txt"))}${esc(window.t("cs.bk_skip_tail"))}</div>` : "";
-        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_sync_done"))}${bits.length ? " - " + esc(bits.join(", ")) : " - " + esc(window.t("cs.bk_synced_same"))}.</span>${cf}${mq}`;
+        // Text files over the per-file cap (issue #2513) are named: a dump left in a brain is usually a mistake.
+        const tm = r.text_skipped_sample || [];
+        const tq = r.text_skipped
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_text_skipped", { so: r.text_skipped, mb: r.text_max_mb || 50 }))}${tm.length ? ": " + esc(tm.slice(0, 3).join(", ")) + (r.text_skipped > 3 ? "..." : "") : ""}</div>` : "";
+        const uw = (r.oversized_dropped || []).length
+          ? `<div style="color:var(--text3);font-size:12.5px;margin-top:3px">${esc(window.t("cs.bk_unwedged", { so: r.oversized_dropped.length }))}</div>` : "";
+        el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--green)">${CHECK_ICON} ${esc(window.t("cs.bk_sync_done"))}${bits.length ? " - " + esc(bits.join(", ")) : " - " + esc(window.t("cs.bk_synced_same"))}.</span>${cf}${mq}${tq}${uw}`;
       } else {
         el.querySelector("#bkStatus").innerHTML = `<span style="color:var(--red)">${ic("circle-x")} ${esc(r.error || window.t("app.err_low"))}</span>`;
       }
@@ -3084,6 +3034,16 @@
         meta.innerHTML = "v" + esc(j.current) + " · " + esc(ml) + (j.error ? " · " + esc(window.t("cs.upd_nocompare")) : "");
         upd.style.display = "none";
       }
+      // 2026-12-02: still pulling the ghcr.io copy, which lives on GitHub: the one-time move to the official image.
+      if (j.image_move && j.image_move.to) {
+        const mv = j.image_move;
+        meta.innerHTML += '<div class="ov-ghcr-move" style="margin-top:10px;line-height:1.55">' + WARN_ICON + " " +
+          esc(window.t("cs.ov_ghcr_move", { to: mv.to })) +
+          (window.JavisInfo ? window.JavisInfo.pair(esc(window.t("cs.ov_ghcr_move_info", { from: mv.from || "", to: mv.to })), window.t("info.more")) : "") +
+          '<div style="margin-top:6px">' + esc(window.t("cs.ov_ghcr_move_vps")) + "</div>" +
+          '<div style="margin-top:4px"><code>sed -i "s#' + esc(mv.from || "") + "#" + esc(mv.to) + '#" docker-compose.yml && docker compose up -d</code></div>' +
+          '<div style="margin-top:6px">' + esc(window.t("cs.ov_ghcr_move_hpanel", { to: mv.to })) + "</div></div>";
+      }
     }
     async function ovLoadChangelogSnippet(current) {
       const cl = document.getElementById("ovVerChangelog");
@@ -3112,9 +3072,11 @@
       if (rb) { rb.style.display = "none"; rb.innerHTML = ""; }
       renderProgress("preparing", window.t("cs.upd_preparing"));
       st.textContent = "";
-      let resp;
-      try { resp = await (await fetch("/update", { method: "POST" })).json(); }
-      catch (e) { resp = { ok: true, _dropped: true }; }   // đứt kết nối = server đang restart
+      // Dropped = restarting. C2: packs_conflict, the owner decides.
+      const post = (b) => fetch("/update", { method: "POST", body: b && JSON.stringify(b) })
+        .then((r) => r.json()).catch(() => ({ ok: true, _dropped: true }));
+      let resp = await post();
+      if (resp && resp.packs_conflict && confirm(resp.error + "\n\n" + window.t("cs.upd_packs_anyway"))) resp = await post({ accept_packs: true });
       if (resp && resp.ok === false) {
         verUpd.disabled = false;
         renderProgress("preparing", "");
@@ -3140,7 +3102,7 @@
           const stashNote = s.state.stashed ? ic("package") + " " + window.t("cs.ov_stashed") : "";
           renderProgress(ph, stashNote);
           if (res === "success") { clearInterval(poll); st.innerHTML = OK_ICON + " " + esc(window.t("cs.upd_done_reload")); setTimeout(_taiLaiKhiSan, 1500); return; }
-          if (res === "rolled_back") { clearInterval(poll); window.__javisUpdating = false; renderProgress("done", stashNote); st.innerHTML = "↩ " + esc(window.t("cs.upd_rb_a")) + " <b>" + esc(window.t("cs.upd_rb_b")) + "</b>. " + esc(window.t("cs.upd_see")) + " <code>update.log</code>."; verUpd.disabled = false; return; }
+          if (res === "rolled_back") { clearInterval(poll); window.__javisUpdating = false; renderProgress("done", stashNote); st.innerHTML = "↩ " + esc(window.t("cs.upd_rb_a")) + " <b>" + esc(window.t("cs.upd_rb_b")) + "</b>." + _updCause(s.state) + " " + esc(window.t("cs.upd_see")) + " <code>update.log</code>."; verUpd.disabled = false; return; }
           if (res === "pull_failed" || res === "rollback_failed" || res === "error") {
             clearInterval(poll); window.__javisUpdating = false;
             const pb = document.getElementById("ovVerProgress"); if (pb) pb.style.display = "none";
@@ -3164,7 +3126,7 @@
             rb.style.display = "";
             rb.innerHTML = "<b>" + esc(window.t("cs.ov_rb_head")) + "</b><br>" + esc(window.t("cs.ov_rb_pin"))
               + "<br><code>docker compose pull && docker compose up -d</code>"
-              + (prev ? "<br>" + esc(window.t("cs.ov_rb_img")) + " <code>ghcr.io/blogminhquy/javis-os:" + esc(prev) + "</code> " + esc(window.t("cs.upd_pin_b")) : "");
+              + (prev ? "<br>" + esc(window.t("cs.ov_rb_img")) + " <code>git.javisos.com/javis-os:" + esc(prev) + "</code> " + esc(window.t("cs.upd_pin_b")) : "");
           }
           verUpd.disabled = false;
         }
@@ -3238,2479 +3200,29 @@
     };
   }
 
-  // ---- Trang Models: (A) Main Model + (B) Providers ----
-  // ===== Trang Models: hai tab =====
-  // Cloud (nhà cung cấp gọi qua mạng) và Local (Ollama chạy trên máy). Tách vì hai bên trả
-  // lời hai câu hỏi khác nhau - "dùng khoá của ai" với "máy nào chạy, model nào vừa sức" -
-  // và nhồi chung một trang thì phần Local bị đẩy xuống dưới mười cái card không liên quan.
-  // Tab đang chọn giữ trong biến module: nó là chỗ đứng trên MỘT máy, không phải cấu hình.
-  let _modelTab = "cloud";
-
-  async function renderModels(el) {
-    const tab = (k, ico, nhan) =>
-      `<button class="mtab${_modelTab === k ? " act" : ""}" data-mtab="${k}" type="button">` +
-      ic(ico) + " " + esc(nhan) + "</button>";
-    el.innerHTML =
-      '<div class="mtabs">' +
-        tab("cloud", "globe", t("models.tab_cloud")) +
-        tab("local", "cpu", t("models.tab_local")) +
-      '</div><div class="mtab-pane" id="mTabPane"></div>';
-    el.querySelectorAll(".mtab").forEach((b) => {
-      b.onclick = () => { _modelTab = b.dataset.mtab; renderModels(el); };
-    });
-    const pane = el.querySelector("#mTabPane");
-    if (_modelTab === "local") await renderModelsLocalTab(pane);
-    else await renderModelsCloudTab(pane);
-  }
-
-  // ===== Tab Local Model (Ollama chạy trên máy) =====
-  // HAI trạng thái chứ không ba như bản demo. Demo có "đang cài Ollama" vì nó giả định Javis
-  // tự chạy được lệnh cài trên máy người dùng - chỉ đúng khi Javis chạy native. Bản Docker/VPS
-  // không có quyền, cũng không có đường, chạy lệnh trên máy vật lý của người ta. Nên ở đây
-  // chỉ còn: CHƯA NỐI (hiện lệnh cài để người dùng tự chạy trong terminal máy thật) và ĐÃ NỐI.
-  const OL_LENH = {
-    linux: "curl -fsSL https://ollama.com/install.sh | sh",
-    mac: "brew install ollama",
-    windows: "winget install Ollama.Ollama",
+  // 2026-12-14: the Models page and the Apps page left this file for console-models.js and console-apps.js (lazy groups
+  // "models" and "apps"), so opening the app no longer reads their code. What stays here is what other pages use too:
+  // the permission labels and the connector icon that connect-accounts.js draws its rows with, postJson, and the shared
+  // connection dialog, which backup-link.js, github-connect.js, messenger-connect.js and oauth-paste.js open from their
+  // own pages.
+  const PERM_META = {
+    readonly: { key: "cs.cn_perm_readonly", color: "var(--link-ink)" },
+    safe: { key: "cs.cn_perm_safe", color: "var(--warn-ink)" },
+    full: { key: "cs.cn_perm_full", color: "var(--red)" },
   };
-  // Lệnh cài theo máy. Mac có thêm lời nhắc cách hai (tải .dmg) ở đuôi, viết dạng chú thích
-  // shell nên dán nguyên vào terminal vẫn chạy; câu nhắc đi theo ngôn ngữ giao diện.
-  function olLenhCai(st) {
-    const lenh = OL_LENH[st.host_platform] || OL_LENH.linux;
-    return st.host_platform === "mac" ? lenh + "   # " + t("ol.mac_hint") : lenh;
-  }
-  // Bản Docker cần NHIỀU HƠN một lệnh cài. Bản 0.55.0 chỉ nói "cài trên máy thật rồi điền địa
-  // chỉ", và chủ repo dán ngay lệnh đó vào terminal của Javis (02/09) - dễ hiểu, vì nút copy
-  // nằm ngay cạnh mà app thì có sẵn một cái terminal. Nhưng kể cả cài đúng chỗ vẫn còn hai bức
-  // tường nữa: Ollama mặc định chỉ nghe 127.0.0.1 nên container không với tới, và không ai
-  // đoán được phải điền địa chỉ cầu nối Docker. Thiếu một trong hai là "không nối được" mà
-  // không hiểu vì sao.
-  // Gắn vào ĐÚNG địa chỉ cầu nối Docker chứ không phải 0.0.0.0: chỉ container trên máy này gọi
-  // được, nên không cần bước tường lửa nào nữa. Vụ thật 02/09: Ollama trên VPS đã chạy sẵn,
-  // thiếu đúng bước này; mà hướng dẫn cũ bảo mở 0.0.0.0 rồi bật ufw - VPS đó ufw đang tắt,
-  // bật mù là có thể tự khoá luôn SSH. Dò không ra cổng thì mới rơi về 0.0.0.0, kèm cảnh báo.
-  // Ghi bằng file override thay vì lệnh sửa unit của systemd (mở trình soạn thảo, không dán được).
-  function olLenhNghe(st) {
-    const host = (st && st.docker_gateway ? st.docker_gateway : "0.0.0.0") + ":11434";
-    return "sudo mkdir -p /etc/systemd/system/ollama.service.d\n" +
-      "printf '[Service]\\nEnvironment=\"OLLAMA_HOST=" + host + "\"\\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf\n" +
-      "sudo systemctl daemon-reload && sudo systemctl restart ollama";
-  }
-  // (Hằng OL_DIA_CHI_DOCKER = "http://172.17.0.1:11434" ĐÃ BỎ.) 172.17.0.1 là cổng của mạng
-  // bridge MẶC ĐỊNH, chỉ đúng với `docker run` trần. Javis cài bằng compose thì nằm trên mạng
-  // riêng của project (172.18.x trở đi), nên con số đó SAI với gần như mọi bản cài - điền
-  // đúng theo hướng dẫn vẫn không nối được. Nay server dò cổng thật và trả về `goi_y_endpoint`.
-
-  const OL_LENH_TIM_CONG = "docker exec javis ip route | grep default";
-
-  function olGb(n) { return (Math.round((n || 0) * 10) / 10) + " GB"; }
-
-  async function renderModelsLocalTab(el) {
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    let st = {};
-    try { st = await (await fetch("/ollama-local/status")).json(); } catch (e) { st = {}; }
-    if (!st.reachable) return olVeChuaNoi(el, st);
-    return olVeDaNoi(el, st);
-  }
-
-  function olVeChuaNoi(el, st) {
-    const lenh = olLenhCai(st);
-    // Docker/VPS: máy chạy Javis KHÔNG phải máy người dùng, nên câu hướng dẫn phải khác hẳn -
-    // bảo họ chạy lệnh "trên máy này" là bảo họ cài Ollama vào trong container.
-    const xa = st.deploy_mode === "docker";
-    const lenhNghe = olLenhNghe(st);
-    el.innerHTML =
-      '<div class="gcard ol-empty">' +
-        '<div class="ol-empty-ico">' + ic("cpu", { cls: "ic-xl" }) + "</div>" +
-        // 0.214.0: what Ollama is, the Docker caveat and the VPS how-to fold into (i) blocks.
-        '<div class="ol-empty-title">' + esc(t("ol.title")) + infoBtn() + "</div>" +
-        infoBody('<div class="ol-empty-desc">' + esc(t("ol.desc")) + "</div>" +
-          (xa ? '<div class="ol-note">' + ic("info") + "<span>" + esc(t("ol.note_docker")) + "</span></div>" +
-                '<div class="ol-note ol-warn">' + ic("triangle-alert") + "<span>" + esc(t("ol.dk_cham")) + "</span></div>"
-              : "")) +
-        (xa ? "" : '<div class="ol-note">' + ic("info") + "<span>" + esc(t("ol.note_native")) + "</span></div>") +
-        (xa
-          // The steps are the action itself, so they stay open; only the firewall caveat folds (review 0.214.0).
-          ? '<div class="ol-step">' + esc(t("ol.dk_title")) + "</div>" +
-            '<div class="ol-buoc">1. ' + esc(t("ol.dk_b1")) + "</div>" +
-            '<div class="ol-buoc">2. ' + esc(t("ol.dk_b2")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenh) + "</code>" +
-              '<button class="gcard-btn ol-copy" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button></div>" +
-            '<div class="ol-buoc">3. ' + esc(t("ol.dk_b3")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenhNghe) + "</code>" +
-              '<button class="gcard-btn ol-copy2" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button>" + infoBtn() + "</div>" +
-            // The firewall caveat opens from its own (i) next to the command it is about.
-            infoBody('<div class="ol-note ol-warn">' + ic("shield") + "<span>" + esc(t("ol.dk_canh_bao")) + "</span></div>") +
-            '<div class="ol-step">' + esc(t("ol.dk_b4")) + "</div>"
-          : '<div class="ol-step">1. ' + esc(t("ol.step_install")) + "</div>" +
-            '<div class="ol-cmd"><code>' + esc(lenh) + "</code>" +
-              '<button class="gcard-btn ol-copy" type="button">' + ic("copy") + " " + esc(t("common.copy")) + "</button></div>" +
-            '<div class="ol-step">2. ' + esc(t("ol.step_endpoint")) + "</div>") +
-        // ĐIỀN SẴN chứ không để trong placeholder. Chủ repo báo 02/09: "ghi điền địa chỉ này
-        // mà không biết là địa chỉ nào" - đúng, vì chữ xám trong ô nhập trông như gợi ý chứ
-        // không như một giá trị, lại còn bị ô hẹp cắt cụt giữa chừng. Dò ra được thì điền
-        // thẳng vào: người dùng chỉ việc bấm Kết nối.
-        '<div class="ol-row">' +
-          '<input class="ol-in ol-ep" placeholder="' + esc(window.t("cs.ol_ep_ph")) + '"' +
-            (st.goi_y_endpoint ? ' value="' + esc(st.goi_y_endpoint) + '"' : "") + ">" +
-          '<button class="gcard-btn primary ol-noi" type="button">' + esc(t("ol.connect")) + "</button>" +
-        "</div>" +
-        // Dò không ra cổng (mạng Docker lạ, hoặc chạy --network=host) thì nói thẳng là phải
-        // tự tìm, kèm đúng một lệnh tìm. Im lặng để ô trống là đẩy người dùng vào ngõ cụt.
-        // It is the only instruction for the empty box, so it stays open (review 0.214.0).
-        (xa && !st.goi_y_endpoint
-          ? '<div class="ol-note ol-warn">' + ic("triangle-alert") + "<span>" +
-            esc(t("ol.dk_khong_do_duoc")) + "</span></div>" +
-            '<div class="ol-cmd"><code>' + esc(OL_LENH_TIM_CONG) + "</code>" +
-              '<button class="gcard-btn ol-copy3" type="button">' + ic("copy") + " " +
-              esc(t("common.copy")) + "</button></div>"
-          : "") +
-        (st.error ? '<div class="ol-err">' + ic("triangle-alert") + "<span>" + esc(st.error) + "</span>" + (xa ? infoBtn() : "") + "</div>" : "") +
-        // Đã lưu địa chỉ mà vẫn không nối được thì từ trong container Javis không phân biệt
-        // nổi "chưa cài" với "đã chạy nhưng chỉ nghe 127.0.0.1". Máy chủ thì phân biệt được
-        // bằng đúng một lệnh - đưa lệnh đó và cách đọc kết quả, thay vì để người dùng đoán.
-        (st.error && xa ? infoBody('<div class="ol-note">' + ic("terminal") + "<span>" + esc(t("ol.dk_chan_doan")) + "</span></div>") : "") +
-      "</div>";
-    const cop3 = el.querySelector(".ol-copy3");
-    if (cop3) cop3.onclick = () => {
-      try { navigator.clipboard.writeText(OL_LENH_TIM_CONG); } catch (e) {}
-    };
-    const cop = el.querySelector(".ol-copy2");
-    if (cop) cop.onclick = () => {
-      try { navigator.clipboard.writeText(lenhNghe); } catch (e) {}
-    };
-    const inp = el.querySelector(".ol-ep");
-    const noi = async () => {
-      const v = (inp.value || inp.placeholder || "").trim();
-      if (!v) return;
-      const b = el.querySelector(".ol-noi");
-      b.disabled = true; b.textContent = t("ol.connecting");
-      const fd = new FormData(); fd.append("endpoint", v);
-      let r = {};
-      try { r = await (await fetch("/ollama-local/endpoint", { method: "POST", body: fd })).json(); }
-      catch (e) { r = { error: String(e) }; }
-      if (r.reachable) {
-        // Nối được rồi mới cảnh báo: Ollama không có mật khẩu, nên một địa chỉ công khai
-        // nghĩa là cả Internet gọi được model đó. Nói lúc này thì người dùng còn nhớ mình
-        // vừa gõ gì; nói trong đoạn hướng dẫn phía trên thì ai cũng lướt qua.
-        if (r.canh_bao_cong_khai) alert(t("ol.canh_bao_cong_khai"));
-        return renderModelsLocalTab(el);
-      }
-      b.disabled = false; b.textContent = t("ol.connect");
-      alert((r.error || t("ol.err_connect")));
-      // Địa chỉ đã được lưu dù chưa nối được; vẽ lại để /status trả lỗi kèm dòng chẩn đoán.
-      renderModelsLocalTab(el);
-    };
-    el.querySelector(".ol-noi").onclick = noi;
-    inp.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); noi(); } };
-    el.querySelector(".ol-copy").onclick = () => {
-      try { navigator.clipboard.writeText(lenh); } catch (e) {}
-    };
-  }
-
-  async function olVeDaNoi(el, st) {
-    el.innerHTML =
-      '<div class="gcard ol-conn">' +
-        '<span class="ol-dot on"></span>' +
-        '<div class="grow"><div class="ol-conn-name">' + esc(t("ol.connected")) + "</div>" +
-          '<div class="ol-conn-ep">' + esc(st.endpoint) + "</div></div>" +
-        '<button class="gcard-btn ol-doi" type="button">' + esc(t("ol.change_ep")) + "</button>" +
-      "</div>" +
-      '<div class="ol-sect" id="olSpecs"></div>' +
-      '<div class="ol-sect" id="olRec"></div>' +
-      '<div class="ol-sect" id="olInst"></div>' +
-      '<div class="ol-sect" id="olSearch"></div>';
-    el.querySelector(".ol-doi").onclick = async () => {
-      if (!confirm(t("ol.confirm_change"))) return;
-      const fd = new FormData(); fd.append("endpoint", "");
-      try { await fetch("/ollama-local/endpoint", { method: "POST", body: fd }); } catch (e) {}
-      renderModelsLocalTab(el);
-    };
-    await Promise.all([olVeSpecs(el), olVeGoiY(el), olVeDaCai(el)]);
-    olVeTimKiem(el);
-  }
-
-  async function olVeSpecs(el) {
-    const host = el.querySelector("#olSpecs");
-    let d = {};
-    try { d = await (await fetch("/ollama-local/specs")).json(); } catch (e) { return; }
-    const sp = d.specs || {};
-    const tu = sp.source === "auto";
-    const chip = (ico, nhan) => '<span class="ol-chip">' + ic(ico) + esc(nhan) + "</span>";
-    let than = "";
-    if (sp.source === "unknown") {
-      // Không đoán bừa: nói thẳng là chưa biết, và vì sao lại chưa biết được.
-      // Folded into (i) next to the section title (0.214.0).
-      than = infoBody('<div class="ol-note">' + ic("triangle-alert") + "<span>" + esc(t("ol.specs_unknown")) + "</span></div>");
-    } else {
-      than = '<div class="ol-chips">' +
-        chip("cpu", t("ol.ram") + ": " + olGb(sp.ram_gb)) +
-        (sp.has_gpu ? chip("zap", sp.vram_gb ? "GPU " + olGb(sp.vram_gb) : (sp.gpu_name || "GPU"))
-                    : chip("circle", t("ol.no_gpu"))) +
-        chip(tu ? "circle-check" : "pencil", tu ? t("ol.specs_auto") : t("ol.specs_manual")) +
-        "</div>";
+  function iconInner(con) {
+    // Trường icon của connector có 3 dạng, xử lý theo thứ tự:
+    //   URL/đường dẫn ảnh (logo hãng) → <img>
+    //   tên icon Lucide               → dựng SVG
+    //   thứ khác                      → in thẳng
+    // Nhánh cuối để giữ catalog TỰ THÊM của người dùng vẫn hiện được: nếu họ
+    // để emoji thì cứ hiện emoji, đừng biến thành dấu hỏi.
+    const src = (con && con.icon) || "plug";
+    if (/^(https?:|\/)/.test(src)) {
+      return '<img class="ico-img" src="' + esc(src) + '" alt="" loading="lazy">';
     }
-    host.innerHTML = '<h3 class="ol-h">' + ic("cpu") + " " + esc(t("ol.specs_title")) + (sp.source === "unknown" ? infoBtn() : "") + "</h3>" + than +
-      '<div class="ol-row ol-specs-form">' +
-        '<input class="ol-in ol-ram" type="number" min="0" step="1" placeholder="' + esc(t("ol.ram_ph")) + '" value="' + (sp.ram_gb || "") + '">' +
-        '<input class="ol-in ol-vram" type="number" min="0" step="1" placeholder="' + esc(t("ol.vram_ph")) + '" value="' + (sp.vram_gb || "") + '">' +
-        '<button class="gcard-btn ol-luu-specs" type="button">' + esc(t("ol.save_specs")) + "</button>" +
-      "</div>" +
-      '<div class="ol-hint">' + esc(t("ol.specs_hint")) + "</div>";
-    host.querySelector(".ol-luu-specs").onclick = async () => {
-      const ram = parseFloat(host.querySelector(".ol-ram").value || "0");
-      const vram = parseFloat(host.querySelector(".ol-vram").value || "0");
-      const fd = new FormData();
-      fd.append("ram_gb", ram); fd.append("vram_gb", vram);
-      fd.append("has_gpu", vram > 0 ? "1" : "0");
-      try { await fetch("/ollama-local/specs", { method: "POST", body: fd }); } catch (e) {}
-      await olVeSpecs(el);
-      await olVeGoiY(el);           // gợi ý ăn theo cấu hình, đổi specs mà không vẽ lại là nói dối
-    };
+    return Icons.has(src) ? ic(src) : esc(src);
   }
-
-  function olTheModel(m, ctx) {
-    const nut = m.installed
-      ? '<span class="ol-done">' + ic("circle-check") + " " + esc(t("ol.installed")) + "</span>"
-      : '<button class="gcard-btn primary ol-tai" type="button" data-model="' + esc(m.name) + '">' +
-        ic("download") + " " + esc(t("ol.pull")) + "</button>";
-    return '<div class="ol-card" data-model="' + esc(m.name) + '">' +
-      '<div class="ol-card-top"><span class="ol-card-name">' + esc(m.name) + "</span>" +
-        '<span class="ol-card-size">' + olGb(m.size_gb) + "</span></div>" +
-      '<div class="ol-card-desc">' + esc(m.description || "") + "</div>" +
-      (m.note ? '<div class="ol-card-note">' + esc(m.note) + "</div>" : "") +
-      '<div class="ol-tags">' + (m.tags || []).map(x => '<span class="ol-tag">' + esc(x) + "</span>").join("") + "</div>" +
-      '<div class="ol-card-act">' + nut + "</div>" +
-      "</div>";
-  }
-
-  function olNoiNutTai(host, xong) {
-    host.querySelectorAll(".ol-tai").forEach((b) => {
-      b.onclick = () => olTai(b, xong);
-    });
-  }
-
-  /** Tải một model, đổ tiến độ ngay trên thẻ đó. Huỷ = đóng luồng; Ollama tự tiếp tục từ chỗ
-   *  dở ở lần tải sau nên không mất phần đã tải, và không có gì phải dọn. */
-  function olTai(btn, xong) {
-    const the = btn.closest(".ol-card") || btn.parentElement;
-    const model = btn.dataset.model;
-    const act = btn.parentElement;
-    act.innerHTML =
-      '<div class="ol-prog"><div class="ol-prog-track"><div class="ol-prog-fill"></div></div>' +
-      '<div class="ol-prog-lbl"><span class="ol-prog-txt">' + esc(t("ol.pulling")) + "</span>" +
-      '<button class="gcard-btn ol-huy" type="button">' + esc(t("ol.cancel")) + "</button></div></div>";
-    const fill = act.querySelector(".ol-prog-fill");
-    const txt = act.querySelector(".ol-prog-txt");
-    const ctrl = new AbortController();
-    act.querySelector(".ol-huy").onclick = () => { ctrl.abort(); };
-
-    const fd = new FormData(); fd.append("model", model);
-    fetch("/ollama-local/pull", { method: "POST", body: fd, signal: ctrl.signal })
-      .then(async (r) => {
-        const reader = r.body.getReader();
-        const dec = new TextDecoder();
-        let dem = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          dem += dec.decode(value, { stream: true });
-          const dong = dem.split("\n");
-          dem = dong.pop();
-          for (const d of dong) {
-            if (!d.startsWith("data: ")) continue;
-            let mo = {};
-            try { mo = JSON.parse(d.slice(6)); } catch (e) { continue; }
-            if (mo.status === "__done__") continue;
-            if (mo.status === "error") { txt.textContent = mo.error || t("ol.err_pull"); continue; }
-            if (mo.total) {
-              const pc = Math.round((mo.completed || 0) / mo.total * 100);
-              fill.style.width = pc + "%";
-              txt.textContent = t("ol.pulling") + " " + pc + "%";
-            } else if (mo.status) {
-              txt.textContent = mo.status;
-            }
-          }
-        }
-        if (typeof xong === "function") xong();
-      })
-      .catch(() => {
-        // Huỷ tay cũng rơi vào đây. Trả thẻ về nút Tải: người dùng bấm lại là Ollama tiếp tục
-        // từ chỗ dở, không tải lại từ đầu.
-        act.innerHTML = '<button class="gcard-btn primary ol-tai" type="button" data-model="' +
-          esc(model) + '">' + ic("download") + " " + esc(t("ol.pull")) + "</button>";
-        olNoiNutTai(act, xong);
-      });
-  }
-
-  async function olVeGoiY(el) {
-    const host = el.querySelector("#olRec");
-    if (!host) return;
-    let d = {};
-    try { d = await (await fetch("/ollama-local/recommended")).json(); } catch (e) { return; }
-    const ds = d.models || [];
-    host.innerHTML = '<h3 class="ol-h">' + ic("sparkles") + " " + esc(t("ol.rec_title")) +
-      '<span class="ol-h-sub">' + esc(t("ol.rec_sub")) + "</span></h3>" +
-      (ds.length ? '<div class="ol-grid">' + ds.map(m => olTheModel(m)).join("") + "</div>"
-                 : '<div class="ol-empty-line">' + esc(t("ol.rec_none")) + "</div>") +
-      (d.catalog_source === "builtin"
-        ? '<div class="ol-hint">' + esc(t("ol.catalog_builtin")) + "</div>" : "");
-    olNoiNutTai(host, () => { olVeGoiY(el); olVeDaCai(el); });
-  }
-
-  async function olVeDaCai(el, vuaDat) {
-    const host = el.querySelector("#olInst");
-    if (!host) return;
-    let d = {};
-    try { d = await (await fetch("/ollama-local/installed")).json(); } catch (e) { return; }
-    const ds = d.models || [];
-    // Tải model về xong mà vẫn phải mò sang tab Cloud, bấm Đặt Main Model, tìm nhà Ollama
-    // trong danh sách dài mới chọn được nó - là tính năng nửa vời. Đặt ngay tại đây.
-    let main = {};
-    try { main = ((await freshSettings()).model || {}).main || {}; } catch (e) {}
-    const laChinh = (ten) => main.provider === "ollama-local" && main.model === ten;
-    // Model embedding sinh vector cho tìm kiếm, KHÔNG sinh được câu trả lời, nên không có nút
-    // đặt làm model chính. Câu trả lời đến từ SERVER (nó hỏi thẳng Ollama qua /api/show);
-    // phép thử theo tên dưới đây chỉ là lưới đỡ khi server cũ chưa trả trường đó, và nó sai
-    // cả hai chiều - `all-minilm`, `bge-m3` là model embedding mà tên không có chữ "embed".
-    const chatDuoc = (m) => (m && typeof m.chat_duoc === "boolean")
-      ? m.chat_duoc : !/embed/i.test((m && m.name) || "");
-    host.innerHTML = '<h3 class="ol-h">' + ic("database") + " " + esc(t("ol.inst_title")) +
-      '<span class="ol-h-sub">' + ds.length + "</span></h3>" +
-      (vuaDat ? '<div class="ol-hint ol-ok">' + esc(t("ol.set_main_ok", { ten: vuaDat })) + "</div>" : "") +
-      (ds.length ? '<div class="ol-list">' + ds.map(m =>
-          '<div class="ol-row-item">' +
-            '<span class="ol-row-ico">' + ic("cpu") + "</span>" +
-            '<span class="grow"><span class="ol-row-name">' + esc(m.name) +
-              (laChinh(m.name) ? '<span class="ol-badge ol-badge-main">' + esc(t("ol.is_main")) + "</span>" : "") +
-              (m.loaded ? '<span class="ol-badge">' + esc(t("ol.loaded")) + "</span>" : "") + "</span>" +
-              '<span class="ol-row-meta">' + olGb(m.size_gb) + "</span></span>" +
-            // 02/09: chủ repo hỏi "sao có 2 model mà chỉ 1 dùng được". Bản cũ chỉ LẶNG LẼ
-            // bỏ nút đi, nên không có cách nào biết vì sao ngoài việc đi hỏi. Nói ra.
-            (!chatDuoc(m)
-              ? '<span class="ol-row-note">' + ic("info") + " " + esc(t("ol.embed_note")) + "</span>"
-              : (laChinh(m.name) ? ""
-                 : '<button class="gcard-btn primary ol-main" type="button" data-model="' + esc(m.name) + '">' +
-                     ic("star") + " " + esc(t("ol.use_main")) + "</button>")) +
-            '<button class="gcard-btn ol-go" type="button" data-model="' + esc(m.name) + '">' +
-              ic("trash-2") + " " + esc(t("ol.remove")) + "</button>" +
-          "</div>").join("") + "</div>"
-        : '<div class="ol-empty-line">' + esc(t("ol.inst_none")) + "</div>");
-    host.querySelectorAll(".ol-main").forEach((b) => {
-      b.onclick = async () => {
-        b.disabled = true;
-        await saveSetting("model", { main: { provider: "ollama-local", model: b.dataset.model } });
-        olVeDaCai(el, b.dataset.model);
-      };
-    });
-    host.querySelectorAll(".ol-go").forEach((b) => {
-      b.onclick = async () => {
-        if (!confirm(t("ol.confirm_remove", { ten: b.dataset.model }))) return;
-        const fd = new FormData(); fd.append("model", b.dataset.model);
-        try { await fetch("/ollama-local/delete", { method: "POST", body: fd }); } catch (e) {}
-        olVeDaCai(el); olVeGoiY(el);
-      };
-    });
-  }
-
-  function olVeTimKiem(el) {
-    const host = el.querySelector("#olSearch");
-    if (!host) return;
-    const chip = (k, nhan) => '<button class="ol-fchip" data-cap="' + k + '" type="button">' + esc(nhan) + "</button>";
-    host.innerHTML = '<h3 class="ol-h">' + ic("search") + " " + esc(t("ol.find_title")) + "</h3>" +
-      '<div class="ol-row"><input class="ol-in ol-q" placeholder="' + esc(t("ol.find_ph")) + '"></div>' +
-      '<div class="ol-chips ol-filters">' + chip("", t("ol.cap_all")) + chip("tools", "tools") +
-        chip("thinking", "thinking") + chip("vision", "vision") + chip("embedding", "embedding") + "</div>" +
-      '<div class="ol-grid ol-kq"></div>';
-    const kq = host.querySelector(".ol-kq");
-    const o = host.querySelector(".ol-q");
-    let cap = "";
-    let timer = null;
-    const chay = async () => {
-      const p = new URLSearchParams({ q: o.value.trim(), capability: cap });
-      let d = {};
-      try { d = await (await fetch("/ollama-local/search?" + p)).json(); } catch (e) { return; }
-      const ds = d.models || [];
-      kq.innerHTML = ds.length ? ds.map(m => olTheModel(m)).join("")
-                               : '<div class="ol-empty-line">' + esc(t("ol.find_none")) + "</div>";
-      olNoiNutTai(kq, () => { olVeDaCai(el); chay(); });
-    };
-    o.oninput = () => { clearTimeout(timer); timer = setTimeout(chay, 300); };
-    host.querySelectorAll(".ol-fchip").forEach((b) => {
-      b.onclick = () => {
-        cap = b.dataset.cap;
-        host.querySelectorAll(".ol-fchip").forEach(x => x.classList.toggle("on", x === b));
-        chay();
-      };
-    });
-    host.querySelector('.ol-fchip[data-cap=""]').classList.add("on");
-    chay();
-  }
-
-  // Cards that hold a list of gateways (an address and a key each), used top to bottom. Owner 05/11/2026: "OpenAI
-  // Compatible" carries the advanced API keys (the seller lists its models itself), "Claude Compatible" is the
-  // Anthropic-compatible route. Two separate cards, two separate lists, several keys each.
-  const GW_CARDS = ["openai-compat", "anthropic-compat"];
-  const GW_TEXT = {
-    "openai-compat": { add: "models.adv_add_note", base: "models.oc_base_ph", key: "models.oc_key_ph", needKey: false },
-    "anthropic-compat": { add: "models.ac_add_note", base: "models.ac_base_ph", key: "models.ac_key_ph", needKey: true },
-  };
-  const isGw = (pid) => GW_CARDS.indexOf(pid) >= 0;
-
-  async function renderModelsCloudTab(el) {
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    const s = await freshSettings();
-    const m = s.model || {};
-    const providers = m.providers || [];
-    // Đã kết nối xếp LÊN ĐẦU, chưa kết nối dồn xuống dưới; trong mỗi nhóm giữ nguyên thứ tự
-    // gốc của PROVIDER_DEFS (sort có tiebreak theo chỉ số nên ổn định, không phụ thuộc engine).
-    // Phải hỏi /claude/status mới biết Claude Code có đăng nhập thật không: nó không có
-    // key_field nên server luôn trả configured=true, tin theo đó là Claude chưa đăng nhập vẫn
-    // nằm chễm chệ trên cùng.
-    //
-    // NHƯNG PHẢI CÓ TRẦN CHỜ (chủ repo báo 06/09: trang Models đứng ở "Đang tải..." rất lâu).
-    // Lượt gọi này CHẶN nét vẽ đầu tiên, mà trước đây nó trần trụi không timeout - trong khi
-    // `freshSettings()` ngay trên đã có AbortController 6 giây từ lâu, kèm đúng chú thích
-    // "nếu /settings chậm/treo thì KHÔNG để panel kẹt Đang tải... mãi". Cùng một bài học,
-    // chỗ này chưa học. Phía server `/claude/status` đẻ một tiến trình Node và bản nhớ của nó
-    // nằm trong RAM nên NGUỘI SẠCH sau mỗi lần cập nhật, nên lần mở đầu tiên sau update chắc
-    // chắn phải chờ tiến trình. Và `catch` không cứu được: fetch treo thì không hề reject.
-    //
-    // 2,5 giây: đường ấm khoảng 3ms, đường nguội khoảng 750ms, nên trần này không cắt vào ca
-    // thật nào. Quá hạn thì coi như chưa đăng nhập và VẼ TIẾP - thẻ có thể xếp thấp hơn thực
-    // tế trong chốc lát, còn hơn để cả trang trắng. `refreshClaudeCard` ngay dưới vẫn hỏi lại
-    // bất đồng bộ và ghi đúng trạng thái lên thẻ.
-    let claudeSt = null;
-    try {
-      const ac = new AbortController();
-      const hen = setTimeout(() => ac.abort(), 2500);
-      try { claudeSt = await (await fetch("/claude/status", { signal: ac.signal })).json(); }
-      finally { clearTimeout(hen); }
-    } catch (e) {}
-    const claudeOn = !!(claudeSt && claudeSt.connected);
-    // kind "cli" nay có ba bộ não (Claude Code, Grok Build, Antigravity). Chỉ Claude mới phải
-    // hỏi /claude/status; hai cái kia đã có `configured` thật từ server (đọc file đăng nhập).
-    const provOn = (p) => (p.id === "anthropic-cli" ? claudeOn : !!p.configured);
-    const provList = providers.map((p, i) => ({ p, i }))
-      .sort((a, b) => (provOn(b.p) - provOn(a.p)) || (a.i - b.i))
-      .map(x => x.p);
-    // 0.351.0 (docs/dev/2026-10-model-routing-spec.md 2.1-2.4): the page draws the usage order the server keeps.
-    // Only signed-in cards stand in it; the others wait behind "Connect another provider". The server counts Claude
-    // Code as signed in whenever the binary exists, so a definite "not signed in" from /claude/status moves it out
-    // (a timeout or an unknown answer keeps it where the server put it).
-    const R = m.routing || {};
-    MODEL_DEFAULTS = R.defaults || {};
-    const pById = (id) => providers.find(p => p.id === id);
-    const claudeP = pById("anthropic-cli") || {};
-    const claudeOut = !!(claudeSt && !claudeSt.connected && !claudeSt.unknown && !claudeSt.cli_missing
-      && !(claudeP.auth_mode === "api_key" && claudeP.auth_api_key_set));
-    const order = (R.order || []).filter(id => pById(id) && !(id === "anthropic-cli" && claudeOut));
-    const connList = order.map(pById);
-    const offList = provList.filter(p => order.indexOf(p.id) < 0);
-    const prof = (id) => (R.profiles || {})[id] || { model: "", reasoning: "off" };
-    const multiKey = R.multi_key || [];
-    const accts = m.accounts || {};
-    ACCT_NAMES = {};
-    ACCT_ITEMS = {};
-    ACCT_KEYED = { "anthropic-cli": claudeP.auth_mode === "api_key" };
-    PLAN_CLI.forEach(pid => {
-      const l = accts[pid] || [];
-      ACCT_ITEMS[pid] = l;
-      const a = l.find(x => x.main || x.id === "main");
-      if (a && a.label) ACCT_NAMES[pid] = a.label;
-    });
-    const bgCfg = R.background || { provider: "anthropic-cli", model: "", reasoning: "off" };
-    const bgP = pById(bgCfg.provider) || {};
-    const bgUse = R.bg_in_use || null;
-    const ui = el._ordUi || (el._ordUi = { showOff: false, set: false });
-    // First visit with nothing signed in (owner, 2026-10-29): the connect list comes first and open. Once the owner
-    // folds or opens it, that choice wins.
-    const showOff = ui.set ? ui.showOff : !connList.length;
-
-    const KEYFIELD = { "openrouter": "openrouter_key", "anthropic-api": "anthropic_api_key", "openai": "openai_api_key", "gemini": "gemini_api_key", "groq": "groq_api_key", "deepseek": "deepseek_api_key", "ollama": "ollama_key", "openai-compat": "openai_compat_key", "anthropic-compat": "anthropic_compat_key" };
-    // ---- Usage order cards (0.351.0). `ord` = {idx} for a card in the order, null for a card still to connect. ----
-    const effName = (v) => t((window.JavisEffortSlider && window.JavisEffortSlider.LABEL_KEY[v]) || "eff.off");
-    const FAST_BOLT = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6l1-8z"/></svg>';
-    const ORD_GRIP = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="9" cy="6" r="1.7"/><circle cx="15" cy="6" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18" r="1.7"/><circle cx="15" cy="18" r="1.7"/></svg>';
-    const ORD_SWAP = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4v16M7 4L3.5 7.5M7 4l3.5 3.5M17 20V4M17 20l-3.5-3.5M17 20l3.5-3.5"/></svg>';
-    const chatLive = (p, ord) => !!ord && ord.idx > 0 && R.chat_in_use === p.id;
-    const ordGrip = (p, ord) => ord && connList.length > 1
-      ? `<button type="button" class="ord-grip" aria-label="${esc(t("models.ord_drag", { ten: p.label }))}">${ORD_GRIP}</button>` : "";
-    // Owner 05/11/2026 (approved design docs/design/models-page-redesign.html): the badges stand at the end of the
-    // chip row on every screen, so the head keeps the name and status whole: MAIN or Fallback N, IN USE when chat
-    // runs on a fallback right now, BACKGROUND on the card background work is set to.
-    const isBg = (p) => bgCfg.provider === p.id;
-    const ordBadges = (p, ord) => !ord ? "" : `<div class="ord-badges-m">${ord.idx === 0
-      ? `<span class="prov-badge">${ic("star")}MAIN</span>`
-      : `<span class="ord-pos">${esc(t("models.ord_backup", { n: ord.idx }))}</span>`}${chatLive(p, ord)
-      ? `<span class="prov-badge ord-live">${ic("zap")}${esc(t("models.ord_live"))}</span>` : ""}${isBg(p)
-      ? `<span class="prov-badge ord-bgb">${ic("workflow")}${esc(t("models.badge_bg"))}</span>` : ""}</div>`;
-    // Fast mode is one setting for the whole app (the composer's bolt); a chip shows the bolt while it is on and the
-    // card's model supports it, same rule as the composer (JavisModelBar.fastNote).
-    const fastOk = (pid, model) => !!(window.JavisModelBar && window.JavisModelBar.fastNote
-      && window.JavisModelBar.fastNote(pid, model).supported);
-    const effChip = (pid, level) => {
-      const model = pid === "__bg" ? bgCfg.model : prof(pid).model;
-      const prov = pid === "__bg" ? bgCfg.provider : pid;
-      return `<button type="button" class="cp-eff ord-echip" data-ordpop="eff" aria-expanded="false" title="${esc(t("eff.head"))}"><span class="ord-etxt">${esc(effName(level))}</span><span class="cp-eff-fast ord-fast" data-ok="${fastOk(prov, model) ? 1 : 0}"${m.fast === true && fastOk(prov, model) ? "" : " hidden"}>${FAST_BOLT}</span><span class="mb-caret">▾</span></button>`;
-    };
-    const ordChips = (p, ord) => {
-      if (!ord) return "";
-      const pr = prof(p.id);
-      return `<div class="ord-chips" data-p="${esc(p.id)}">
-          <button type="button" class="mb-chip ord-mchip" data-ordpop="model" aria-expanded="false" title="${esc(t("models.change_model"))}">${ic("cpu")}<span class="ord-mtxt">${esc(pr.model || defName(p.id))}</span>${ic("chevron-up", { cls: "ord-up" })}</button>
-          ${effChip(p.id, pr.reasoning)}
-          ${ordBadges(p, ord)}
-        </div>`;
-    };
-    // Owner 05/11/2026, "the Tasks page style, more buttons, pull-up sheets"): every card in the order has a
-    // ⋯ button that opens one sheet with all it can do (model, effort, make MAIN, move, add, check, disconnect).
-    const cardMenuBtn = (p, ord) => ord
-      ? `<button type="button" class="ord-ib ord-cmenu" data-cmenu="${esc(p.id)}" aria-haspopup="dialog" aria-label="${esc(t("models.card_menu", { ten: p.label }))}">${ic("ellipsis")}</button>` : "";
-    // A card the router skips because a quota refusal marked it: say so and until when, with "Use again now". Before,
-    // the page only showed the next card as "in use" and the owner could not tell why MAIN was passed over.
-    const limitedAt = R.limited || {};
-    const limitLine = (p, ord) => {
-      const u = ord && limitedAt[p.id];
-      if (!u) return "";
-      const gio = new Date(u * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
-      return `<div class="ord-limit">${WARN_ICON} <span>${esc(t("models.limited_until", { gio }))}</span>
-          <button type="button" class="gcard-btn ghost" data-retry="${esc(p.id)}">${esc(t("models.retry_now"))}</button></div>`;
-    };
-    const cardOpen = (p, ord) => `<div class="prov-card${(ord ? ord.idx === 0 : p.is_main) ? " main" : ""}${ord ? " ord-card" : ""}${chatLive(p, ord) ? " ord-inuse" : ""}"${ord ? ` data-dnd="prov" data-p="${esc(p.id)}"` : ` data-offp="${esc(p.id)}"`}>`;
-    // The account a provider runs on now: the first one switched on and not resting (model_routing.active_account).
-    const nowS = Date.now() / 1000;
-    const acctReady = (a) => a.enabled && !(a.resting_until > nowS);
-    const ST_IC = { ready: "circle-check", rest: "clock", off: "pause" };
-    const acctList = (p) => {
-      const list = accts[p.id] || [];
-      const n = list.length;
-      const cur = list.find(acctReady);
-      const useChat = R.chat_in_use === p.id, useBg = !!bgUse && bgUse.provider === p.id;
-      const rows = list.map((a, i) => {
-        const isCur = !!cur && cur.id === a.id;
-        const st = !a.enabled ? t("models.acct_off") : a.resting_until > nowS
-          ? t("models.acct_rest", { gio: new Date(a.resting_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
-          : t("models.acct_ready");
-        const cls = !a.enabled ? "off" : a.resting_until > nowS ? "rest" : "ready";
-        const pills = (isCur && useChat ? `<span class="ord-pill chat">${esc(t("models.acct_chat"))}</span>` : "")
-          + (isCur && useBg ? `<span class="ord-pill bg">${esc(t("models.acct_bg"))}</span>` : "");
-        return `<li class="ord-acct${a.enabled ? "" : " off"}${isCur && useChat ? " inuse" : isCur && useBg ? " inuse-bg" : ""}" data-dnd="acct:${esc(p.id)}" data-id="${esc(a.id)}">
-            <span class="ord-ai">${ic("key-round")}</span>
-            <span class="ord-atxt"><span class="ord-aname">${esc(a.label)}</span>
-              <span class="ord-ast ${cls}">${ic(ST_IC[cls])}${a.key ? esc(a.key) + " · " : ""}${esc(st)}</span>${pills}</span>
-            <span class="ord-actl">
-              <button type="button" class="ord-ib" data-acct-menu="1" aria-haspopup="dialog" aria-label="${esc(t("models.acct_menu", { ten: a.label }))}">${ic("ellipsis")}</button>
-            </span>
-          </li>`;
-      }).join("");
-      return `<ol class="ord-accts" data-p="${esc(p.id)}">${rows}</ol>`;
-    };
-    const multiPlan = R.multi_plan || [];
-    const planReady = (a) => a.enabled && a.signed_in && !(a.resting_until > nowS);
-    const ordStatus = (p) => {
-      if (multiPlan.indexOf(p.id) >= 0) {
-        const pl = accts[p.id] || [];
-        return pl.length > 1 ? " · " + t("models.pacct_keys", { ok: pl.filter(planReady).length, n: pl.length }) : "";
-      }
-      if (multiKey.indexOf(p.id) < 0) return "";
-      const list = accts[p.id] || [];
-      return " · " + t("models.ord_keys", { ok: list.filter(acctReady).length, n: list.length });
-    };
-
-    // ---- 0.353.0: several accounts on a plan card (ChatGPT, Grok, Claude Code). Account 1 is the login above. ----
-    const planAccts = (p, ord) => {
-      if (!ord || multiPlan.indexOf(p.id) < 0) return "";
-      if (p.id === "anthropic-cli" && p.auth_mode === "api_key") return "";   // Claude on an API key: no plan accounts
-      const list = accts[p.id] || [];
-      const n = list.length;
-      const cur = list.find(planReady);
-      const useChat = R.chat_in_use === p.id, useBg = !!bgUse && bgUse.provider === p.id;
-      const rows = n < 2 ? "" : list.map((a, i) => {
-        const isCur = !!cur && cur.id === a.id;
-        const name = a.label || (a.main ? t("models.pacct_main") : t("models.pacct_n", { n: i + 1 }));
-        // A Claude account on a long-lived token (2026-11-22) also shows when the token ends (Anthropic gives a year).
-        const tokEnd = a.signed_in && a.token_expires_at
-          ? " · " + (a.token_expired ? t("models.tok_expired")
-            : t("models.tok_until", { ngay: new Date(a.token_expires_at * 1000).toLocaleDateString(LOC(), { dateStyle: "medium" }),
-                                      n: Math.max(0, a.token_days_left || 0) }))
-          : "";
-        const st = (!a.enabled ? t("models.acct_off") : !a.signed_in ? t("models.pacct_out") : a.resting_until > nowS
-          ? t("models.acct_rest", { gio: new Date(a.resting_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
-          : t("models.pacct_ok")) + tokEnd;
-        const cls = !a.enabled ? "off" : !a.signed_in ? "off" : a.resting_until > nowS ? "rest" : "ready";
-        const pills = (isCur && useChat ? `<span class="ord-pill chat">${esc(t("models.acct_chat"))}</span>` : "")
-          + (isCur && useBg ? `<span class="ord-pill bg">${esc(t("models.acct_bg"))}</span>` : "");
-        return `<li class="ord-acct${a.enabled ? "" : " off"}${isCur && useChat ? " inuse" : isCur && useBg ? " inuse-bg" : ""}" data-dnd="pacct:${esc(p.id)}" data-id="${esc(a.id)}">
-            <span class="ord-ai">${ic("user")}</span>
-            <span class="ord-atxt"><span class="ord-aname">${esc(name)}</span>
-              <span class="ord-ast ${cls}">${ic(ST_IC[cls])}${esc(st)}</span>${pills}</span>
-            <span class="ord-actl">
-              <button type="button" class="ord-ib" data-acct-menu="1" aria-haspopup="dialog" aria-label="${esc(t("models.acct_menu", { ten: name }))}">${ic("ellipsis")}</button>
-            </span>
-          </li>`;
-      }).join("");
-      // Adding an account happens in a pull-up sheet (bindOrderCards); the card lists the accounts once there are two.
-      return n > 1 ? `<div class="ord-pacct" data-p="${esc(p.id)}">
-          <div class="prov-auth-title">${esc(t("models.pacct_h"))}${infoBtn()}</div>${infoBody(esc(t("models.pacct_note")))}
-          <ol class="ord-accts">${rows}</ol>
-        </div>` : "";
-    };
-
-    // withInfo: an (i) after the name; the card puts infoBody(...) right after this head.
-    // The provider's own logo in a tile, with a dot for its state: green signed in, amber resting, grey otherwise
-    // (owner 05/11/2026: "the cards need the providers' real logos"). Advanced API key holds keys of many sellers,
-    // so it shows a key.
-    const logoTile = (p, on) => {
-      const L = window.JavisProviderLogos, svg = L ? L.svg(p.id) : "";
-      return `<span class="prov-logo${svg ? "" : " ic-tile"}">${svg || ic("key-round")}<span class="prov-dot${limitedAt[p.id] ? " rest" : on ? " on" : ""}"></span></span>`;
-    };
-    // The small tag after the name says what pays for the card: the plan, or an API key.
-    const PLAN_TAG = { "openai-oauth": "models.tag_chatgpt", "grok-cli": "models.tag_xai", "antigravity-cli": "models.tag_google",
-                       "anthropic-cli": "models.tag_claude" };
-    const kindTag = (p) => {
-      if (p.id === "anthropic-cli" && p.auth_mode === "api_key") return t("models.tag_api");
-      if (PLAN_TAG[p.id]) return p.plan ? t("models.tag_plan", { goi: p.plan }) : t(PLAN_TAG[p.id]);
-      if (isGw(p.id)) return t("models.tag_keys", { n: (accts[p.id] || []).length || (p.configured ? 1 : 0) });
-      return t(p.id === "ollama-local" ? "models.tag_addr" : "models.tag_api");
-    };
-    // The button row under a card in the order, in the Tasks page's style: what the owner does most, with an icon
-    // each, Disconnect last and in red. `o.check` is the attribute of the card's own check handler, `o.add` "plan"
-    // (sign in another account) or "key" (another API key).
-    const ordActs = (p, ord, o) => {
-      if (!ord) return "";
-      o = o || {};
-      const canDisc = !(p.id === "anthropic-cli" && p.auth_mode === "api_key");
-      return `<div class="ord-acts">
-          ${isBg(p) ? "" : `<button type="button" class="ord-act" data-setbg="${esc(p.id)}">${ic("workflow")}<span>${esc(t("models.use_bg"))}</span></button>`}
-          ${o.check ? `<button type="button" class="ord-act" ${o.check}="1">${ic("refresh-cw")}<span>${esc(t("models.check_short"))}</span></button>` : ""}
-          ${o.add === "plan" ? `<button type="button" class="ord-act" data-addacc="${esc(p.id)}">${ic("user-plus")}<span>${esc(t("models.pacct_add"))}</span></button>` : ""}
-          ${o.add === "key" ? `<button type="button" class="ord-act" data-addkey="${esc(p.id)}">${ic("plus")}<span>${esc(t("models.acct_add"))}</span></button>` : ""}
-          ${canDisc ? `<button type="button" class="ord-act danger" data-disccard="${esc(p.id)}">${ic("log-out")}<span>${esc(t("models.disconnect"))}</span></button>` : ""}
-        </div>`;
-    };
-    const statusIc = (p, on) => limitedAt[p.id] ? ic("clock") : on ? ic("circle-check") : "";
-    const provHead = (p, on, kindLabel, statusText, withInfo, ord) => `
-        <div class="prov-head${ord ? " ord-head" : ""}">
-          ${ordGrip(p, ord)}
-          ${logoTile(p, on)}
-          <div class="prov-info">
-            <div class="prov-name">${esc(p.label)} <span class="prov-kind">${esc(kindTag(p))}</span>${withInfo ? infoBtn() : ""}</div>
-            <div class="prov-status ${limitedAt[p.id] && ord ? "rest" : on ? "on" : ""}">${statusIc(p, on)}<span>${statusIc(p, on) ? String(statusText).replace(/^●\s*/, "") : statusText}${ord ? esc(ordStatus(p)) : ""}</span></div>
-          </div>
-          ${cardMenuBtn(p, ord)}
-        </div>${ordChips(p, ord)}${limitLine(p, ord)}`;
-    // CLI chưa có trên máy (thẻ agy và grok). Bản Docker tự cài hai CLI này lúc khởi động (0.85.1),
-    // nên trong lúc nó đang cài thì nói đúng như vậy, đừng đưa một dòng lệnh cho người cài qua
-    // Hostinger không có chỗ nào để gõ. `tu_cai` rỗng = máy không tự cài (bản cài tay): giữ lệnh như cũ.
-    const cliSetup = (p, ten) => {
-      if (p.cli_found) return "";
-      if (p.tu_cai === "installing") {
-        return `<div class="prov-steps"><div>${ic("loader", { cls: "ic-spin" })} ${esc(t("models.cli_auto_installing", { ten }))}</div></div>`;
-      }
-      const head = p.tu_cai === "failed" ? t("models.cli_auto_failed", { ten }) : t("models.cli_install");
-      return `<div class="prov-steps"><div>${esc(head)}<br><code>${esc(p.cai_lenh || "")}</code></div></div>`;
-    };
-    const provCard = (p, ord) => {
-      const on = p.configured;
-      // Máy thiếu binary CLI thì nói TẠI ĐÂY, đừng để user đăng nhập xanh rồi vào chat mới
-      // vỡ (báo cáo 16/08: người mới cài "kết nối được nhưng không sử dụng được").
-      // cli_found === false mới cảnh báo - undefined nghĩa là thẻ không thuộc diện kiểm.
-      // One install box, with only the path that fits this machine (Docker or manual). The old
-      // single line listed both paths, and told a Claude Code card that "sign-in is done" while
-      // it had never signed in: that card always reports configured, so `on` proves nothing there.
-      const cliWarn = (ten) => {
-        if (p.cli_found !== false) return "";
-        const signedIn = on && p.kind === "oauth";
-        // "Sign in" means nothing to a Claude card that runs on an API key.
-        const firstKey = signedIn ? "models.cliw_on"
-          : (p.auth_mode === "api_key" ? "models.cliw_off_key" : "models.cliw_off");
-        const how = p.docker
-          ? `<div>${esc(t("models.cliw_docker"))}</div>`
-          : `<div>${esc(t("models.cliw_manual"))}</div>
-             <div class="prov-cmd"><code>${esc(p.cai_lenh || "")}</code></div>
-             <div>${esc(t(p.kind === "cli" ? "models.cliw_after" : "models.cliw_after_plain"))}</div>
-             <details class="prov-help"><summary>${esc(t("models.cliw_help_q"))}</summary>
-               <div>${esc(t("models.cliw_help", { env: p.cli_env || "" }))}</div></details>`;
-        return `<div class="prov-note warn" id="cliWarn-${ten}">
-            <div>${WARN_ICON} <b>${esc(t("models.cli_missing"))} <code>${ten}</code></b></div>
-            <div>${esc(t(firstKey))}</div>
-            ${how}
-          </div>`;
-      };
-      if (p.kind === "oauth") {
-        const st = on
-          ? t("models.st_connected") + esc(acctLine(p.id, [p.plan])) + " · " + p.models.length + " model"
-          : t("models.st_not_connected") + " · " + p.models.length + " model";
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "Device code", st, false, ord)}
-          ${cliWarn("codex")}
-          ${on ? planAccts(p, ord) : ""}
-          ${ordActs(p, ord, { add: on && ord && multiPlan.indexOf(p.id) >= 0 ? "plan" : "" })}
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${on && ord ? "" : on
-              ? `<button class="gcard-btn ghost" data-oauth-disc="1">${esc(t("models.disconnect"))}</button>`
-              : `${acctNameField(p.id)}<button class="gcard-btn" data-oauth-login="1">${esc(t("models.login_gpt"))}</button>
-                 <button class="gcard-btn ghost" data-oauth-browser="1">${esc(t("models.via_browser"))}</button>`}
-            <span id="oauthMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:220px"></span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "grok-cli") {
-        // Bộ não thứ 11. Đây là thẻ CLI DUY NHẤT có nút "Đăng nhập" thật sự bấm được trên VPS:
-        // `grok login --device-auth` in ra một link và một mã rồi tự đứng hỏi máy chủ, nên
-        // Javis chỉ cần bóc link + mã đưa lên đây, không phải giả lập terminal như bản `agy`
-        // 0.30-0.32.1 từng thử (và tắc trên Windows vì không có pseudo-terminal).
-        const dn = p.dang_nhap || {};
-        const st = on
-          ? t("models.st_logged_in") + esc(acctLine(p.id, [p.account, p.plan])) + " · " + p.models.length + " model"
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "Grok Build CLI" }));
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "MCP/skill", st, true, ord)}
-          ${infoBody(esc(t("models.grok_note")))}
-          ${cliSetup(p, "Grok Build")}
-          <div id="grokBox" class="prov-steps" style="display:none"></div>
-          ${on ? planAccts(p, ord) : ""}
-          ${ordActs(p, ord, { check: "data-grokcheck", add: on && multiPlan.indexOf(p.id) >= 0 ? "plan" : "" })}
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${on && ord ? "" : on
-              ? `<button class="gcard-btn ghost" data-grokcheck="1">${esc(t("qs.recheck"))}</button>
-                 <button class="gcard-btn ghost" data-grokdisc="1">${esc(t("models.disconnect"))}</button>`
-              : `${acctNameField(p.id)}<button class="gcard-btn" data-groklogin="1">${esc(t("auth.submit"))}</button>
-                 <button class="gcard-btn ghost" data-grokcheck="1">${esc(t("qs.recheck"))}</button>`}
-            <span id="grokMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:200px">${on ? "" : esc(p.auth_error || "")}</span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "antigravity-cli") {
-        // Bộ não thứ 10. Không có nút "Đăng nhập" ở đây và đó là quyết định có lý do: đăng nhập
-        // của `agy` là một giao diện bàn phím trong terminal, token thì nằm trong keyring hệ
-        // điều hành chứ không phải file. Bản 0.30-0.32.1 có thử lái luồng đó qua một terminal
-        // giả - chạy được trên Linux nhưng trên trang hiện ra một ô terminal bấm không ăn, còn
-        // Windows không có pseudo-terminal nên luôn tắc. Người dùng `agy` vốn là dân code, gõ
-        // một lệnh nhanh hơn hẳn. Nên thẻ này chỉ đưa đúng lệnh cần gõ.
-        // Owner 05/11/2026: the card has Disconnect too. The keyring stays out of reach, so the server runs the
-        // CLI's own sign-out when it has one and otherwise switches the card off in Javis; "Connect again" undoes it.
-        const dn = p.dang_nhap || {};
-        const off = !!p.javis_off;
-        const st = on
-          ? t("models.st_logged_in") + esc(acctNameTag(p.id)) + (p.auth_method ? " · " + esc(p.auth_method) : "")
-            + " · " + p.models.length + " model"
-          : off ? t("models.agy_off")
-          : (p.cli_found ? t("models.st_cli_no_login") : t("models.st_no_cli", { ten: "Antigravity CLI" }));
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "MCP/skill", st, true, ord)}
-          ${infoBody(esc(t("models.agy_note")))}
-          ${cliSetup(p, "Antigravity CLI")}
-          ${on || off ? "" : `<div class="prov-steps">
-            <div><b>${esc(t("models.agy_login"))}</b> <code>${esc(dn.dang_nhap || "agy")}</code>${dn.ghi_chu || dn.cuu_ho ? infoBtn() : ""}</div>
-            ${dn.ghi_chu || dn.cuu_ho ? infoBody(esc(dn.ghi_chu || "") + (dn.cuu_ho ? `<div>${esc(dn.cuu_ho)}</div>` : "")) : ""}
-            <div>${esc(t("models.agy_done"))}</div>
-          </div>`}
-          ${off ? `<div class="ord-offnote">${ic("info")}<span>${esc(t("models.agy_off_note"))}</span></div>` : ""}
-          ${on ? planAccts(p, ord) : ""}
-          ${ordActs(p, ord, { check: "data-agycheck", add: on && multiPlan.indexOf(p.id) >= 0 ? "plan" : "" })}
-          <div class="prov-action" style="flex-wrap:wrap">
-            ${off
-              ? `<button class="gcard-btn" data-agyon="1">${ic("plug-zap")} ${esc(t("models.reconnect"))}</button>`
-              : on && ord ? "" : `${on ? "" : acctNameField(p.id)}<button class="gcard-btn ghost" data-agycheck="1">${esc(t("qs.recheck"))}</button>
-                 ${on ? `<button class="gcard-btn ghost" data-agydisc="1">${esc(t("models.disconnect"))}</button>` : ""}`}
-            <span id="agyMsg" class="gcard-meta" style="margin-left:10px;flex:1;min-width:200px">${on || off ? "" : esc(p.auth_error || "")}</span>
-          </div>
-        </div>`;
-      }
-      if (p.kind === "cli") {   // Claude Code - trạng thái + login/logout nạp động qua /claude/status
-        // Ô chọn nguồn xác thực. Cả hai lựa chọn giữ NGUYÊN năng lực (Bash, WebFetch, MCP, nối
-        // phiên cũ); khác nhau ở chỗ ai trả tiền và ai chịu rủi ro. Javis cố ý không tắt cứng
-        // đường subscription - chủ máy tự cân, nhưng phải cân khi đã BIẾT, nên có cảnh báo.
-        // Owner 22/11/2026: one way in. Connecting gets a long-lived (1-year) token with a link and a code, the same
-        // steps the old sign-in took, and it is never signed out midway; an Anthropic API key has its own card
-        // ("Anthropic (API)"). The buttons are drawn by refreshClaudeCard once /claude/status answers. A machine still
-        // set to the API key here keeps that choice, checked, so it knows what runs and can move off it.
-        const byKey = p.auth_mode === "api_key";
-        return `${cardOpen(p, ord)}
-          <div class="prov-head${ord ? " ord-head" : ""}">
-            ${ordGrip(p, ord)}
-            ${logoTile(p, p.cli_found !== false)}
-            <div class="prov-info">
-              <div class="prov-name">${esc(p.label)} <span class="prov-kind">${esc(kindTag(p))}</span></div>
-              <div class="prov-status" id="cliStatus">${esc(p.cli_found === false
-                ? t("models.st_no_cli", { ten: "Claude Code" }) : t("models.checking"))}</div>
-            </div>
-            ${cardMenuBtn(p, ord)}
-          </div>${ordChips(p, ord)}${limitLine(p, ord)}
-          ${cliWarn("claude")}
-          <div id="cliAction"></div>
-          <div class="prov-note" id="cliUpd"></div>
-          ${byKey ? `<div class="prov-auth">
-            <div class="prov-auth-title">${esc(t("models.auth_title"))}${infoBtn()}</div>
-            ${infoBody(`<div class="prov-auth-note"><b>${esc(t("models.auth_key"))}</b> ${esc(t("models.auth_key_d"))}</div>
-              <div class="prov-auth-note">${esc(t("models.auth_key_gone"))}</div>`)}
-            <label class="prov-auth-opt"><input type="radio" name="claudeAuth" value="subscription">
-              <span><b>${esc(t("models.auth_sub"))}</b> ${esc(t("models.auth_sub_d"))}</span></label>
-            <label class="prov-auth-opt"><input type="radio" name="claudeAuth" value="api_key" checked>
-              <span><b>${esc(t("models.auth_key"))}</b>
-              ${p.auth_api_key_set ? "" : ` <i>${esc(t("models.auth_key_none"))}</i>`}</span></label>
-          </div>` : p.auth_warning ? `<div class="prov-auth">
-            <div class="prov-auth-warn">${WARN_ICON} ${esc(t("models.auth_warn_short"))}${infoBtn()}</div>
-            ${infoBody(`<div class="prov-auth-warn">${WARN_ICON} ${esc(p.auth_warning)}</div>`)}
-          </div>` : ""}
-          ${planAccts(p, ord)}
-          ${ordActs(p, ord, { check: "data-cccheck", add: ord && multiPlan.indexOf(p.id) >= 0 && !byKey ? "plan" : "" })}
-        </div>`;
-      }
-      const masked = (m[KEYFIELD[p.id]] || "").slice(-4);
-      // A gateway card in the order (owner 05/11/2026): its gateways as a list like the keys of an API card, each
-      // with its own address; ⋯ edits one, "Add key" opens the form in a sheet.
-      if (ord && isGw(p.id)) {
-        const gws = accts[p.id] || [];
-        const ready = gws.filter(g => g.enabled && !(g.resting_until > nowS));
-        const rows = gws.map((g) => {
-          const cls = !g.enabled ? "off" : g.resting_until > nowS ? "rest" : "ready";
-          const st = cls === "off" ? t("models.acct_off") : cls === "rest"
-            ? t("models.acct_rest", { gio: new Date(g.resting_until * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) })
-            : t("models.acct_ready");
-          const live = !!ready[0] && ready[0].id === g.id && R.chat_in_use === p.id;
-          return `<li class="ord-acct${g.enabled ? "" : " off"}${live ? " inuse" : ""}" data-dnd="adv:${esc(p.id)}" data-id="${esc(g.id)}">
-              <span class="ord-ai">${ic("key-round")}</span>
-              <span class="ord-atxt"><span class="ord-aname">${esc(g.label)}</span>
-                <span class="ord-ast ${cls}">${ic(ST_IC[cls])}${esc(g.host)}${g.key ? " · " + esc(g.key) : ""} · ${esc(st)}</span></span>
-              <span class="ord-actl"><button type="button" class="ord-ib" data-adv-menu="1" aria-haspopup="dialog" aria-label="${esc(t("models.acct_menu", { ten: g.label }))}">${ic("ellipsis")}</button></span>
-            </li>`;
-        }).join("");
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "", esc(t("models.adv_status", { ok: ready.length, n: gws.length })), true, ord)}
-          ${infoBody(esc(t("models.adv_note")))}
-          <ol class="ord-accts" data-p="${esc(p.id)}">${rows}</ol>
-          ${ordActs(p, ord, { add: "key" })}
-        </div>`;
-      }
-      if (p.id === "openai-compat") {
-        // OpenAI Compatible, the advanced API keys (owner 05/11/2026): any seller speaking the OpenAI API (NVIDIA Build, Kimi, OpenRouter
-        // clones, LiteLLM, vLLM...). The key may be blank for a server that needs none; the model list comes from the
-        // seller, and the model box opens only for a seller that lists none.
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "MCP Javis", (on ? t("models.st_connected") : t("models.st_not_connected")) + " · " + p.models.length + " model", true, ord)}
-          ${infoBody(esc(t("models.oc_note")))}
-          <div class="prov-action" style="flex-wrap:wrap">
-            <input class="js-input" id="ocLabel" spellcheck="false" style="flex:1 1 100%" placeholder="${esc(t("models.adv_label_ph"))}">
-            <input class="js-input" id="ocBase" inputmode="url" spellcheck="false" style="flex:1 1 100%" value="${esc(m.openai_compat_base || "")}" placeholder="${esc(t("models.oc_base_ph"))}">
-            <input class="js-input" id="ocModels" spellcheck="false" autocomplete="off" style="flex:1 1 100%;display:none" placeholder="${esc(t("models.adv_models_ph"))}">
-            <input class="js-input" id="ocKey" type="password" style="flex:1" placeholder="${on && masked ? esc(t("models.key_change_ph", { duoi: masked })) : esc(t("models.oc_key_ph"))}">
-            <button class="gcard-btn" id="ocSave">${on ? esc(t("common.save")) : esc(t("models.connect"))}</button>
-            ${on ? `<button class="gcard-btn ghost" data-disc="${p.id}">${esc(t("models.disconnect"))}</button>` : ""}
-            <span id="ocMsg" class="gcard-meta" style="flex:1 1 100%"></span>
-          </div>
-        </div>`;
-      }
-      if (p.id === "anthropic-compat") {
-        // 0.254.0: a gateway speaking the Anthropic Messages API. Most of them list no models, so
-        // the card also takes the model names the seller gave (comma separated).
-        const typed = (m.anthropic_compat_models || []).join(", ");
-        return `${cardOpen(p, ord)}
-          ${provHead(p, on, "MCP Javis", (on ? t("models.st_connected") : t("models.st_not_connected")) + " · " + p.models.length + " model", true, ord)}
-          ${infoBody(esc(t("models.ac_note")))}
-          <div class="prov-action" style="flex-wrap:wrap">
-            <input class="js-input" id="acLabel" spellcheck="false" style="flex:1 1 100%" placeholder="${esc(t("models.adv_label_ph"))}">
-            <input class="js-input" id="acBase" inputmode="url" spellcheck="false" style="flex:1 1 100%" value="${esc(m.anthropic_compat_base || "")}" placeholder="${esc(t("models.ac_base_ph"))}">
-            <input class="js-input" id="acModels" list="acModelSug" spellcheck="false" autocomplete="off" style="flex:1 1 100%${typed ? "" : ";display:none"}" value="${esc(typed)}" placeholder="${esc(t("models.ac_models_ph"))}">
-            <datalist id="acModelSug"></datalist>
-            <input class="js-input" id="acKey" type="password" style="flex:1" placeholder="${on && masked ? esc(t("models.key_change_ph", { duoi: masked })) : esc(t("models.ac_key_ph"))}">
-            <button class="gcard-btn" id="acSave">${on ? esc(t("common.save")) : esc(t("models.connect"))}</button>
-            ${on ? `<button class="gcard-btn ghost" data-disc="${p.id}">${esc(t("models.disconnect"))}</button>` : ""}
-            <span id="acMsg" class="gcard-meta" style="flex:1 1 100%"></span>
-          </div>
-        </div>`;
-      }
-      return `${cardOpen(p, ord)}
-        ${provHead(p, on, p.kind === "cli" ? "MCP/skill" : "MCP Javis", (on ? t("models.st_connected") : t("models.st_not_connected")) + " · " + p.models.length + " model", false, ord)}
-        ${ord && multiKey.indexOf(p.id) >= 0 ? acctList(p) : p.needs_key
-          ? `<div class="prov-action">${!on && multiKey.indexOf(p.id) >= 0 ? acctNameField(p.id) : ""}<input class="js-input" id="pk-${p.id}" type="password" placeholder="${on ? esc(t("models.key_change_ph", { duoi: masked })) : esc(t("models.key_ph"))}"><button class="gcard-btn" data-pk="${p.id}">${on ? esc(t("models.key_change")) : esc(t("models.connect"))}</button>${on && !ord ? `<button class="gcard-btn ghost" data-disc="${p.id}">${esc(t("models.disconnect"))}</button>` : ""}</div>`
-          : `<div class="prov-note">${esc(t("models.no_key_note"))}</div>`}
-        ${ordActs(p, ord, { add: ord && multiKey.indexOf(p.id) >= 0 ? "key" : "" })}
-      </div>`;
-    };
-
-    const swapRow = (i) => `<div class="ord-swap-row"><button type="button" class="ord-swap" data-swap="${i}" aria-label="${esc(t("models.ord_swap_aria", { a: connList[i - 1].label, b: connList[i].label }))}">${ORD_SWAP} ${esc(t("models.ord_swap"))}</button></div>`;
-    const bgName = bgCfg.model || defName(bgCfg.provider);
-    // Automatic (10/11/2026): Javis picks two models of MAIN's provider, one for its own work, one for handed-over jobs.
-    const bgAuto = !!bgCfg.auto;
-    const bgAutoSub = bgAuto ? t("models.bg_auto_sub", { nha: bgP.label || bgCfg.provider,
-      nhe: bgCfg.light || defName(bgCfg.provider), giua: bgName }) : "";
-    const useP = bgUse ? (pById(bgUse.provider) || {}) : {};
-    const bgLine = !bgUse ? `<div class="aux-note warn">${WARN_ICON} ${esc(t("models.bg_none"))}</div>`
-      : bgUse.step !== "background" ? `<div class="aux-note">${esc(t("models.bg_using", { bg: bgName,
-          dung: (useP.label || bgUse.provider) + " · " + (bgUse.model || defName(bgUse.provider)) }))}</div>` : "";
-    const moreHtml = offList.length ? `<div class="cview-section${connList.length ? "" : " ord-first"}">
-        ${connList.length ? "" : `<div class="prov-note warn">${WARN_ICON} ${esc(t("models.ord_empty"))}</div>`}
-        <button type="button" class="ord-more" id="ordMore" aria-controls="ordOff" aria-expanded="${showOff ? "true" : "false"}">
-          <span class="ord-stack">${offList.filter(p => window.JavisProviderLogos && window.JavisProviderLogos.has(p.id)).slice(0, 3)
-            .map(p => `<span class="prov-logo mini">${window.JavisProviderLogos.svg(p.id)}</span>`).join("") || `<span class="prov-logo mini ic-tile">${ic("plug")}</span>`}</span>
-          <span class="ord-more-t"><b>${esc(t("models.connect_more"))}</b><span>${esc(offList.slice(0, 4).map(p => p.label).join(", ")
-            + (offList.length > 4 ? " " + t("models.connect_more_n", { n: offList.length - 4 }) : ""))}</span></span>
-          ${ic("chevron-down", { cls: "ord-more-c" })}
-        </button>
-        <div class="prov-list ord-off" id="ordOff" ${showOff ? "" : "hidden"}>${offList.map(p => provCard(p, null)).join("")}</div>
-      </div>` : "";
-    el.innerHTML = `
-      ${connList.length ? "" : moreHtml}
-      ${connList.length ? `<div class="cview-section">
-        <h3>◆ ${esc(t("models.h_order"))} <span style="opacity:.5">${esc(t("models.h_order_sub"))}</span>${infoBtn()}</h3>
-        ${infoBody(esc(t("models.order_note")))}
-        <div class="prov-list ord-list">${connList.map((p, i) => (i ? swapRow(i) : "") + provCard(p, { idx: i })).join("")}</div>
-      </div>` : ""}
-      <div class="cview-section">
-        <h3>◆ ${esc(t("models.h_aux"))} <span style="opacity:.5">${esc(t("models.h_aux_sub"))}</span>${infoBtn()}</h3>
-        ${infoBody(esc(t("models.bg_note")))}
-        <div class="gcard aux-card">
-          <div class="aux-now">
-            <span class="prov-logo ic-tile aux-ic">${ic("cpu")}</span>
-            <div class="aux-now-txt">
-              <div class="aux-now-model">${esc(bgAuto ? t("models.bg_auto") : bgName)}</div>
-              <div class="aux-now-prov">${esc(bgAuto ? bgAutoSub : (bgP.label || bgCfg.provider))}</div>
-            </div>
-            <div class="aux-now-act ord-chips" data-p="__bg">
-              ${effChip("__bg", bgCfg.reasoning)}
-              <button type="button" class="gcard-btn" id="auxChange" aria-expanded="false">${esc(t("models.change_model"))}</button>
-            </div>
-          </div>
-          ${order.indexOf(bgCfg.provider) < 0 ? `<div class="aux-note warn">${WARN_ICON} ${esc(t("models.bg_not_conn"))}</div>` : ""}
-          ${bgLine}
-        </div>
-      </div>
-      ${connList.length ? moreHtml : ""}`;
-
-    bindOrderCards(el, { order, connList, offList, prof, accts, bgCfg, effName, multiKey, multiPlan, limited: limitedAt,
-                         fast: m.fast === true, kindTag,
-                         again: () => renderModelsCloudTab(el) });
-    // Nguồn xác thực của gói Claude Code. Vẽ lại cả trang sau khi lưu vì cảnh báo phụ thuộc
-    // cả lựa chọn này LẪN model việc nền - chỉ server mới ghép được hai thứ đó.
-    el.querySelectorAll('input[name="claudeAuth"]').forEach((r) => {
-      r.onchange = async () => {
-        if (!r.checked) return;
-        await saveSetting("model", { claude_auth: r.value });
-        renderModelsCloudTab(el);
-      };
-    });
-
-    el.querySelectorAll(".gcard-btn[data-pk]").forEach(b => {
-      b.onclick = async () => {
-        const pid = b.dataset.pk;
-        const inp = document.getElementById("pk-" + pid);
-        const val = (inp && inp.value || "").trim();
-        const name = takeAcctName(el, pid);
-        if (name === null) return;
-        if (!val) { if (inp) inp.focus(); return; }
-        b.disabled = true; b.textContent = t("settings.saving");
-        await saveSetting("model", name ? { [KEYFIELD[pid]]: val, key_label: name } : { [KEYFIELD[pid]]: val });
-        renderModelsCloudTab(el);
-      };
-    });
-    const ocSave = document.getElementById("ocSave");
-    if (ocSave) ocSave.onclick = async () => {
-      const base = (document.getElementById("ocBase").value || "").trim();
-      const key = (document.getElementById("ocKey").value || "").trim();
-      const msg = document.getElementById("ocMsg");
-      if (!/^https?:\/\//i.test(base)) { msg.textContent = t("models.oc_need_base"); document.getElementById("ocBase").focus(); return; }
-      ocSave.disabled = true; ocSave.textContent = t("settings.checking");
-      // The server reads {base}/models with this key (the seller's own model list) and saves only on success. A seller
-      // that lists none gets the model box opened, then one tiny chat call with the typed model.
-      let r;
-      const lab = ((document.getElementById("ocLabel") || {}).value || "").trim();
-      const models = ((document.getElementById("ocModels") || {}).value || "").trim();
-      try { r = await postJson("/provider/openai-compat/connect", { base: base, key: key, models: models, label: lab }, 60000); } catch (e) { r = { ok: false, error: String(e) }; }
-      if (!r || !r.ok) {
-        ocSave.disabled = false; ocSave.textContent = t("models.connect");
-        msg.innerHTML = WARN_ICON + " " + esc((r && r.error) || t("app.err_cap"));
-        if (r && r.need_models) {
-          const box = document.getElementById("ocModels");
-          if (box) { box.style.display = ""; box.focus(); }
-        }
-        return;
-      }
-      forgetModelLists();
-      await freshSettings();
-      renderModelsCloudTab(el);
-    };
-    const acSave = document.getElementById("acSave");
-    if (acSave) acSave.onclick = async () => {
-      const base = (document.getElementById("acBase").value || "").trim();
-      const key = (document.getElementById("acKey").value || "").trim();
-      const models = (document.getElementById("acModels").value || "").trim();
-      const msg = document.getElementById("acMsg");
-      if (!/^https?:\/\//i.test(base)) { msg.textContent = t("models.oc_need_base"); document.getElementById("acBase").focus(); return; }
-      acSave.disabled = true; acSave.textContent = t("settings.checking");
-      // The server tries {base}/v1/models, else one tiny /v1/messages call with the first model; saves only on success.
-      let r;
-      const lab = ((document.getElementById("acLabel") || {}).value || "").trim();
-      try { r = await postJson("/provider/anthropic-compat/connect", { base: base, key: key, models: models, label: lab }, 60000); } catch (e) { r = { ok: false, error: String(e) }; }
-      if (!r || !r.ok) {
-        acSave.disabled = false; acSave.textContent = t("models.connect");
-        msg.innerHTML = WARN_ICON + " " + esc((r && r.error) || t("app.err_cap"));
-        // 0.308.0: the model box stays hidden (the list comes from the gateway, picked under Main model) until a
-        // gateway turns out to list nothing. Then it opens with the usual names to pick from.
-        if (r && r.need_models) {
-          const box = document.getElementById("acModels"), dl = document.getElementById("acModelSug");
-          if (dl) dl.innerHTML = (r.suggest || []).map(x => `<option value="${esc(x)}"></option>`).join("");
-          if (box) { box.style.display = ""; box.focus(); }
-        }
-        return;
-      }
-      forgetModelLists();
-      await freshSettings();
-      renderModelsCloudTab(el);
-    };
-    el.querySelectorAll(".gcard-btn[data-disc]").forEach(b => {
-      b.onclick = async () => {
-        b.disabled = true; b.textContent = t("models.disconnecting");
-        await saveSetting("model", { clear_key: b.dataset.disc });
-        renderModelsCloudTab(el);
-      };
-    });
-    const ol = el.querySelector("[data-oauth-login]");
-    // The first sign-in waits for the account's name and saves it as account 1's label before the link opens.
-    const named = (pid, go) => async () => {
-      const name = takeAcctName(el, pid);
-      if (name === null) return;
-      try { await savePlanName(pid, name); } catch (e) {}
-      go();
-    };
-    if (ol) ol.onclick = named("openai-oauth", () => startOauthLogin(el));
-    const ob = el.querySelector("[data-oauth-browser]");
-    if (ob) ob.onclick = named("openai-oauth", () => startOauthBrowser(el));
-    const agk = el.querySelector("[data-agycheck]");
-    if (agk) agk.onclick = async () => {
-      const msg = el.querySelector("#agyMsg");
-      // Antigravity signs in from a terminal, so its name is saved when the owner checks the card afterwards.
-      const name = takeAcctName(el, "antigravity-cli");
-      if (name === null) return;
-      try { await savePlanName("antigravity-cli", name); } catch (e) {}
-      agk.disabled = true; const cu2 = agk.textContent; agk.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      // Gửi kèm brain đang mở: phần `mcp` của câu trả lời soi cấu hình theo ĐÚNG brain đó
-      // (header X-Javis-Vault khoá tool file/lịch vào một brain), nên hỏi trống là soi nhầm.
-      const _br = window.currentBrainPath ? currentBrainPath() : "brain";
-      try { r = await (await fetch(`/antigravity/check?brain=${encodeURIComponent(_br)}`,
-                                   { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      agk.disabled = false; agk.textContent = cu2;
-      // Nói RIÊNG chuyện tool của Javis. "Chat được" và "gọi được tool của Javis" là hai
-      // chuyện khác nhau, và suốt các bản 0.30-0.42 cái thứ hai luôn hỏng trong khi cái thứ
-      // nhất vẫn xanh - nên thẻ này chỉ báo "Dùng được" là báo thiếu đúng chỗ đau.
-      const mcpTxt = (r && r.mcp)
-        ? (r.mcp.ok ? " · " + esc(t("models.mcp_ok"))
-           : (r.mcp.hub_bat === false ? " · " + esc(t("models.mcp_off"))
-              : " · <b>" + esc(t("models.mcp_fail")) + "</b>"))
-        : "";
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works")) + mcpTxt;
-        _daHoiModel.delete("antigravity-cli");
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works")) + mcpTxt;
-    };
-    const agd = el.querySelector("[data-agydisc]");
-    if (agd) agd.onclick = () => disconnectCard(el, "antigravity-cli", agd);
-    const agon = el.querySelector("[data-agyon]");
-    if (agon) agon.onclick = async () => {
-      const msg = el.querySelector("#agyMsg");
-      agon.disabled = true; agon.textContent = t("models.trying");
-      let r = null;
-      try { r = await (await fetch("/antigravity/reconnect", { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      _daHoiModel.delete("antigravity-cli");
-      if (r && r.connected) { renderModelsCloudTab(el); return; }
-      agon.disabled = false; agon.textContent = t("models.reconnect");
-      if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works"));
-      setTimeout(() => renderModelsCloudTab(el), 1500);
-    };
-    // ---- Grok Build CLI: đăng nhập device code ngay trên trang ----
-    const gkl = el.querySelector("[data-groklogin]");
-    if (gkl) gkl.onclick = async () => {
-      const msg = el.querySelector("#grokMsg"), box = el.querySelector("#grokBox");
-      const name = takeAcctName(el, "grok-cli");
-      if (name === null) return;
-      try { await savePlanName("grok-cli", name); } catch (e) {}
-      gkl.disabled = true; const cu = gkl.textContent; gkl.textContent = t("models.opening");
-      if (msg) msg.textContent = t("models.grok_ask");
-      let r = null;
-      try { r = await (await fetch("/grok/login-start", { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      gkl.disabled = false; gkl.textContent = cu;
-      if (!r || !r.ok) { if (msg) msg.innerHTML = Icons.warn((r && r.error) || t("models.cant_open")); return; }
-      if (r.xong) { renderModelsCloudTab(el); return; }
-      // Link + mã hiện ra để người dùng mở trên MÁY CỦA HỌ - đây là cả lý do tồn tại của
-      // đường device code: máy chạy Javis (VPS) không cần có trình duyệt.
-      if (box) {
-        box.style.display = "";
-        box.innerHTML = `<div>${esc(t("models.grok_open"))}<br><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></div>`
-          + (r.code ? `<div>${esc(t("models.grok_code"))} <code>${esc(r.code)}</code></div>` : "")
-          + `<div>${esc(t("models.grok_back"))}</div>`;
-      }
-      if (msg) msg.textContent = t("models.wait_browser");
-      // Vẽ lại phần "CLI đang nói gì" dưới link. Bản 0.50.0 chỉ có một dòng "đang chờ" quay
-      // mãi, nên người dùng xác nhận xong trên accounts.x.ai mà thẻ vẫn im thì không ai biết
-      // `grok login` đang kẹt ở đâu - đúng lỗi báo ngày 28/08/2026.
-      const veLog = (d, xong) => {
-        if (!box || !d || !d.nhat_ky || !d.nhat_ky.length) return;
-        const dong = d.nhat_ky.filter(x => !/^\[/.test(x));
-        const cuoi = dong.length ? dong[dong.length - 1] : "";
-        let h = box.querySelector("#grokLog");
-        if (!h) {
-          h = document.createElement("div");
-          h.id = "grokLog"; h.className = "gcard-meta"; h.style.marginTop = "6px";
-          box.appendChild(h);
-        }
-        h.innerHTML = xong
-          ? `${esc(t("models.grok_log"))}<br><code style="white-space:pre-wrap">${esc(d.nhat_ky.slice(-8).join("\n"))}</code>`
-          : (cuoi ? `Grok CLI: <code>${esc(cuoi.slice(0, 160))}</code>` : "");
-      };
-      // Hỏi lại tới khi CLI báo xong. Trần 5 phút cho khớp vòng device code của xAI; hết giờ
-      // thì nói thẳng là hết giờ chứ không quay mãi.
-      const han = Date.now() + 300000;
-      const quay = async () => {
-        let d = null;
-        try { d = await (await fetch("/grok/login-poll")).json(); } catch (e) {}
-        if (d && d.connected) { _daHoiModel.delete("grok-cli"); renderModelsCloudTab(el); return; }
-        if (Date.now() > han) {
-          if (msg) msg.innerHTML = Icons.warn(t("models.timeout_login"));
-          veLog(d, true);
-          return;
-        }
-        if (d && !d.dang_cho) {
-          if (msg) msg.innerHTML = Icons.warn(d.error || t("models.login_incomplete"));
-          veLog(d, true);
-          return;
-        }
-        veLog(d, false);
-        setTimeout(quay, 2000);
-      };
-      setTimeout(quay, 2000);
-    };
-    const gkd = el.querySelector("[data-grokdisc]");
-    if (gkd) gkd.onclick = async () => {
-      gkd.disabled = true; gkd.textContent = t("models.disconnecting");
-      try { await fetch("/grok/logout", { method: "POST" }); } catch (e) {}
-      _daHoiModel.delete("grok-cli");
-      renderModelsCloudTab(el);
-    };
-    const gkc = el.querySelector("[data-grokcheck]");
-    if (gkc) gkc.onclick = async () => {
-      const msg = el.querySelector("#grokMsg");
-      gkc.disabled = true; const cu3 = gkc.textContent; gkc.textContent = t("models.trying");
-      if (msg) msg.textContent = t("models.testing");
-      let r = null;
-      // Gửi kèm brain đang mở, cùng lý do với nút của `agy`: phần `mcp` soi cấu hình theo
-      // ĐÚNG brain đó, hỏi trống là soi nhầm chỗ.
-      const _br2 = window.currentBrainPath ? currentBrainPath() : "brain";
-      try { r = await (await fetch(`/grok/check?brain=${encodeURIComponent(_br2)}`,
-                                   { method: "POST" })).json(); }
-      catch (e) { r = { ok: false, error: t("common.net_err") }; }
-      gkc.disabled = false; gkc.textContent = cu3;
-      // Nói RIÊNG chuyện tool của Javis: "chat được" và "gọi được tool của Javis" là hai
-      // chuyện khác nhau, và cái thứ hai mới là chỗ đã ba lần hỏng câm với `agy`.
-      const mcpTxt2 = (r && r.mcp)
-        ? (r.mcp.co_javis ? " · " + esc(t("models.mcp_ok"))
-           : (r.mcp.hub_bat === false ? " · " + esc(t("models.mcp_off"))
-              : " · <b>" + esc(t("models.mcp_fail")) + "</b>"))
-        : "";
-      if (r && r.ok) {
-        if (msg) msg.innerHTML = OK_ICON + " " + esc(t("models.works")) + mcpTxt2;
-        _daHoiModel.delete("grok-cli");
-        setTimeout(() => renderModelsCloudTab(el), 700);
-      } else if (msg) {
-        msg.innerHTML = Icons.warn((r && r.error) || t("models.not_works")) + mcpTxt2;
-        // Chưa dùng được thì hiện luôn chỗ Javis đã nhìn: binary nào, thư mục nào, trong đó
-        // có file gì. Chỉ TÊN file và TÊN khoá - giá trị trong auth.json là token thật.
-        const cd = r && r.chan_doan, box2 = el.querySelector("#grokBox");
-        if (cd && box2) {
-          box2.style.display = "";
-          const fs = (cd.files || []).map(x => x.ten).join(", ") || t("models.diag_empty");
-          box2.innerHTML = `<div class="gcard-meta">${esc(t("models.diag_intro"))}<br>`
-            + `binary <code>${esc(cd.cli_path || t("models.diag_missing"))}</code><br>`
-            + `${esc(t("models.diag_dir"))} <code>${esc(cd.home || "")}</code> - ${esc(cd.home_ton_tai ? t("models.diag_yes") : t("models.diag_no_have"))}<br>`
-            + `${esc(t("models.diag_files"))} <code>${esc(fs)}</code><br>`
-            + `${esc(t("models.diag_token"))} <b>${esc(cd.co_token ? t("models.diag_yes") : t("models.diag_no"))}</b>`
-            + (cd.khoa_cap_cao && cd.khoa_cap_cao.length
-               ? `<br>${esc(t("models.diag_keys"))} <code>${esc(cd.khoa_cap_cao.slice(0, 20).join(", "))}</code>` : "")
-            + (cd.nhat_ky && cd.nhat_ky.length
-               ? `<br>${esc(t("models.diag_last"))}<br><code style="white-space:pre-wrap">${esc(cd.nhat_ky.slice(-8).join("\n"))}</code>` : "")
-            + `</div>`;
-        }
-      }
-    };
-    const od = el.querySelector("[data-oauth-disc]");
-    if (od) od.onclick = async () => {
-      od.disabled = true; od.textContent = t("models.disconnecting");
-      try { await fetch("/oauth/openai/disconnect", { method: "POST" }); } catch (e) {}
-      _daHoiModel.delete("openai-oauth");
-      renderModelsCloudTab(el);
-    };
-    refreshClaudeCard(el);   // nạp trạng thái đăng nhập Claude Code (bất đồng bộ)
-    hoiModelConNo(el, provList);   // thẻ "0 model" của provider đã kết nối: hỏi danh sách thật
-  }
-
-  // Provider nào ĐÃ kết nối mà thẻ vẫn hiện "0 model" thì đi hỏi danh sách thật ngay tại đây.
-  //
-  // Vì sao cần: con số trên thẻ đọc từ `model.catalog` trong settings, mà catalog chỉ được ghi
-  // SAU một lần lấy live thành công. ChatGPT không có catalog mặc định (danh sách model do
-  // Codex quyết, Javis cố ý không ghim version), nên trên máy mới đăng nhập xong là thẻ hiện
-  // "● Đã kết nối · 0 model" và nằm im như vậy cho tới khi ai đó mở hộp chọn model - trông y
-  // hệt đăng nhập hỏng. Máy cũ không thấy lỗi này chỉ vì catalog đã có sẵn từ lần trước.
-  const _daHoiModel = new Set();   // hỏi HỤT thì thôi, không quay vòng vô tận
-  async function hoiModelConNo(el, provList) {
-    const rong = (provList || []).filter(p => p.configured && !(p.models || []).length
-                                              && !_daHoiModel.has(p.id));
-    if (!rong.length) return;
-    let coThem = false;
-    for (const p of rong) {
-      _daHoiModel.add(p.id);
-      try {
-        const r = await (await fetch("/provider/models?provider=" + encodeURIComponent(p.id) + "&refresh=1")).json();
-        // `live` = vừa lấy được thật và server đã ghi vào catalog → vẽ lại là con số đúng.
-        if (r && r.live && r.models && r.models.length) coThem = true;
-        else if (r && r.error) {
-          const box = el.querySelector("#oauthMsg");
-          if (box && p.kind === "oauth" && !box.textContent.trim()) box.innerHTML = Icons.warn(r.error);
-        }
-      } catch (e) {}
-    }
-    if (coThem && el.isConnected) renderModelsCloudTab(el);
-  }
-
-  // ---- Card Claude Code: status + login/logout (giống OpenAI OAuth) ----
-  // 0.351.0: what the Models page's usage order does (docs/dev/2026-10-model-routing-spec.md 2.1-2.4). Called after
-  // every draw of the tab; each change saves at once and draws the tab again from the server's answer.
-  // 0.355.0 (owner 27/10): "default" alone tells nothing, so it names the model it stands for when the server knows it.
-  let MODEL_DEFAULTS = {};
-  // Owner 07/11/2026: the first sign-in of a card asks for the account's name, so two accounts never read alike. A plan
-  // card keeps it as account 1's label (plan_accounts), an API card as its first key's label. Filled on every draw.
-  let ACCT_NAMES = {};      // plan card id -> account 1's label
-  let ACCT_ITEMS = {};      // plan card id -> its account list, so saving a name keeps order and on/off
-  let ACCT_KEYED = {};      // plan card id -> true while it runs on an API key (no plan account is in use)
-  const acctNameField = (pid) => `<input class="js-input prov-acname" data-acname="${esc(pid)}" maxlength="60" autocomplete="off"
-    spellcheck="false" placeholder="${esc(t("models.acname_ph"))}" value="${esc(ACCT_NAMES[pid] || "")}">`;
-  // The typed name, "" when the card has no name box, or null after pointing at the empty box: the sign-in waits.
-  function takeAcctName(el, pid) {
-    const inp = el.querySelector(`[data-acname="${pid}"]`);
-    if (!inp) return "";
-    const v = inp.value.trim();
-    if (!v) {
-      inp.classList.add("need");
-      inp.placeholder = t("models.acname_need");
-      inp.focus();
-      return null;
-    }
-    inp.classList.remove("need");
-    return v;
-  }
-  async function savePlanName(pid, name) {
-    if (!name || name === ACCT_NAMES[pid]) return;
-    const items = (ACCT_ITEMS[pid] && ACCT_ITEMS[pid].length ? ACCT_ITEMS[pid] : [{ id: "main", label: "", enabled: true }])
-      .map(a => ({ id: a.id, label: a.id === "main" ? name : (a.label || ""), enabled: a.enabled !== false }));
-    ACCT_NAMES[pid] = name;
-    await saveSetting("model", { accounts: { provider: pid, items: items } });
-  }
-  // " · name" for a plan card's status line, "" when account 1 has none yet.
-  const acctNameTag = (pid) => ACCT_NAMES[pid] ? " · " + ACCT_NAMES[pid] : "";
-  // The EXTRA account a plan card runs on now (the first one switched on, signed in and not resting), or null while
-  // account 1 runs. The status line then names that account, its e-mail and its plan: it used to keep showing account
-  // 1's, so a card running on a Max account still read "Pro" (owner's video, 10/11/2026).
-  const acctInUse = (pid) => {
-    const nowS = Date.now() / 1000;
-    const l = ACCT_KEYED[pid] ? [] : (ACCT_ITEMS[pid] || []);
-    const cur = l.length > 1 ? l.find(a => a.enabled && a.signed_in && !(a.resting_until > nowS)) : null;
-    return cur && !(cur.main || cur.id === "main") ? cur : null;
-  };
-  // " · name · e-mail · plan" of the account in use. `own` is what the card's own login (account 1) reports.
-  const acctLine = (pid, own) => {
-    const cur = acctInUse(pid);
-    if (!cur) return acctNameTag(pid) + (own || []).filter(Boolean).map(x => " · " + x).join("");
-    const no = (ACCT_ITEMS[pid] || []).indexOf(cur) + 1;
-    return [cur.label || t("models.pacct_n", { n: no }), cur.email, cur.plan].filter(Boolean).map(x => " · " + x).join("");
-  };
-  // A subscription CLI with nothing set picks its own model by plan, which Javis cannot read: say so instead of "default".
-  const PLAN_CLI = ["anthropic-cli", "openai-oauth", "grok-cli", "antigravity-cli"];
-  const defName = (pid) => MODEL_DEFAULTS[pid] ? t("models.mp_default_is", { m: MODEL_DEFAULTS[pid] })
-    : PLAN_CLI.indexOf(pid) >= 0 ? t("models.mp_default_cli") : t("models.mp_default");
-
-  function bindOrderCards(el, c) {
-    const MO = window.JavisModelsOrder;
-    const save = async (patch) => { await saveSetting("model", patch); c.again(); };
-    const items = (pid) => (c.accts[pid] || []).map(a => ({ id: a.id, label: a.label, enabled: !!a.enabled }));
-    // `removed` names the accounts to delete; one merely missing from `list` (a stale page) is kept by the server.
-    const saveAcc = (pid, list, removed) => save({ accounts: { provider: pid, items: list, removed: removed || [] } });
-
-    el.querySelectorAll(".ord-swap[data-swap]").forEach(b => b.onclick = () => {
-      b.disabled = true;
-      save({ order: MO.swapAt(c.order, Number(b.dataset.swap)) });
-    });
-    MO.bindDrag(el, { onDrop: (key, from, to) => {
-      if (key === "prov") save({ order: MO.move(c.order, from, to) });
-      else if (key.indexOf("acct:") === 0) saveAcc(key.slice(5), MO.move(items(key.slice(5)), from, to));
-      else if (key.indexOf("pacct:") === 0) saveAcc(key.slice(6), MO.move(items(key.slice(6)), from, to));
-      else if (key.indexOf("adv:") === 0) save({ adv_keys: { provider: key.slice(4), items: MO.move(items(key.slice(4)), from, to) } });
-    } });
-
-    // ---- pull-up sheets: every picker, menu, form and confirmation of this page ----
-    // 0.352.0 gave a phone a bottom sheet and kept a popover under the chip on a computer. The owner asked on 05/11/2026
-    // for the Tasks page style everywhere: "use pull up, not drop down" (approved design:
-    // docs/design/models-page-redesign.html). The model list, the Effort slider, the background model, a card's ⋯, a
-    // key's or an account's ⋯, the add forms and the Disconnect question all slide up from the bottom on every
-    // screen, with a title and a close button; nothing unfolds inside a card any more.
-    let openPop = null;
-    const closePop = () => {
-      if (!openPop) return;
-      const o = openPop;
-      openPop = null;
-      if (o.slider) o.slider.destroy();
-      if (o.onClose) o.onClose();
-      o.el.remove();
-      if (o.back) o.back.remove();
-      if (o.btn) o.btn.setAttribute("aria-expanded", "false");
-    };
-    // A phone keeps its keyboard down until a box is tapped; a computer types at once.
-    const phone = () => window.matchMedia("(max-width: 600px)").matches;
-    const shell = (wrap, cls, title, sub, logo) => {
-      const back = document.createElement("div");
-      back.className = "ord-sheet-back";
-      const pop = document.createElement("div");
-      pop.className = "ord-pop ord-sheet " + cls;
-      pop.setAttribute("aria-modal", "true");
-      pop.innerHTML = `<div class="ord-sheet-grab" aria-hidden="true"></div>
-        <div class="ord-sheet-head">${logo || ""}<b>${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ""}</b>
-          <button type="button" class="ord-sheet-x" aria-label="${esc(t("common.close"))}">${X_ICON}</button></div>
-        <div class="ord-sheet-body"></div>`;
-      document.body.appendChild(back);
-      document.body.appendChild(pop);
-      pop.querySelector(".ord-sheet-x").onclick = () => closePop();
-      return { pop: pop, body: pop.querySelector(".ord-sheet-body"), sheet: true, back: back };
-    };
-    el._ordClose = closePop;
-    // One pair of document listeners for every visit of the page (2026-11-10): `el` is a new element each time, and
-    // a pair bound per element stayed on the document with its old page for good. They act on the page drawn last.
-    MO._closeOwner = el;
-    if (!MO._closeBound) {
-      MO._closeBound = true;
-      document.addEventListener("pointerdown", (e) => {
-        const o = MO._closeOwner;
-        if (o && o._ordClose && !(e.target.closest && e.target.closest(".ord-chips, .ord-pop"))) o._ordClose();
-      }, true);
-      document.addEventListener("keydown", (e) => { const o = MO._closeOwner; if (e.key === "Escape" && o && o._ordClose) o._ordClose(); });
-    }
-    const opened = (btn, sh, slider, onClose) => {
-      openPop = { el: sh.pop, btn: btn || null, slider: slider || null, back: sh.back || null, onClose: onClose || null };
-      if (btn) btn.setAttribute("aria-expanded", "true");
-    };
-    const cardOf = (pid) => c.connList.concat(c.offList || []).find(p => p.id === pid) || { id: pid, label: pid };
-    const logoOf = (pid) => {
-      const L = window.JavisProviderLogos, s = L ? L.svg(pid) : "";
-      return `<span class="prov-logo sm${s ? "" : " ic-tile"}">${s || ic("key-round")}</span>`;
-    };
-    // A menu in the Tasks page's style: groups of finger-sized rows, an icon tile in front, a short line under the
-    // label, the risky one in red at the end. Row: { ic, label, sub, tone, danger, sel, run }. A falsy row is skipped.
-    const menuSheet = (btn, title, groups, sub, logo) => {
-      closePop();
-      const sh = shell(null, "ord-msheet", title, sub, logo);
-      sh.pop.setAttribute("role", "dialog");
-      sh.pop.setAttribute("aria-label", title);
-      const flat = [];
-      sh.body.innerHTML = groups.map(g => (g || []).filter(Boolean)).filter(g => g.length).map(g => `<div class="ord-mgrp">${g.map(m => {
-        flat.push(m);
-        return `<button type="button" class="ord-mi${m.danger ? " danger" : ""}${m.tone ? " " + m.tone : ""}" data-mi="${flat.length - 1}"${m.sel ? ' aria-current="true"' : ""}><span class="ord-mic">${ic(m.ic)}</span><span class="ord-mt">${esc(m.label)}${m.sub ? `<span class="ord-ms">${esc(m.sub)}</span>` : ""}</span></button>`;
-      }).join("")}</div>`).join("");
-      sh.body.onclick = (e) => {
-        const b = e.target.closest(".ord-mi[data-mi]");
-        if (!b) return;
-        const m = flat[Number(b.dataset.mi)];
-        if (m.sel) return;
-        closePop();
-        m.run();
-      };
-      opened(btn, sh);
-      return sh;
-    };
-    // The browser's confirm box is replaced by a sheet: Keep, and the risky button in red.
-    const confirmSheet = (btn, title, text, okLabel, okIcon, run) => {
-      closePop();
-      const sh = shell(null, "ord-msheet", title);
-      sh.pop.setAttribute("role", "alertdialog");
-      sh.pop.setAttribute("aria-label", title);
-      sh.body.innerHTML = `<p class="ord-cq">${esc(text)}</p>
-        <div class="ord-btns"><button type="button" class="ord-btn" data-cf="no">${esc(t("models.keep"))}</button>
-          <button type="button" class="ord-btn red" data-cf="yes">${ic(okIcon)}${esc(okLabel)}</button></div>`;
-      sh.body.onclick = (e) => {
-        const b = e.target.closest("[data-cf]");
-        if (!b) return;
-        closePop();
-        if (b.dataset.cf === "yes") run();
-      };
-      opened(btn, sh);
-    };
-    // A small form in a sheet. `fields`: [{ f, ph, type, mode, value }]. `onSave(val)` returns nothing when done (the
-    // sheet closes), an error text to show, or true to stay open quietly (it focused the box that needs filling).
-    const formSheet = (btn, title, sub, fields, okLabel, onSave, note) => {
-      closePop();
-      const sh = shell(null, "ord-msheet", title, sub);
-      sh.pop.setAttribute("role", "dialog");
-      sh.pop.setAttribute("aria-label", title);
-      sh.body.innerHTML = `<div class="ord-sform">${fields.map(x => `<input class="js-input" data-f="${x.f}"${x.type ? ` type="${x.type}" autocomplete="off"` : ""}${x.mode ? ` inputmode="${x.mode}" spellcheck="false"` : ""} placeholder="${esc(x.ph)}" value="${esc(x.value || "")}">`).join("")}
-        ${note ? `<div class="ord-offnote">${ic("info")}<span>${esc(note)}</span></div>` : ""}
-        <div class="ord-sfmsg gcard-meta"></div>
-        <div class="ord-btns"><button type="button" class="ord-btn" data-sf="cancel">${esc(t("common.cancel"))}</button>
-          <button type="button" class="ord-btn pri" data-sf="save">${ic("check")}${esc(okLabel)}</button></div></div>`;
-      const box = (f) => sh.body.querySelector(`[data-f="${f}"]`);
-      const val = (f) => ((box(f) || {}).value || "").trim();
-      sh.body.onclick = async (e) => {
-        const b = e.target.closest("[data-sf]");
-        if (!b) return;
-        if (b.dataset.sf === "cancel") { closePop(); return; }
-        b.disabled = true;
-        const err = await onSave(val, box);
-        if (err) {
-          b.disabled = false;
-          if (err !== true) sh.body.querySelector(".ord-sfmsg").innerHTML = WARN_ICON + " " + esc(err);
-          return;
-        }
-        closePop();
-      };
-      opened(btn, sh);
-      if (!phone()) { const f = sh.body.querySelector("input"); if (f) f.focus(); }
-      return sh;
-    };
-    const need = (box, f) => { const x = box(f); if (x) x.focus(); return true; };
-
-    // ---- the keys of an API card ----
-    const addKeySheet = (btn, pid) => formSheet(btn, t("models.acct_add"), cardOf(pid).label, [
-      { f: "label", ph: t("models.acct_label_ph") },
-      { f: "key", ph: t("models.acct_key_ph"), type: "password" },
-    ], t("common.save"), (v, box) => {
-      if (!v("key")) return need(box, "key");
-      const l = items(pid);
-      l.push({ label: v("label") || t("models.acct_n", { n: l.length + 1 }), enabled: true, key: v("key") });
-      saveAcc(pid, l);
-    }, t("models.acct_add_note"));
-    el.querySelectorAll("[data-addkey]").forEach(b => b.onclick = () => (isGw(b.dataset.addkey)
-      ? advSheet(b, null, b.dataset.addkey) : addKeySheet(b, b.dataset.addkey)));
-
-    // ---- A gateway card (OpenAI Compatible or Claude Compatible): one gateway
-    // = a name, an address, a key and (for a seller that lists none) model names. The server checks the address and
-    // the key before it saves (/provider/<card>/connect). ----
-    const advSheet = (btn, g, ADV) => formSheet(btn, t(g ? "models.adv_edit" : "models.acct_add"), g ? g.label : cardOf(ADV).label, [
-      { f: "label", ph: t("models.adv_label_ph"), value: g ? g.label : "" },
-      { f: "base", ph: t(GW_TEXT[ADV].base), mode: "url", value: g ? g.base : "" },
-      { f: "key", ph: g && g.key ? t("models.key_change_ph", { duoi: g.key.slice(-4) }) : t(GW_TEXT[ADV].key), type: "password" },
-      { f: "models", ph: t("models.adv_models_ph"), value: g ? (g.models || []).join(", ") : "" },
-    ], t(g ? "common.save" : "models.connect"), async (v, box) => {
-      if (!/^https?:\/\//i.test(v("base"))) { box("base").focus(); return t("models.oc_need_base"); }
-      if (!g && GW_TEXT[ADV].needKey && !v("key")) return need(box, "key");
-      let r;
-      try {
-        r = await postJson("/provider/" + ADV + "/connect", { id: g ? g.id : "", add: !g, label: v("label"),
-          base: v("base"), key: v("key"), models: v("models") }, 60000);
-      } catch (e) { r = { ok: false, error: String(e) }; }
-      if (!r || !r.ok) {
-        if (r && r.need_models) box("models").focus();
-        return (r && r.error) || t("app.err_cap");
-      }
-      forgetModelLists();
-      setTimeout(c.again, 0);
-    }, t(GW_TEXT[ADV].add));
-    el.querySelectorAll('.ord-acct[data-dnd^="adv:"]').forEach(li => {
-      const id = li.dataset.id, ADV = li.dataset.dnd.slice(4);
-      const idx = () => items(ADV).findIndex(a => a.id === id);
-      li.querySelector("[data-adv-menu]").onclick = (ev) => {
-        const btn = ev.currentTarget, g = (c.accts[ADV] || []).find(x => x.id === id) || {};
-        const i = idx(), n = items(ADV).length;
-        const saveAdv = (list, removed) => save({ adv_keys: { provider: ADV, items: list, removed: removed || [] } });
-        menuSheet(btn, g.label || id, [[
-          { ic: g.enabled ? "pause" : "play", label: t(g.enabled ? "models.acct_disable" : "models.acct_enable"),
-            sub: g.enabled ? t("models.acct_disable_d") : "", run: () => {
-              const l = items(ADV);
-              l[idx()].enabled = !l[idx()].enabled;
-              saveAdv(l);
-            } },
-          { ic: "pencil", label: t("models.adv_edit"), sub: t("models.adv_edit_d"), run: () => advSheet(btn, g, ADV) },
-          i > 0 && { ic: "arrow-up", label: t("models.move_up"), run: () => saveAdv(MO.move(items(ADV), idx(), idx() - 1)) },
-          i < n - 1 && { ic: "arrow-down", label: t("models.move_down"), run: () => saveAdv(MO.move(items(ADV), idx(), idx() + 1)) },
-        ], [
-          { ic: "trash-2", label: t("models.acct_rm"), danger: true, run: () => confirmSheet(btn, t("models.rm_t", { ten: g.label }),
-            t(n > 1 ? "models.acct_rm_q" : "models.acct_rm_last_q", { ten: g.label }), t("models.acct_rm"), "trash-2", () => {
-              if (n > 1) { const l = items(ADV); l.splice(idx(), 1); saveAdv(l, [id]); }
-              else disconnectCard(el, ADV, null, cardOf(ADV).label, true);
-            }) },
-        ]], g.host);
-      };
-    });
-    el.querySelectorAll('.ord-acct[data-dnd^="acct:"]').forEach(li => {
-      const pid = li.dataset.dnd.slice(5), id = li.dataset.id;
-      const idx = () => items(pid).findIndex(a => a.id === id);
-      li.querySelector("[data-acct-menu]").onclick = (ev) => {
-        const btn = ev.currentTarget, a = items(pid)[idx()] || {}, i = idx(), n = items(pid).length;
-        const name = a.label || t("models.acct_n", { n: i + 1 });
-        menuSheet(btn, name, [[
-          { ic: a.enabled ? "pause" : "play", label: t(a.enabled ? "models.acct_disable" : "models.acct_enable"),
-            sub: a.enabled ? t("models.acct_disable_d") : "", run: () => {
-              const l = items(pid);
-              l[idx()].enabled = !l[idx()].enabled;
-              saveAcc(pid, l);
-            } },
-          { ic: "pencil", label: t("models.acct_rename"), run: () => formSheet(btn, t("models.acct_rename"), name,
-            [{ f: "label", ph: t("models.acct_label_ph"), value: a.label }], t("common.save"), (v, box) => {
-              if (!v("label")) return need(box, "label");
-              const l = items(pid);
-              l[idx()].label = v("label");
-              saveAcc(pid, l);
-            }) },
-          { ic: "key-round", label: t("models.acct_rekey"), sub: t("models.acct_rekey_d"), run: () => formSheet(btn,
-            t("models.acct_rekey"), name, [{ f: "key", ph: t("models.acct_key_ph"), type: "password" }], t("common.save"), (v, box) => {
-              if (!v("key")) return need(box, "key");
-              const l = items(pid);
-              l[idx()].key = v("key");
-              saveAcc(pid, l);
-            }) },
-          i > 0 && { ic: "arrow-up", label: t("models.move_up"), run: () => saveAcc(pid, MO.move(items(pid), idx(), idx() - 1)) },
-          i < n - 1 && { ic: "arrow-down", label: t("models.move_down"), run: () => saveAcc(pid, MO.move(items(pid), idx(), idx() + 1)) },
-        ], [
-          { ic: "trash-2", label: t("models.acct_rm"), danger: true, run: () => confirmSheet(btn, t("models.rm_t", { ten: name }),
-            t(n > 1 ? "models.acct_rm_q" : "models.acct_rm_last_q", { ten: name }), t("models.acct_rm"), "trash-2", () => {
-              const l = items(pid);
-              l.splice(idx(), 1);
-              saveAcc(pid, l);
-            }) },
-        ]], cardOf(pid).label);
-      };
-    });
-
-    // ---- the accounts of a plan card (0.353.0): order, on/off, sign in again, rename, remove, add ----
-    // A new account needs its name before the sign-in starts (owner 07/11/2026: accounts must never read alike).
-    const needLabel = (box) => {
-      const inp = box.querySelector('[data-f="label"]');
-      if (!inp || inp.value.trim()) return true;
-      inp.classList.add("need");
-      inp.placeholder = t("models.acname_need");
-      inp.focus();
-      return false;
-    };
-    // Rename one account of a plan card; account 1 too, which is the card's own sign-in.
-    const renamePlan = (btn, pid, id, name, label) => formSheet(btn, t("models.acct_rename"), name,
-      [{ f: "label", ph: t("models.pacct_label_ph"), value: label || "" }], t("common.save"), (v, box) => {
-        if (!v("label")) return need(box, "label");
-        const l = items(pid), x = l.find(a => a.id === id);
-        if (x) x.label = v("label");
-        saveAcc(pid, l);
-      });
-    async function planLogin(pid, box) {
-      const msg = box.querySelector(".ord-addmsg"), step = box.querySelector(".ord-pstep");
-      const go = box.querySelector("[data-pacct-go]");
-      // Signed in: the sheet closes (without cancelling the finished sign-in) and the card draws the new account.
-      const done = () => { delete box.dataset.acc; closePop(); c.again(); };
-      if (!box.dataset.re && !needLabel(box)) return;
-      go.disabled = true;
-      msg.textContent = t("models.opening");
-      let r;
-      try {
-        r = await postJson("/plan-accounts/login-start", { provider: pid, account_id: box.dataset.re || "",
-          label: box.querySelector('[data-f="label"]').value.trim() }, 60000);
-      } catch (e) { r = { ok: false, error: String(e) }; }
-      go.disabled = false;
-      msg.textContent = "";
-      if (!r || !r.ok) { msg.innerHTML = WARN_ICON + " " + esc((r && r.error) || t("app.err_cap")); return; }
-      if (r.connected) { done(); return; }
-      box.dataset.acc = r.account_id;
-      go.hidden = true;
-      step.innerHTML = `<div>${esc(t("models.pacct_open"))}</div>
-        <div class="ord-plink"><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.url)}</a></div>`
-        + (r.code ? `<div>${esc(t("models.pacct_code"))} <code class="ord-pcode">${esc(r.code)}</code></div>` : "")
-        + (r.needs_code
-          ? `<div class="prov-action" style="margin-top:0"><input class="js-input" data-f="code" autocomplete="off" placeholder="${esc(t("models.pacct_paste"))}">
-              <button type="button" class="gcard-btn" data-pacct-code="1">${esc(t("models.pacct_confirm"))}</button></div>`
-          : `<div class="gcard-meta">${ic("loader", { cls: "ic-spin" })} ${esc(t("models.pacct_wait"))}</div>`);
-      if (r.needs_code) {
-        const btn = step.querySelector("[data-pacct-code]");
-        btn.onclick = async () => {
-          const code = step.querySelector('[data-f="code"]').value.trim();
-          if (!code) { step.querySelector('[data-f="code"]').focus(); return; }
-          btn.disabled = true;
-          let d;
-          try { d = await postJson("/plan-accounts/login-code", { provider: pid, account_id: r.account_id, code: code }, 60000); }
-          catch (e) { d = { ok: false, error: String(e) }; }
-          btn.disabled = false;
-          if (d && d.ok) { done(); return; }
-          msg.innerHTML = WARN_ICON + " " + esc((d && d.error) || t("app.err_cap"));
-        };
-        // Claude (2026-11-22, `claude setup-token`): a browser on the machine running Javis finishes it without a
-        // code, so the sheet also asks, like ChatGPT and Grok below.
-        if (pid !== "anthropic-cli") return;
-      }
-      // ChatGPT and Grok finish on the web: ask every 3 seconds, for up to 15 minutes (the code's lifetime).
-      const han = Date.now() + 15 * 60 * 1000;
-      const tick = async () => {
-        if (!box.isConnected || box.dataset.acc !== r.account_id) return;
-        let d = null;
-        try {
-          d = await (await fetch("/plan-accounts/login-poll?provider=" + encodeURIComponent(pid)
-            + "&account_id=" + encodeURIComponent(r.account_id))).json();
-        } catch (e) {}
-        if (d && d.connected) { done(); return; }
-        if (d && d.ok === false && d.error) { msg.innerHTML = WARN_ICON + " " + esc(d.error); return; }
-        if (Date.now() < han) setTimeout(tick, 3000);
-        else msg.innerHTML = WARN_ICON + " " + esc(t("models.timeout_login"));
-      };
-      setTimeout(tick, 3000);
-    }
-    // Add (or sign in again) an account of a plan card, in a sheet. Closing it stops a sign-in that never finished.
-    const planSheet = (btn, pid, reId, reLabel) => {
-      if (pid === "antigravity-cli") return agySheet(btn, reId, reLabel);
-      closePop();
-      const sh = shell(null, "ord-msheet", t(reId ? "models.pacct_relogin" : "models.pacct_add"), cardOf(pid).label, logoOf(pid));
-      sh.pop.setAttribute("role", "dialog");
-      sh.body.innerHTML = `<div class="ord-addbox ord-sform" data-pacct-box="${esc(pid)}">
-          <input class="js-input" data-f="label" placeholder="${esc(t("models.pacct_label_ph"))}" value="${esc(reLabel || "")}">
-          <div class="ord-offnote">${ic("info")}<span>${esc(t("models.pacct_warn"))} ${esc(t("models.pacct_warn2"))}</span></div>
-          <div class="ord-pstep"></div>
-          <span class="gcard-meta ord-addmsg"></span>
-          <div class="ord-btns"><button type="button" class="ord-btn" data-pacct-cancel="1">${esc(t("common.cancel"))}</button>
-            <button type="button" class="ord-btn pri" data-pacct-go="${esc(pid)}">${ic("external-link")}${esc(t("models.pacct_get_link"))}</button></div>
-        </div>`;
-      const box = sh.body.querySelector(".ord-addbox");
-      if (reId) box.dataset.re = reId;
-      box.querySelector("[data-pacct-go]").onclick = () => planLogin(pid, box);
-      box.querySelector("[data-pacct-cancel]").onclick = () => closePop();
-      opened(btn, sh, null, () => {
-        if (box.dataset.acc) postJson("/plan-accounts/login-cancel", { provider: pid, account_id: box.dataset.acc }).catch(() => {});
-      });
-      if (reId) planLogin(pid, box);
-    };
-    // An extra Google account for Antigravity (Linux only, plan_accounts). agy signs in on a keyboard screen, so the
-    // sheet copies a sign-in command made for this account and opens Javis's Terminal page (same user as Javis);
-    // the page then waits for the account's token file and adds the account.
-    const agySheet = (btn, reId, reLabel) => {
-      const pid = "antigravity-cli";
-      closePop();
-      const sh = shell(null, "ord-msheet", t(reId ? "models.pacct_relogin" : "models.agy_acc_add"), cardOf(pid).label, logoOf(pid));
-      sh.pop.setAttribute("role", "dialog");
-      sh.body.innerHTML = `<div class="ord-addbox ord-sform" data-pacct-box="${pid}">
-          <input class="js-input" data-f="label" placeholder="${esc(t("models.agy_acc_label_ph"))}" value="${esc(reLabel || "")}">
-          <div class="ord-mgrp ord-steps">
-            <div class="ord-mi"><span class="ord-mic">${ic("terminal")}</span><span class="ord-mt">${esc(t("models.agy_step1"))}<span class="ord-ms">${esc(t("models.agy_step1_d"))}</span></span></div>
-            <div class="ord-mi"><span class="ord-mic">${ic("log-in")}</span><span class="ord-mt">${esc(t("models.agy_step2"))}<span class="ord-ms">${esc(t("models.agy_step2_d"))}</span></span></div>
-            <div class="ord-mi"><span class="ord-mic">${ic("circle-check")}</span><span class="ord-mt">${esc(t("models.agy_step3"))}<span class="ord-ms">${esc(t("models.agy_step3_d"))}</span></span></div>
-          </div>
-          <div class="ord-pstep"></div>
-          <div class="ord-offnote">${ic("info")}<span>${esc(t("models.agy_acc_note"))}</span></div>
-          <span class="gcard-meta ord-addmsg"></span>
-          <div class="ord-btns"><button type="button" class="ord-btn" data-pacct-cancel="1">${esc(t("common.cancel"))}</button>
-            <button type="button" class="ord-btn pri" data-pacct-go="${pid}">${ic("terminal")}${esc(t("models.agy_open_term"))}</button></div>
-        </div>`;
-      const box = sh.body.querySelector(".ord-addbox");
-      if (reId) box.dataset.re = reId;
-      const msg = box.querySelector(".ord-addmsg"), step = box.querySelector(".ord-pstep");
-      box.querySelector("[data-pacct-cancel]").onclick = () => closePop();
-      box.querySelector("[data-pacct-go]").onclick = async (ev) => {
-        const go = ev.currentTarget;
-        if (!box.dataset.re && !needLabel(box)) return;
-        go.disabled = true;
-        let r;
-        try {
-          r = await postJson("/plan-accounts/login-start", { provider: pid, account_id: box.dataset.re || "",
-            label: box.querySelector('[data-f="label"]').value.trim() }, 30000);
-        } catch (e) { r = { ok: false, error: String(e) }; }
-        go.disabled = false;
-        if (!r || !r.ok || !r.terminal) { msg.innerHTML = WARN_ICON + " " + esc((r && r.error) || t("app.err_cap")); return; }
-        box.dataset.acc = r.account_id;
-        let copied = false;
-        try { await navigator.clipboard.writeText(r.terminal); copied = true; } catch (e) {}
-        step.innerHTML = `<div>${esc(t(copied ? "models.agy_copied" : "models.agy_copy_this"))}</div><code class="ord-cmd">${esc(r.terminal)}</code>`;
-        go.hidden = true;
-        // Wait for the account's token file for up to 15 minutes; the sheet stays open meanwhile.
-        // Wait for the account's token file for up to 15 minutes, also while the owner is on the Terminal page.
-        const job = { live: true };
-        const han = Date.now() + 15 * 60 * 1000;
-        const tick = async () => {
-          if (!job.live) return;
-          let d = null;
-          try {
-            d = await (await fetch("/plan-accounts/login-poll?provider=" + pid + "&account_id=" + encodeURIComponent(r.account_id))).json();
-          } catch (e) {}
-          if (d && d.connected) {
-            job.live = false;
-            delete box.dataset.acc;
-            if (box.isConnected) closePop();
-            if (el.isConnected) c.again();
-            return;
-          }
-          if (Date.now() < han) setTimeout(tick, 3000);
-          else { job.live = false; if (box.isConnected) msg.innerHTML = WARN_ICON + " " + esc(t("models.timeout_login")); }
-        };
-        setTimeout(tick, 3000);
-        box._job = job;
-        // Going to the Terminal page closes the sheet but keeps the sign-in waiting; back on this page the new account
-        // shows once agy has written its token.
-        step.insertAdjacentHTML("beforeend", `<button type="button" class="ord-btn pri" data-open-term="1">${ic("terminal")}${esc(t("models.agy_open_term"))}</button>`);
-        step.querySelector("[data-open-term]").onclick = () => {
-          delete box.dataset.acc;   // closing must not cancel the sign-in now
-          closePop();
-          try { window.JavisNav.go("terminal"); } catch (e) {}
-        };
-      };
-      opened(btn, sh, null, () => {
-        if (!box.dataset.acc) return;
-        if (box._job) box._job.live = false;
-        postJson("/plan-accounts/login-cancel", { provider: pid, account_id: box.dataset.acc }).catch(() => {});
-      });
-    };
-    el.querySelectorAll("[data-addacc]").forEach(b => b.onclick = () => planSheet(b, b.dataset.addacc));
-    el.querySelectorAll('.ord-acct[data-dnd^="pacct:"]').forEach(li => {
-      const pid = li.dataset.dnd.slice(6), id = li.dataset.id;
-      const idx = () => items(pid).findIndex(a => a.id === id);
-      li.querySelector("[data-acct-menu]").onclick = (ev) => {
-        const btn = ev.currentTarget, a = (c.accts[pid] || []).find(x => x.id === id) || {};
-        const i0 = idx(), n = items(pid).length;
-        const name = a.label || (a.main ? t("models.pacct_main") : t("models.pacct_n", { n: i0 + 1 }));
-        const rows = [{ ic: a.enabled ? "pause" : "play", label: t(a.enabled ? "models.acct_disable" : "models.acct_enable"),
-          sub: a.enabled ? t("models.acct_disable_d") : "", run: () => {
-            const l = items(pid);
-            l[idx()].enabled = !l[idx()].enabled;
-            saveAcc(pid, l);
-          } }];
-        // Account 1 is the machine's own sign-in: it can be turned off here, not removed or signed in again.
-        rows.push({ ic: "pencil", label: t("models.acct_rename"), run: () => renamePlan(btn, pid, id, name, a.label) });
-        if (!a.main) rows.push({ ic: "log-in", label: t("models.pacct_relogin"), run: () => planSheet(btn, pid, id, a.label || "") });
-        if (i0 > 0) rows.push({ ic: "arrow-up", label: t("models.move_up"), run: () => saveAcc(pid, MO.move(items(pid), idx(), idx() - 1)) });
-        if (i0 < n - 1) rows.push({ ic: "arrow-down", label: t("models.move_down"), run: () => saveAcc(pid, MO.move(items(pid), idx(), idx() + 1)) });
-        menuSheet(btn, name, [rows, a.main ? [] : [{ ic: "trash-2", label: t("models.acct_rm"), danger: true, run: () =>
-          confirmSheet(btn, t("models.rm_t", { ten: name }), t("models.pacct_rm_q", { ten: name }), t("models.acct_rm"), "trash-2", () => {
-            const l = items(pid), i = idx();
-            const gone = l.splice(i, 1)[0];
-            saveAcc(pid, l, [gone.id]);
-          }) }]], cardOf(pid).label);
-      };
-    });
-
-    // ---- "Connect another provider": one tap unfolds every provider not signed in yet, right under the button, and
-    // a second tap folds them (owner 07/11/2026: "no popup there, a click should just open all the connections"). ----
-    const more = el.querySelector("#ordMore");
-    const showOff = (open) => {
-      const box = el.querySelector("#ordOff");
-      if (!box) return null;
-      box.hidden = !open;
-      el._ordUi.showOff = open;
-      el._ordUi.set = true;
-      if (more) more.setAttribute("aria-expanded", String(open));
-      return box;
-    };
-    if (more) more.onclick = () => {
-      const box = showOff(el.querySelector("#ordOff").hidden);
-      if (box && !box.hidden) more.scrollIntoView({ block: "start", behavior: "smooth" });
-    };
-
-    el.querySelectorAll("[data-ordpop]").forEach(btn => btn.onclick = () => {
-      const was = !!openPop && openPop.btn === btn;
-      closePop();
-      if (was) return;
-      const wrap = btn.closest(".ord-chips"), pid = wrap.dataset.p, isBg = pid === "__bg";
-      const cur = isBg ? c.bgCfg : c.prof(pid);
-      const curProv = isBg ? c.bgCfg.provider : pid;
-      if (btn.dataset.ordpop === "eff") {
-        const S = window.JavisEffortSlider;
-        const label = isBg ? t("models.h_aux") : ((c.connList.find(p => p.id === pid) || {}).label || pid);
-        const sh = shell(wrap, "eff-pop", t("models.eff_title"), label);
-        sh.pop.setAttribute("role", "dialog");
-        sh.pop.setAttribute("aria-label", t("eff.head"));
-        const locked = S.isLocked(curProv, cur.model);
-        let tm = 0;
-        // Fast mode: the composer's bolt (owner 05/11/2026: "the bolt is missing"). One setting for the whole app; it
-        // is greyed out on a model without Fast mode, same rule as the composer (JavisModelBar.fastNote).
-        const fn = (window.JavisModelBar && window.JavisModelBar.fastNote) ? window.JavisModelBar.fastNote(curProv, cur.model)
-          : { supported: false, note: "fast.none" };
-        const slider = S.mount(sh.body, { value: cur.reasoning, locked: locked, lockedValue: locked ? S.lockedLevel(cur.model) : "",
-          fast: { supported: fn.supported, on: c.fast, title: () => "Fast mode\n" + t(fn.note), onToggle: async (on) => {
-            c.fast = on;
-            el.querySelectorAll(".ord-echip .ord-fast").forEach(x => { x.hidden = !(on && x.dataset.ok === "1"); });
-            await saveSetting("model", { fast: on });
-            window.dispatchEvent(new CustomEvent("javis:fast-changed", { detail: { on: on } }));
-          } },
-          onChange: (v) => {
-            cur.reasoning = v;
-            btn.querySelector(".ord-etxt").textContent = c.effName(v);
-            clearTimeout(tm);
-            tm = setTimeout(() => saveSetting("model", isBg ? { auxiliary: { reasoning: v } }
-              : { profile: { provider: pid, reasoning: v } }), 300);
-          } });
-        opened(btn, sh, slider);
-        if (slider.focus && !phone()) slider.focus();
-        return;
-      }
-      // One card's own models: "Default" (the provider picks) first, then the model in use, then the rest A-Z, so a
-      // long catalog (Groq lists dozens of odd ids) never buries the one row people look for.
-      const label = (c.connList.find(p => p.id === pid) || {}).label || pid;
-      const sh = shell(wrap, "mb-pop", label);
-      const pop = sh.pop;
-      pop.setAttribute("role", "listbox");
-      sh.body.innerHTML = `<input class="mb-search" type="search" enterkeyhint="search" placeholder="${esc(t("mpick.search_ph"))}">`
-        + `<div class="ord-mlist"></div>`;
-      const ML = window.JavisModelList;
-      let ids = ML ? ML.peek(pid) : [], q = "";
-      const row = (id) => {
-        const on = id === (cur.model || "");
-        return `<div class="mb-item${on ? " cur" : ""}" role="option" tabindex="0" aria-selected="${on}" data-m="${esc(id)}"><span class="tick">${on ? ic("check", { cls: "ic-ok" }) : ""}</span><span class="ord-mname">${esc(id || defName(pid))}</span></div>`;
-      };
-      const draw = () => {
-        const box = sh.body.querySelector(".ord-mlist");
-        if (ids == null) { box.innerHTML = `<div class="mb-empty pg-loading">${esc(t("mpick.loading"))}</div>`; return; }
-        const f = q.trim().toLowerCase();
-        const hit = (id) => !f || (id || defName(pid)).toLowerCase().includes(f);
-        const now = cur.model || "";
-        const rest = ids.filter(id => id && id !== now).sort((a, b) => a.localeCompare(b));
-        const top = [""].concat(now ? [now] : []).filter(hit);
-        const all = rest.filter(hit);
-        box.innerHTML = !top.length && !all.length ? `<div class="mb-empty">${esc(t("mpick.no_match"))}</div>`
-          : top.map(row).join("") + (all.length ? `<div class="mb-prov ord-msec"><span>${esc(t("models.sheet_all"))}</span></div>`
-            + all.slice(0, 200).map(row).join("") : "");
-      };
-      draw();
-      opened(btn, sh);
-      if (ids == null && ML) ML.models(pid).then(x => { ids = x; if (openPop && openPop.el === pop) draw(); });
-      const inp = sh.body.querySelector(".mb-search");
-      inp.oninput = () => { q = inp.value; draw(); };
-      sh.body.onclick = (e) => {
-        const it = e.target.closest(".mb-item[data-m]");
-        if (!it) return;
-        const mid = it.dataset.m;
-        closePop();
-        btn.querySelector(".ord-mtxt").textContent = mid || defName(pid);
-        save({ profile: { provider: pid, model: mid } });
-      };
-      sh.body.onkeydown = (e) => { if (e.key === "Enter" && e.target.classList.contains("mb-item")) e.target.click(); };
-      // A computer types at once; a phone keeps the keyboard down until the search box is tapped.
-      if (!phone()) inp.focus();
-    });
-
-    // Background model: the composer-style list in a pull-up sheet on every screen (05/11/2026; the two-column picker only
-    // when that list did not load). Both list signed-in providers only (spec 2.4.4).
-    const auxChg = el.querySelector("#auxChange");
-    if (auxChg) auxChg.onclick = () => {
-      if (!window.JavisModelList) {
-        closePop();
-        openModelPicker(c.connList, { provider: c.bgCfg.provider, model: c.bgCfg.model }, c.again, {
-          title: t("models.aux_title"),
-          note: t("models.aux_note2"),
-          save: (prov, mod) => saveSetting("model", { auxiliary: { provider: prov, model: mod } }),
-        });
-        return;
-      }
-      const was = !!openPop && openPop.btn === auxChg;
-      closePop();
-      if (was) return;
-      const sh = shell(auxChg.closest(".ord-chips"), "mb-pop ord-bgpop", t("models.h_aux"));
-      const pop = sh.pop;
-      pop.setAttribute("role", "listbox");
-      pop.setAttribute("aria-label", t("models.h_aux"));
-      opened(auxChg, sh);
-      const st = { expanded: c.bgCfg.provider, filter: "" };
-      const draw = async () => {
-        const o = { providers: c.connList, connectedOnly: true, expanded: st.expanded, filter: st.filter, noWait: true,
-                    selected: c.bgCfg.auto ? { provider: "", model: "" } : { provider: c.bgCfg.provider, model: c.bgCfg.model },
-                    searchId: "ordBgSearch" };
-        const html = await window.JavisModelList.render(o);
-        if (!openPop || openPop.el !== pop) return;
-        const typing = document.activeElement && document.activeElement.id === "ordBgSearch";
-        // First row: back to Automatic. Picking any model below is a choice by hand, which Javis then never replaces.
-        const autoRow = `<div class="mb-item ${c.bgCfg.auto ? "cur" : ""}" data-bgauto="1" role="option"><span class="tick">`
-          + `${c.bgCfg.auto ? ic("check", { cls: "ic-ok" }) : ""}</span><span>${esc(t("models.bg_auto_pick"))}</span></div>`;
-        sh.body.innerHTML = autoRow + html;
-        const inp = sh.body.querySelector("#ordBgSearch");
-        if (inp) {
-          inp.oninput = () => { st.filter = inp.value; draw(); };
-          if (typing) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-        }
-        if (o.cho.length) Promise.all(o.cho).then(() => { if (openPop && openPop.el === pop) draw(); });
-      };
-      sh.body.onclick = (e) => {
-        if (e.target.closest("[data-goto]")) { closePop(); return; }   // "fix it on the Models page": this IS that page
-        if (e.target.closest("[data-bgauto]")) { closePop(); save({ auxiliary: { auto: true } }); return; }
-        const it = e.target.closest(".mb-item[data-model]");
-        if (it) { closePop(); save({ auxiliary: { provider: it.dataset.prov, model: it.dataset.model } }); return; }
-        const h = e.target.closest(".mb-prov[data-prov]");
-        if (h && h.dataset.prov) { st.expanded = st.expanded === h.dataset.prov ? "" : h.dataset.prov; draw(); }
-      };
-      draw();
-    };
-
-    // ---- "Use again now" on a card the router skips for a quota refusal ----
-    const retry = async (pid) => {
-      const fd = new FormData();
-      fd.append("provider", pid);
-      try { await fetch("/routing/retry", { method: "POST", body: fd }); } catch (e) {}
-      c.again();
-    };
-    el.querySelectorAll("[data-retry]").forEach(b => b.onclick = () => { b.disabled = true; retry(b.dataset.retry); });
-
-    // ---- background work runs on this card (owner 05/11/2026: "the card should say which one does background work") --
-    const setBg = (pid) => save({ auxiliary: { provider: pid, model: c.prof(pid).model || "" } });
-    el.querySelectorAll("[data-setbg]").forEach(b => b.onclick = () => { b.disabled = true; setBg(b.dataset.setbg); });
-    el.querySelectorAll("[data-cccheck]").forEach(b => b.onclick = () => refreshClaudeCard(el, true));
-
-    // ---- Disconnect asks in a sheet first; each provider then leaves its own way (disconnectCard) ----
-    const discSheet = (btn, pid) => {
-      const p = cardOf(pid);
-      const q = pid === "anthropic-cli" ? t("models.cc_logout_confirm")
-        : t(pid === "antigravity-cli" ? "models.agy_disc_q" : "models.disc_q", { ten: p.label });
-      confirmSheet(btn, t("models.disc_t", { ten: p.label }), q, t("models.disconnect"), "log-out",
-        () => disconnectCard(el, pid, btn, p.label, true));
-    };
-    el.querySelectorAll("[data-disccard]").forEach(b => b.onclick = () => discSheet(b, b.dataset.disccard));
-
-    // ---- a card's ⋯: every action of the card in one pull-up sheet, grouped as in the approved design ----
-    el.querySelectorAll("[data-cmenu]").forEach(b => b.onclick = () => {
-      const pid = b.dataset.cmenu, p = cardOf(pid);
-      const i = c.order.indexOf(pid), n = c.order.length;
-      const card = b.closest(".prov-card");
-      const q = (sel) => card && card.querySelector(sel);
-      const chip = (k) => () => { const x = q(`.ord-chips[data-p="${pid}"] [data-ordpop="${k}"]`); if (x) x.click(); };
-      const pr = c.prof(pid);
-      const check = q("[data-agycheck], [data-grokcheck]");
-      const until = c.limited[pid] ? new Date(c.limited[pid] * 1000).toLocaleString([], { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
-      menuSheet(b, p.label, [
-        [{ ic: "cpu", label: t("models.change_model").replace(/\s*▾$/, ""), sub: pr.model || defName(pid), run: chip("model") },
-         { ic: "gauge", label: t("models.eff_title"), sub: c.effName(pr.reasoning), run: chip("eff") }],
-        [c.limited[pid] && { ic: "rotate-cw", label: t("models.retry_now"), sub: t("models.retry_now_d", { gio: until }), tone: "warn", run: () => retry(pid) }],
-        [c.bgCfg.provider === pid
-          ? { ic: "workflow", label: t("models.bg_running"), sub: t("models.bg_d"), tone: "bgsel", sel: true }
-          : { ic: "workflow", label: t("models.use_bg"), sub: t("models.bg_d"), run: () => setBg(pid) }],
-        [i > 0 && { ic: "star", label: t("models.make_main"), sub: t("models.make_main_d"), tone: "acc", run: () => save({ order: MO.move(c.order, i, 0) }) },
-         i > 1 && { ic: "arrow-up", label: t("models.move_up"), run: () => save({ order: MO.move(c.order, i, i - 1) }) },
-         i >= 0 && i < n - 1 && { ic: "arrow-down", label: t("models.move_down"), run: () => save({ order: MO.move(c.order, i, i + 1) }) }],
-        [q("[data-addkey]") && { ic: "key-round", label: t("models.acct_add"), sub: t("models.acct_add_d"), run: () => (isGw(pid) ? advSheet(b, null, pid) : addKeySheet(b, pid)) },
-         q("[data-addacc]") && { ic: "user-plus", label: t("models.pacct_add"), sub: t("models.pacct_add_d"), run: () => planSheet(b, pid) },
-         // A plan card with one account has no list to rename it from: its name is edited here.
-         PLAN_CLI.indexOf(pid) >= 0 && (c.accts[pid] || []).length < 2 && !(pid === "anthropic-cli" && p.auth_mode === "api_key")
-           && { ic: "pencil", label: t("models.acname_edit"), sub: ACCT_NAMES[pid] || t("models.acname_none"),
-                run: () => renamePlan(b, pid, "main", p.label, ACCT_NAMES[pid]) },
-         pid === "anthropic-cli" ? { ic: "refresh-cw", label: t("qs.recheck"), sub: t("models.check_d"), run: () => refreshClaudeCard(el, true) }
-           : check && { ic: "refresh-cw", label: t("qs.recheck"), sub: t("models.check_d"), run: () => check.click() }],
-        // Claude Code on an API key: the key is chosen with the card's own switch, there is no plan login to drop.
-        [!(pid === "anthropic-cli" && p.auth_mode === "api_key") && { ic: "log-out", label: t("models.disconnect_full"), sub: t("models.disc_d"),
-          danger: true, run: () => discSheet(b, pid) }],
-      ], i === 0 ? "MAIN · " + c.kindTag(p) : t("models.ord_backup", { n: i }) + " · " + c.kindTag(p), logoOf(pid));
-    });
-  }
-
-  // One Disconnect for every card (owner 05/11/2026: "check that every model card can be disconnected"). Each
-  // provider keeps its own way out: a plan logs out, an API card forgets its keys, a home Ollama forgets its address,
-  // Antigravity runs its own sign-out when it has one and is switched off in Javis either way. The card then leaves
-  // the usage order and the next card becomes MAIN.
-  const DISC_URL = { "anthropic-cli": "/claude/logout", "openai-oauth": "/oauth/openai/disconnect",
-                     "grok-cli": "/grok/logout", "antigravity-cli": "/antigravity/logout" };
-  // `sure`: the Models page already asked in its own sheet.
-  async function disconnectCard(el, pid, btn, label, sure) {
-    const q = pid === "anthropic-cli" ? t("models.cc_logout_confirm")
-      : t(pid === "antigravity-cli" ? "models.agy_disc_q" : "models.disc_q", { ten: label || pid });
-    if (!sure && !window.confirm(q)) return;
-    if (btn) { btn.disabled = true; btn.textContent = t("models.disconnecting"); }
-    try {
-      if (DISC_URL[pid]) await fetch(DISC_URL[pid], { method: "POST" });
-      else if (pid === "ollama-local") {
-        const fd = new FormData();
-        fd.append("endpoint", "");
-        await fetch("/ollama-local/endpoint", { method: "POST", body: fd });
-      } else await saveSetting("model", { clear_key: pid });
-    } catch (e) {}
-    _daHoiModel.delete(pid);
-    if (el.isConnected) renderModelsCloudTab(el);
-  }
-
-  async function refreshClaudeCard(el, ep) {
-    const st = el.querySelector("#cliStatus"), act = el.querySelector("#cliAction");
-    if (!st || !act) { el._cliRedrawn = false; return; }
-    let d;
-    try { d = await (await fetch("/claude/status" + (ep ? "?refresh=1" : ""))).json(); }
-    catch (e) { el._cliRedrawn = false; st.textContent = t("models.cant_check"); return; }
-    veCapNhatClaude(el, d);
-    // The install box is drawn with the card from the provider list. A check made later can
-    // disagree (installed or removed meanwhile), so redraw the tab once; the flag stops a loop
-    // when the two sources keep disagreeing.
-    const hasBox = !!el.querySelector("#cliWarn-claude");
-    if (hasBox !== !!d.cli_missing && !el._cliRedrawn) {
-      el._cliRedrawn = true;
-      renderModelsCloudTab(el);
-      return;
-    }
-    el._cliRedrawn = false;
-    if (d.cli_missing) {
-      // Nothing to sign in to yet: the box above says how to install, so the card offers only
-      // Check again. A login button here could only fail with the same message again.
-      st.className = "prov-status";
-      st.textContent = t("models.st_no_cli", { ten: "Claude Code" });
-      act.innerHTML = `<div class="prov-action">
-          <button class="gcard-btn ghost" id="cliRecheck">${esc(t("models.recheck"))}</button></div>`;
-      el.querySelector("#cliRecheck").onclick = () => refreshClaudeCard(el, true);
-      return;
-    }
-    // KHÔNG hỏi được KHÁC hẳn "chưa đăng nhập", và trước bản này hai thứ đó vẽ y như nhau: một
-    // lần hết giờ (hay gặp lúc đổi Main Model, khi trang cùng lúc gọi mấy tiến trình con) là
-    // thẻ bày ra nút Đăng nhập, người dùng tưởng mất tài khoản rồi đi nối lại - trong khi
-    // chẳng có gì mất cả (chủ repo báo 2026-08-13). Chưa biết thì nói là chưa biết.
-    const inOrd = !!(act.closest && act.closest(".ord-card"));
-    const box = (mode) => {
-      act.innerHTML = `<div class="prov-tok" id="cliTok">${claudeTokenBox(d, mode, inOrd)}</div>`;
-      bindClaudeToken(el);
-    };
-    // A machine still on an Anthropic API key here (before 22/11/2026): its choice above says what runs.
-    if (d.auth_mode === "api_key") {
-      st.className = "prov-status" + (d.connected ? " on" : "");
-      st.textContent = d.connected ? t("models.st_connected") + " · " + t("models.auth_key") : t("models.st_no_login");
-      act.innerHTML = "";
-      return;
-    }
-    if (d.auth_mode === "token" && d.auth_token && d.auth_token.set) {
-      st.className = "prov-status" + (d.auth_token.expired ? "" : " on");
-      st.textContent = d.auth_token.expired ? t("models.tok_expired") : t("models.st_connected") + acctNameTag("anthropic-cli");
-      box("saved");
-      return;
-    }
-    // KHÔNG hỏi được KHÁC hẳn "chưa đăng nhập", và trước bản này hai thứ đó vẽ y như nhau: một
-    // lần hết giờ (hay gặp lúc đổi Main Model, khi trang cùng lúc gọi mấy tiến trình con) là
-    // thẻ bày ra nút Đăng nhập, người dùng tưởng mất tài khoản rồi đi nối lại - trong khi
-    // chẳng có gì mất cả (chủ repo báo 2026-08-13). Chưa biết thì nói là chưa biết.
-    if (!d.connected && d.unknown) {
-      st.className = "prov-status";
-      st.textContent = t("models.st_unknown");
-      box("gate");
-      act.insertAdjacentHTML("beforeend", `<div class="prov-steps">
-          ${esc(t("models.cli_unk1"))} <b>${esc(t("models.cli_unk2"))}</b>
-          ${esc(t("models.cli_unk3"))}
-        </div>`);
-      return;
-    }
-    if (d.connected) {
-      // Still on the CLI's own sign-in (before 22/11/2026): it keeps running until it runs out; one button moves it
-      // to a long-lived token so it is not signed out midway.
-      st.className = "prov-status on";
-      st.textContent = t("models.st_connected") + acctLine("anthropic-cli", [d.email, d.plan])
-        + (d.stale ? " · " + t("models.st_stale") : "");
-      box("switch");
-      return;
-    }
-    // The status line stays short; a CLI error (it can run to several sentences) goes in the
-    // message line under the buttons, where it has the full width of the card.
-    st.className = "prov-status";
-    st.textContent = t("models.st_no_login");
-    box("gate");
-  }
-
-  // Dòng "Claude Code bản nào + nút Cập nhật". Danh sách model của gói Claude đọc từ chính
-  // binary `claude`, nên CLI cũ là model mới (Sonnet 5.5) không hiện - Claude Code không tự
-  // cập nhật khi chỉ được Javis gọi chạy ngầm. Server tự chạy `claude update` mỗi ngày; nút
-  // này là để khỏi phải chờ.
-  function veCapNhatClaude(el, d) {
-    const box = el.querySelector("#cliUpd");
-    if (!box) return;
-    // No CLI on this machine: a version line and an update button would describe a program
-    // that is not there (the record of the last update outlives an uninstall).
-    box.style.display = d.cli_missing ? "none" : "";
-    if (d.cli_missing) { box.innerHTML = ""; return; }
-    // Docker: the explanation folds into (i) next to the product name (0.214.0).
-    if (d.cap_nhat_docker) { box.innerHTML = `<div>Claude Code${infoBtn()}</div>${infoBody(esc(t("models.cc_upd_docker")))}`; return; }
-    const cn = d.cap_nhat || {};
-    // Daily auto-update switch (customer report 0.270, code 18). The env var
-    // JAVIS_CLAUDE_AUTO_UPDATE=0 forces it off on the server, so the switch then shows off and locked.
-    const envOff = !!d.auto_update_env_off, autoOn = d.auto_update !== false && !envOff;
-    const parts = [];
-    if (cn.sau) parts.push(t("models.cc_upd_ver", { v: cn.sau }));
-    if (cn.ts) parts.push(t("models.cc_upd_last", { luc: new Date(cn.ts * 1000).toLocaleString(LOC(), { dateStyle: "short", timeStyle: "short" }) }));
-    // The Claude Agent SDK package follows the same switch (server/sdk_update.py). The running server keeps the
-    // version it started with, so a newer one on disk is announced as waiting for a restart.
-    const sdk = d.sdk || {};
-    const sdkRun = sdk.loaded || sdk.installed;
-    if (sdkRun) parts.push(t("models.cc_sdk_ver", { v: sdkRun }));
-    const sdkWait = sdk.restart_needed && sdk.installed ? `<div>${esc(t("models.cc_sdk_restart", { v: sdk.installed }))}</div>` : "";
-    box.innerHTML = `${parts.length ? `<div>${esc(parts.join(" · "))}</div>` : ""}${sdkWait}
-      <div class="cc-auto-row" style="display:flex;align-items:center;gap:10px;margin-top:8px;font-size:16px">
-        <label for="cliAutoUpd" style="flex:1;cursor:pointer">${esc(t("models.cc_auto_label"))}${infoBtn()}</label>
-        <label class="toggle"><input type="checkbox" id="cliAutoUpd"${autoOn ? " checked" : ""}${envOff ? " disabled" : ""}><span></span></label>
-      </div>
-      ${infoBody(esc(t("models.cc_auto_info")))}
-      ${envOff ? `<div>${esc(t("models.cc_auto_env_off"))}</div>` : ""}
-      <div class="prov-action">
-        <button class="gcard-btn ghost" id="cliUpdBtn">${esc(t("models.cc_upd_btn"))}</button>
-      </div>
-      <div id="cliUpdMsg" class="prov-msg"></div>`;
-    const btn = box.querySelector("#cliUpdBtn"), msg = box.querySelector("#cliUpdMsg");
-    const sw = box.querySelector("#cliAutoUpd");
-    if (sw) sw.onchange = async () => {
-      const want = !!sw.checked;
-      sw.disabled = true;
-      const r = await saveSetting("model", { claude_auto_update: want });
-      sw.disabled = false;
-      if (!r || r.ok === false) {
-        sw.checked = !want;   // not saved: put the switch back so it shows the real state
-        msg.innerHTML = Icons.warn(t("models.cc_auto_save_fail"));
-        return;
-      }
-      msg.textContent = t(want ? "models.cc_auto_on_done" : "models.cc_auto_off_done");
-    };
-    btn.onclick = async () => {
-      btn.disabled = true;
-      msg.textContent = t("models.cc_upd_running");
-      let r;
-      try { r = await (await fetch("/claude/update", { method: "POST" })).json(); }
-      catch (e) { btn.disabled = false; msg.textContent = t("common.net_err"); return; }
-      btn.disabled = false;
-      // The same press also looked for a newer Agent SDK: say so after the Claude Code result, whatever that was.
-      const sk = r.sdk || {};
-      const sdkNote = sk.changed ? " " + t("models.cc_sdk_done", { truoc: sk.from || "?", sau: sk.to || "" })
-        : (sk.ok === false && !sk.docker && sk.error ? " " + t("models.cc_sdk_fail") + " " + sk.error : "");
-      if (!r.ok) { msg.innerHTML = Icons.warn(t("models.cc_upd_fail") + " " + (r.error || "") + sdkNote); return; }
-      if (!r.doi) { msg.textContent = t("models.cc_upd_same", { v: r.sau || "" }) + sdkNote; return; }
-      const moi = (r.model_moi || []).join(", ");
-      msg.innerHTML = CHECK_ICON + " " + esc(t("models.cc_upd_done", { truoc: r.truoc || "?", sau: r.sau })
-        + (moi ? " " + t("models.cc_upd_new", { ds: moi }) : "") + sdkNote);
-    };
-  }
-
-  // ---- Long-lived Claude token (2026-11-22): `claude setup-token` run by Javis, or a token pasted ----
-  // Owner's report: the plan's sign-in "reached its time limit" and every bot and job stopped. A one-year token is
-  // Anthropic's own answer for unattended runs; the card gets one with a link and a code, like Sign in with Claude.
-  // `mode`: "gate" (not connected: the one way in), "saved" (runs on the token), "switch" (still on the old sign-in).
-  // `d`: /claude/status. `inOrd`: the card sits in the usage order, whose own row already has Disconnect.
-  function claudeTokenBox(d, mode, inOrd) {
-    const tk = d.auth_token || {};
-    const auto = d.auth_token_auto !== false;
-    const help = infoBody(`${esc(t(mode === "switch" ? "models.tok_switch_info" : "models.tok_info"))}
-      <div class="prov-cmd"><code>claude setup-token</code></div>
-      <div>${esc(t("models.tok_info_plan"))}</div>`);
-    const paste = `<div class="prov-action prov-code" id="cliTokPaste"${auto ? " hidden" : ""}>
-        <input class="js-input" id="cliTokIn" type="password" placeholder="${esc(t("models.tok_ph"))}"
-          autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
-        <button class="gcard-btn ghost" type="button" data-tok-save="1">${esc(t("models.tok_save"))}</button>
-      </div>`;
-    const disc = inOrd ? "" : `<button class="gcard-btn ghost danger" type="button" id="cliLogout">${esc(t("models.disconnect"))}</button>`;
-    const pasteBtn = auto ? `<button class="gcard-btn ghost" type="button" data-tok-paste="1">${esc(t("models.tok_paste"))}</button>` : "";
-    if (mode === "saved") {
-      // Anthropic ends each token after a year and only a new sign-in makes another, so the card shows the date (owner
-      // 22/11/2026: "since it is the rule, keep showing the date"), turns amber in the last two weeks, and the bell
-      // reminds a week before.
-      const day = tk.expires_at ? new Date(tk.expires_at * 1000).toLocaleDateString(LOC(), { dateStyle: "medium" }) : "";
-      const warn = !!tk.expires_at && (tk.expired || (tk.days_left || 0) <= 14);
-      const when = !tk.expires_at ? "" : tk.expired ? t("models.tok_expired")
-        : t("models.tok_until", { ngay: day, n: Math.max(0, tk.days_left || 0) });
-      return `<div class="prov-tok-row${warn ? " warn" : ""}">${ic(warn ? "triangle-alert" : "key-round")}
-          <span>${esc(t("models.tok_saved", { tail: tk.tail || "" }))}${when ? " · " + esc(when) : ""}</span>${infoBtn()}</div>
-        ${help}
-        <div class="prov-action">
-          ${auto ? `<button class="gcard-btn${warn ? "" : " ghost"}" type="button" data-tok-get="1">${esc(t("models.tok_new"))}</button>` : ""}
-          ${pasteBtn}${disc}
-        </div>
-        ${paste}
-        <div id="cliTokMsg" class="prov-msg"></div>`;
-    }
-    if (mode === "switch") {
-      return `<div class="prov-action">
-          ${auto ? `<button class="gcard-btn ghost" type="button" data-tok-get="1">${esc(t("models.tok_switch"))}</button>` : pasteBtn}
-          ${infoBtn()}${disc}
-        </div>
-        ${help}
-        ${paste}
-        <div id="cliTokMsg" class="prov-msg"></div>`;
-    }
-    return `<div class="prov-action">
-        ${acctNameField("anthropic-cli")}${auto ? `<button class="gcard-btn" type="button" data-tok-get="1">${esc(t("models.tok_connect"))}</button>` : ""}
-        ${pasteBtn}
-        <button class="gcard-btn ghost" type="button" id="cliRecheck">${esc(t("models.recheck"))}</button>${infoBtn()}
-      </div>
-      ${help}
-      ${paste}
-      <div id="cliTokMsg" class="prov-msg">${d.error ? Icons.warn(d.error) : ""}</div>`;
-  }
-
-  function bindClaudeToken(el) {
-    const box = el.querySelector("#cliTok");
-    if (!box) return;
-    const msg = () => box.querySelector("#cliTokMsg");
-    const done = () => { renderModelsCloudTab(el); };
-    const pasteBtn = box.querySelector("[data-tok-paste]");
-    if (pasteBtn) pasteBtn.onclick = () => {
-      const row = box.querySelector("#cliTokPaste");
-      if (!row) return;
-      row.hidden = false;
-      const inp = row.querySelector("#cliTokIn");
-      if (inp) inp.focus();
-    };
-    const inp = box.querySelector("#cliTokIn");
-    const saveBtn = box.querySelector("[data-tok-save]");
-    if (inp && saveBtn) inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); saveBtn.click(); } });
-    if (saveBtn) saveBtn.onclick = async () => {
-      const val = ((inp && inp.value) || "").replace(/\s+/g, "");
-      if (!val) { if (inp) inp.focus(); return; }
-      saveBtn.disabled = true;
-      const fd = new FormData(); fd.append("token", val);
-      let r;
-      try { r = await (await fetch("/claude/token", { method: "POST", body: fd })).json(); }
-      catch (e) { saveBtn.disabled = false; const m = msg(); if (m) m.textContent = t("common.net_err"); return; }
-      saveBtn.disabled = false;
-      if (r && r.ok) { done(); return; }
-      const m = msg(); if (m) m.innerHTML = Icons.warn((r && r.error) || t("models.tok_bad"));
-    };
-    const discBtn = box.querySelector("#cliLogout");
-    if (discBtn) discBtn.onclick = async () => {
-      // Disconnecting drops the token (and the CLI's own sign-in); only connecting again brings it back.
-      if (!confirm(t("models.cc_logout_confirm"))) return;
-      discBtn.disabled = true; discBtn.textContent = t("models.disconnecting");
-      try { await fetch("/claude/logout", { method: "POST" }); } catch (e) {}
-      done();
-    };
-    const re = box.querySelector("#cliRecheck");
-    if (re) re.onclick = () => refreshClaudeCard(el, true);
-    const getBtn = box.querySelector("[data-tok-get]");
-    if (getBtn) getBtn.onclick = async () => {
-      const name = takeAcctName(el, "anthropic-cli");
-      if (name === null) return;
-      try { await savePlanName("anthropic-cli", name); } catch (e) {}
-      startClaudeToken(el, box);
-    };
-  }
-
-  async function startClaudeToken(el, box) {
-    const m0 = box.querySelector("#cliTokMsg");
-    if (m0) m0.textContent = t("models.getting_link");
-    let r;
-    try { r = await (await fetch("/claude/token/start", { method: "POST" })).json(); }
-    catch (e) { if (m0) m0.textContent = t("common.net_err"); return; }
-    if (!r || !r.ok) { if (m0) m0.innerHTML = Icons.warn((r && r.error) || t("models.cant_start")); return; }
-    box.innerHTML = `
-      <div class="prov-note" style="line-height:1.7">
-        <b>1)</b> ${esc(t("models.tok_s1"))}<br>
-        <a href="${esc(safeHref(r.url))}" target="_blank" rel="noopener" style="color:var(--link-ink);word-break:break-all">${esc(r.url || t("models.no_link"))}</a><br>
-        <b>2)</b> ${esc(t("models.cli_s2"))}
-        <div class="gcard-meta">${esc(t("models.cli_s2_nocode"))}</div>
-        <div class="prov-action prov-code">
-          <input class="js-input" id="cliTokCode" placeholder="${esc(t("models.code_ph"))}"
-            autocomplete="one-time-code" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done">
-          <button class="gcard-btn" type="button" id="cliTokCodeBtn">${esc(t("models.code_send"))}</button>
-        </div>
-        <span id="cliTokMsg2" class="gcard-meta"></span>
-      </div>`;
-    const m2 = box.querySelector("#cliTokMsg2");
-    const ci = box.querySelector("#cliTokCode"), cb = box.querySelector("#cliTokCodeBtn");
-    let stopped = false, busy = false, timer = 0;
-    const t0 = Date.now();
-    // On a machine with a browser the command finishes by itself after the sign-in (the page shows no code, owner
-    // report 02/11/2026), so the card asks the command itself, and asks again the moment the owner comes back here.
-    const stop = () => {
-      stopped = true; clearTimeout(timer);
-      window.removeEventListener("focus", now); document.removeEventListener("visibilitychange", now);
-    };
-    const poll = async () => {
-      if (stopped || busy) return;
-      clearTimeout(timer);
-      if (!el.isConnected || Date.now() - t0 > 15 * 60 * 1000) { stop(); return; }
-      busy = true;
-      let d = null; try { d = await (await fetch("/claude/token/poll")).json(); } catch (e) {}
-      busy = false;
-      if (stopped) return;
-      if (d && d.token) { stop(); renderModelsCloudTab(el); return; }
-      if (d && d.ended) { stop(); if (m2) m2.innerHTML = Icons.warn(d.error || t("models.login_incomplete")); return; }
-      timer = setTimeout(poll, 2500);
-    };
-    const now = () => { if (!document.hidden) poll(); };
-    window.addEventListener("focus", now);
-    document.addEventListener("visibilitychange", now);
-    timer = setTimeout(poll, 2500);
-    const link = box.querySelector("a[href]");
-    if (link && ci) link.addEventListener("click", () => setTimeout(() => ci.focus(), 300));
-    if (ci && cb) ci.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); cb.click(); } });
-    if (cb) cb.onclick = async () => {
-      const code = ((ci && ci.value) || "").replace(/\s+/g, "");
-      if (!code) { if (m2) m2.textContent = t("models.code_empty"); if (ci) ci.focus(); return; }
-      if (ci) ci.value = code;
-      if (m2) m2.textContent = t("models.confirming");
-      cb.disabled = true;
-      const fd = new FormData(); fd.append("code", code);
-      let rr;
-      try { rr = await (await fetch("/claude/token/code", { method: "POST", body: fd })).json(); }
-      catch (e) { cb.disabled = false; if (m2) m2.textContent = t("common.net_err"); return; }
-      cb.disabled = false;
-      if (rr && rr.ok) { stop(); renderModelsCloudTab(el); return; }
-      // After a refused code Claude wants a fresh sign-in, so the way on is a new link, right under the reason.
-      if (m2) {
-        m2.innerHTML = Icons.warn((rr && rr.error) || t("models.code_wrong"))
-          + `<div class="prov-action"><button class="gcard-btn ghost" type="button" data-tok-again="1">${esc(t("models.tok_again"))}</button></div>`;
-        const again = m2.querySelector("[data-tok-again]");
-        if (again) again.onclick = () => { stop(); startClaudeToken(el, box); };
-      }
-    };
-  }
-
-  // ---- ChatGPT OAuth device-code: lấy mã → mở link → poll tới khi kết nối ----
-  async function startOauthLogin(el) {
-    const msg = el.querySelector("#oauthMsg");
-    if (msg) msg.textContent = t("models.initing");
-    let d;
-    try { d = await (await fetch("/oauth/openai/start", { method: "POST" })).json(); }
-    catch (e) { if (msg) msg.textContent = t("models.server_err"); return; }
-    if (d.error) { if (msg) msg.textContent = t("models.err") + " " + d.error; return; }
-    try { window.open(d.verification_uri, "_blank"); } catch (e) {}
-    if (msg) msg.innerHTML = `${esc(t("models.oauth_open"))} <a href="${esc(safeHref(d.verification_uri))}" target="_blank">${esc(d.verification_uri)}</a> ${esc(t("models.oauth_enter"))} <b style="font-size:1.15em;letter-spacing:1px">${esc(d.user_code)}</b> <span style="opacity:.6">${esc(t("models.oauth_wait"))}</span>`;
-    const iv = Math.max(2, (d.interval || 5)) * 1000;
-    const t0 = Date.now();
-    const poll = async () => {
-      if (Date.now() - t0 > 16 * 60 * 1000) { if (msg) msg.textContent = t("models.expired"); return; }
-      let p;
-      try { p = await (await fetch("/oauth/openai/poll", { method: "POST" })).json(); }
-      catch (e) { setTimeout(poll, iv); return; }
-      if (p.status === "connected") {
-        if (msg) msg.innerHTML = CHECK_ICON + " " + esc(t("models.oauth_done"));
-        _daHoiModel.delete("openai-oauth");   // vừa đăng nhập xong: cho phép hỏi lại danh sách
-        renderModelsCloudTab(el); return;
-      }
-      if (p.status === "error") { if (msg) msg.textContent = t("models.err") + " " + (p.error || ""); return; }
-      setTimeout(poll, iv);
-    };
-    setTimeout(poll, iv);
-  }
-
-  // ---- ChatGPT OAuth qua trình duyệt: mở link → user dán lại URL callback → đổi token ----
-  async function startOauthBrowser(el) {
-    const msg = el.querySelector("#oauthMsg");
-    if (msg) msg.textContent = t("models.initing");
-    let d;
-    try { d = await (await fetch("/oauth/openai/browser/start", { method: "POST" })).json(); }
-    catch (e) { if (msg) msg.textContent = t("models.server_err"); return; }
-    if (d.error) { if (msg) msg.textContent = t("models.err") + " " + d.error; return; }
-    if (!d.authorize_url) { if (msg) msg.textContent = t("models.no_feature"); return; }
-    try { window.open(d.authorize_url, "_blank"); } catch (e) {}
-    if (msg) msg.innerHTML =
-      `${esc(t("models.br_1"))} <a href="${esc(safeHref(d.authorize_url))}" target="_blank">${esc(t("models.br_link"))}</a>. `
-      + `${esc(t("models.br_2"))}`
-      + `<div style="display:flex;gap:6px;margin-top:6px">`
-      + `<input id="oauthCb" class="js-input" placeholder="${esc(t("models.cb_ph"))}" style="flex:1;min-width:180px">`
-      + `<button class="gcard-btn" id="oauthCbBtn">${esc(t("models.confirm"))}</button></div>`
-      + `<div id="oauthCbMsg" class="gcard-meta" style="margin-top:4px;opacity:.75"></div>`;
-    const btn = el.querySelector("#oauthCbBtn");
-    if (btn) btn.onclick = async () => {
-      const cb = (el.querySelector("#oauthCb").value || "").trim();
-      const m2 = el.querySelector("#oauthCbMsg");
-      if (!cb) { if (m2) m2.textContent = t("models.cb_first"); return; }
-      btn.disabled = true; if (m2) m2.textContent = t("models.confirming");
-      let p;
-      try {
-        p = await (await fetch("/oauth/openai/browser/finish", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callback: cb }),
-        })).json();
-      } catch (e) { if (m2) m2.textContent = t("common.net_err"); btn.disabled = false; return; }
-      if (p.status === "connected") {
-        if (msg) msg.innerHTML = CHECK_ICON + " " + esc(t("models.oauth_done"));
-        _daHoiModel.delete("openai-oauth");
-        renderModelsCloudTab(el); return;
-      }
-      if (m2) m2.innerHTML = Icons.warn(p.error || t("models.not_yet"));
-      btn.disabled = false;
-    };
-  }
-
-  // ---- Picker model (kiểu Hermes SET MAIN MODEL) ----
-  function openModelPicker(providers, main, onDone, opts) {
-    // opts (tuỳ chọn) để dùng lại hộp này cho MODEL VIỆC NỀN, không chỉ model chính:
-    //   {title, note, save(provider, model)}. Thiếu opts = hành vi cũ (đổi model chính).
-    opts = opts || {};
-    const SAVE = opts.save || ((prov, mod) => saveSetting("model", { main: { provider: prov, model: mod } }));
-    let filterQ = "";   // giữ chữ đang lọc qua mỗi lần vẽ lại (bấm provider là draw() dựng lại DOM)
-    let modal = document.getElementById("modelPicker");
-    if (!modal) { modal = document.createElement("div"); modal.id = "modelPicker"; modal.className = "mp-overlay"; document.body.appendChild(modal); }
-    let selProv = main.provider || (providers[0] && providers[0].id);
-    // "đang chọn" phải so với main truyền vào, KHÔNG dùng p.is_main: is_main do server tính cho
-    // MODEL CHÍNH, nên ở chế độ model việc nền nó sẽ đánh dấu nhầm nhà cung cấp của model chính.
-    let selModel = (selProv === main.provider) ? (main.model || null) : null;
-    const liveCache = {};      // pid -> {models:[], live:bool} - model load động từ API provider
-    let loadingProv = null;
-
-    const modelsFor = (pid) => (liveCache[pid] && liveCache[pid].models) || (providers.find(x => x.id === pid) || {}).models || [];
-    const tagFor = (pid) => {
-      if (loadingProv === pid && !liveCache[pid]) return " · " + t("models.mp_loading_tag");
-      if (!liveCache[pid]) return "";
-      return liveCache[pid].live ? " · live" : " · catalog";
-    };
-
-    async function ensureModels(pid) {
-      if (liveCache[pid]) { draw(); return; }
-      loadingProv = pid; draw();
-      let res = null;
-      try {
-        const force = pid === "openai-oauth" ? "&refresh=1" : "";
-        res = await (await fetch("/provider/models?provider=" + encodeURIComponent(pid) + force)).json();
-      } catch (e) {}
-      const stat = (providers.find(x => x.id === pid) || {}).models || [];
-      liveCache[pid] = (res && res.models && res.models.length)
-        ? { models: res.models, live: !!res.live }
-        // Rỗng thì GIỮ LẠI lý do server nói. Trước đây nuốt mất nên hộp chọn chỉ còn một câu
-        // chung chung "chưa kết nối hoặc không có model", đọc xong vẫn không biết phải làm gì.
-        : { models: stat, live: false, error: (res && res.error) || "" };
-      if (loadingProv === pid) loadingProv = null;
-      if (pid === selProv) {   // model đang chọn không còn trong list mới → reset
-        const ms = liveCache[pid].models;
-        if (!selModel || ms.indexOf(selModel) < 0)
-          selModel = (pid === main.provider && ms.indexOf(main.model) >= 0) ? main.model : (ms[0] || null);
-      }
-      draw();
-    }
-
-    const draw = () => {
-      const models = modelsFor(selProv);
-      modal.innerHTML = `
-        <div class="mp-box">
-          <div class="mp-head">
-            <div><div class="mp-title">${esc(opts.title || "SET MAIN MODEL")}</div><div class="mp-sub">${esc(t("models.mp_current"))} ${esc(main.model || defName(main.provider))} · ${esc(main.provider || "")}</div></div>
-            <button class="mp-x" data-act="close">${X_ICON}</button>
-          </div>
-          <input class="mp-filter" placeholder="${esc(t("models.mp_filter"))}" value="${esc(filterQ)}">
-          <div class="mp-body">
-            <div class="mp-provs">${providers.map(p => `
-              <button class="mp-prov ${p.id === selProv ? "active" : ""}" data-prov="${p.id}">
-                <div class="mp-prov-l">${esc(p.label)}</div>
-                <div class="mp-prov-c">${esc(p.id)}${p.id === main.provider ? " · " + esc(t("models.mp_using")) : ""}${esc(tagFor(p.id))}${p.configured ? "" : " · " + WARN_ICON + " " + esc(t("models.mp_need_conn"))}</div>
-              </button>`).join("")}</div>
-            <div class="mp-models">${models.length ? models.map(mod => `
-              <button class="mp-model ${mod === selModel ? "sel" : ""}" data-mod="${esc(mod)}">${esc(mod)}${(selProv === main.provider && mod === main.model) ? ` <span class="mp-cur">${esc(t("models.mp_using"))}</span>` : ""}</button>`).join("")
-                : (loadingProv === selProv ? '<div class="mp-empty">' + esc(t("models.mp_loading")) + '</div>'
-                    : '<div class="mp-empty">' + esc((liveCache[selProv] && liveCache[selProv].error)
-                        || t("models.mp_empty")) + '</div>')}</div>
-          </div>
-          <div class="mp-foot">
-            <span class="mp-note">${esc(opts.note || t("models.mp_note"))}</span>
-            <div><button class="mp-btn" data-act="close">${esc(t("common.cancel"))}</button><button class="mp-btn primary" data-act="switch" ${selModel ? "" : "disabled"}>${esc(opts.title ? t("models.mp_pick") : "Switch")}</button></div>
-          </div>
-        </div>`;
-      modal.querySelectorAll(".mp-prov").forEach(b => b.onclick = () => {
-        selProv = b.dataset.prov;
-        const ms = modelsFor(selProv);
-        selModel = (selProv === main.provider && ms.indexOf(main.model) >= 0) ? main.model : (liveCache[selProv] ? (ms[0] || null) : null);
-        ensureModels(selProv);
-      });
-      modal.querySelectorAll(".mp-model").forEach(b => b.onclick = () => { selModel = b.dataset.mod; draw(); });
-      modal.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = () => modal.classList.remove("open"));
-      const applyFilter = () => {
-        const q = filterQ.toLowerCase();
-        modal.querySelectorAll(".mp-prov,.mp-model").forEach(x => { x.style.display = (!q || x.textContent.toLowerCase().includes(q)) ? "" : "none"; });
-      };
-      modal.querySelector(".mp-filter").oninput = (e) => { filterQ = e.target.value || ""; applyFilter(); };
-      applyFilter();   // đổi provider xong vẫn giữ nguyên chữ đang lọc, khỏi gõ lại
-      const sw = modal.querySelector('[data-act="switch"]');
-      if (sw) sw.onclick = async () => {
-        if (!selModel) return;
-        sw.disabled = true; sw.textContent = t("settings.saving");
-        await SAVE(selProv, selModel);
-        modal.classList.remove("open");
-        if (onDone) onDone();
-      };
-    };
-    ensureModels(selProv);
-    modal.classList.add("open");
-  }
-
-  // ---- Trang MCP - quản lý server công cụ ngoài cho engine Claude Code ----
   async function postJson(url, obj, timeoutMs) {
     // Hạn chờ: request treo (vd server bận vòng lặp sự kiện) phải nổi lên thành lỗi đọc
     // được, chứ không để nút bấm chìm mãi. 0 = không giới hạn (giữ hành vi cũ cho chỗ khác).
@@ -5726,24 +3238,16 @@
         : String(e) };
     } finally { if (timer) clearTimeout(timer); }
   }
-  // ==== Trang Kết nối: kho connector + đa tài khoản (qua MCP hub) ====
-  const PERM_META = {
-    readonly: { key: "cs.cn_perm_readonly", color: "var(--link-ink)" },
-    safe: { key: "cs.cn_perm_safe", color: "var(--warn-ink)" },
-    full: { key: "cs.cn_perm_full", color: "var(--red)" },
-  };
-  // Nhãn cách đăng nhập bằng tiếng người - dân thường không cần biết OAuth là gì
-  // "none" = connector KHÔNG cần thông tin đăng nhập nào (vd Shopify: endpoint công khai,
-  // chỉ cần biết địa chỉ cửa hàng). Nhãn phải nói đúng chuyện đó, đừng để user đi tìm key.
-  const AUTH_BADGE = { apikey: "cs.cn_auth_apikey", qr: "cs.cn_auth_qr", oauth: "cs.cn_auth_oauth", none: "cs.cn_auth_none" };
   let _connPoll = null;
-
+  let _qrCancel = null;
   function closeConnModal() {
     const m = document.getElementById("connectModal");
     // Gỡ luôn tay bắt "bấm ra ngoài": node này dùng lại cho mọi hộp của trang, để sót handler
     // của lượt trước là hộp sau vừa mở đã tự đóng vì cú bấm còn đang nổi bọt lên.
     if (m) { m.classList.remove("open"); m.onclick = null; }
     if (_connPoll) { clearInterval(_connPoll); _connPoll = null; }
+    // A QR sign-in still waiting when the box closes is stopped, so its helper process does not wait out the timeout.
+    if (_qrCancel) { const stop = _qrCancel; _qrCancel = null; try { stop(); } catch (e) {} }
   }
   // `pkm=true`: dùng vỏ hộp thoại MỘT CỘT đã dựng sẵn cho trang Kho (xem khối .pkm trong
   // console.css). `.mp-box` mặc định là lưới hai cột của bộ chọn model; nhồi một màn hình đọc
@@ -5759,7 +3263,8 @@
     // nhét max-width nội tuyến đè lên: style nội tuyến thắng cả media query, và hộp sẽ kẹt ở
     // bề ngang máy tính ngay trên màn hình điện thoại.
     m.innerHTML = '<div class="mp-box' + (pkm ? " pkm" : "")
-      + (pkm ? '"' : '" style="max-width:' + (maxw || 520) + 'px"') + '>'
+      // min() with 94vw: a plain inline max-width replaced the stylesheet's 94vw, so on a phone the box grew past the screen.
+      + (pkm ? '"' : '" style="max-width:min(' + (maxw || 520) + 'px, 94vw)"') + '>'
       + (pkm ? '<div class="pkm-nam"></div>' : "") + html + '</div>';
     m.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closeConnModal);
     // Bấm ra NGOÀI hộp là đóng - nhưng CHỈ ở biến thể pkm. Đóng luôn an toàn về mặt hậu quả
@@ -5773,1522 +3278,20 @@
   function mHead(title) {
     return '<div class="mp-head"><div class="mp-title">' + title + '</div><button class="mp-x" data-act="close">' + X_ICON + '</button></div>';
   }
-  // Shared from the start, not only once the Connections page has been opened: the brain backup box on the
+  // Shared from the start, not only once the Apps page has been opened: the brain backup box on the
   // Self-learning page (backup-link.js) opens the GitHub sign-in and its repo picker in this same dialog.
   window.JavisConnModal = { open: connModal, head: mHead, close: closeConnModal };
-  function permChip(p) {
-    const m = PERM_META[p] || PERM_META.full;
-    return '<span class="perm-chip" style="color:' + m.color + ';border-color:' + m.color + '55">' + esc(window.t(m.key)) + '</span>';
-  }
-  function iconInner(con) {
-    // Trường icon của connector có 3 dạng, xử lý theo thứ tự:
-    //   URL/đường dẫn ảnh (logo hãng) → <img>
-    //   tên icon Lucide               → dựng SVG
-    //   thứ khác                      → in thẳng
-    // Nhánh cuối để giữ catalog TỰ THÊM của người dùng vẫn hiện được: nếu họ
-    // để emoji thì cứ hiện emoji, đừng biến thành dấu hỏi.
-    const src = (con && con.icon) || "plug";
-    if (/^(https?:|\/)/.test(src)) {
-      return '<img class="ico-img" src="' + esc(src) + '" alt="" loading="lazy">';
-    }
-    return Icons.has(src) ? ic(src) : esc(src);
-  }
-  function connChip(c) {
-    return '<button class="conn-chip' + (c.enabled ? "" : " off") + '" data-conn="' + c.id + '">'
-      + '<span class="cdot' + (c.enabled ? " on" : "") + '">●</span> ' + esc(c.label || c.name || "?")
-      + (c.is_default ? ' <span class="cstar">' + ic("star", { cls: "ic-fill" }) + '</span>' : "") + " " + permChip(c.perm) + '</button>';
-  }
-
-  // ── Sức khoẻ kết nối (khối A): tô chấm màu chip theo /connect/health + nút Kết nối lại ──
-  // `checked_at` là giây kiểu Unix (`connect_health.py` dùng `time.time()`).
-  //
-  // Hàm này thay `zlAgo` - một cái tên còn sót lại từ module Zalo đã gỡ, KHÔNG hề được định
-  // nghĩa ở đâu. Nó ném ReferenceError ngay giữa vòng tô chấm, mà `forEach` thì không bắt lỗi,
-  // nên mọi kết nối SAU cái đầu tiên có `checked_at` đều không được tô - và vòng làm mới 60
-  // giây lại ném thêm một lần nữa. Hỏng lặng lẽ: chấm cứ xám, không ai biết vì sao.
-  function _lucNao(ts) {
-    const s = Math.max(0, Math.floor(Date.now() / 1000 - Number(ts || 0)));
-    if (s < 60) return window.t("noti.ago_now");
-    if (s < 3600) return window.t("noti.ago_min", { count: Math.floor(s / 60) });
-    if (s < 86400) return window.t("noti.ago_hour", { count: Math.floor(s / 3600) });
-    return window.t("noti.ago_day", { count: Math.floor(s / 86400) });
-  }
-
-  let _healthTimer = null;
-  async function refreshConnHealth(el, conns, byId) {
-    if (!document.body.contains(el)) { clearInterval(_healthTimer); _healthTimer = null; return; }
-    let h = {};
-    try { h = (await (await fetch("/connect/health")).json()).health || {}; } catch (e) { return; }
-    el.querySelectorAll(".conn-chip[data-conn]").forEach(chip => {
-      const dot = chip.querySelector(".cdot");
-      if (!dot) return;
-      if (chip.classList.contains("off")) { chip.title = window.t("cs.cn_h_off"); return; }
-      const rec = h[chip.dataset.conn];
-      dot.classList.remove("hok", "herr", "hunk");
-      if (!rec) { dot.classList.add("hunk"); chip.title = window.t("cs.cn_h_unchecked"); return; }
-      const when = rec.checked_at ? " · " + window.t("cs.cn_h_checked") + " " + _lucNao(rec.checked_at) : "";
-      if (rec.ok) {
-        dot.classList.add("hok");
-        chip.title = window.t("cs.cn_h_ok", { so: rec.tools || 0 }) + when;
-      } else if (rec.kind === "starting") {
-        // Still in its first start (often an npx download): not an error yet, so amber, not red.
-        dot.classList.add("hunk");
-        chip.title = (rec.message || window.t("cs.cn_h_unchecked")) + when;
-      } else {
-        dot.classList.add("herr");
-        chip.title = (rec.message || window.t("app.err_cap")) + when;
-      }
-    });
-    // Connection chết vì HẾT PHIÊN ĐĂNG NHẬP → nút sửa ngay trên card, khỏi mò vào menu
-    el.querySelectorAll(".conn-fix").forEach(b => b.remove());
-    (conns || []).forEach(c => {
-      const rec = h[c.id];
-      if (!rec || rec.ok || rec.kind !== "auth" || !c.enabled) return;
-      const chip = el.querySelector('.conn-chip[data-conn="' + c.id + '"]');
-      if (!chip) return;
-      const fix = document.createElement("button");
-      fix.className = "conn-chip conn-fix";
-      fix.innerHTML = ic("repeat") + " " + esc(window.t("cs.cn_reconnect")) + " " + esc(c.label || "");
-      fix.onclick = () => reconnectAccount(el, c, byId[c.connector_id]);
-      chip.after(fix);
-    });
-  }
-
-  // Kết nối lại GIỮ NGUYÊN connection (id, label, quyền, deny) - không xoá tạo lại.
-  // `ctx` comes only from the account menu ("sign in again / change key"): there an OAuth account whose form takes a
-  // client ID and secret (every Google OAuth service) opens a form to change or borrow the key first. The red
-  // "Reconnect" chip passes no ctx and keeps its one-tap sign-in.
-  function reconnectAccount(el, c, con, ctx) {
-    // Kết nối TỰ THÊM không có ô key khai trong catalog để "thay key", nên kết nối lại chính là
-    // mở lại form của nó ở chế độ Sửa (đổi URL, header, lệnh, env).
-    if ((c.connector_id || "custom") === "custom" && c.auth !== "oauth") { closeConnModal(); return openMcpForm(el, c); }
-    if (ctx && con && con.auth_type === "oauth" && hasClientFields(con)) return openOauthReKey(el, c, con, ctx);
-    if ((c.auth || "") === "oauth" || (con && con.auth_type === "oauth")) {
-      postJson("/connect/oauth/start", { id: c.id }).then(r => {
-        if (!r || r.ok === false) { alert(window.t("cs.cn_signin_fail") + " " + ((r && r.error) || window.t("cs.cn_error_low"))); return; }
-        window.open(r.url, "_blank");
-        // Đăng nhập xong quay lại tab này: vẽ lại để đèn và nút "Kết nối lại" cập nhật ngay.
-        window.addEventListener("focus", () => renderConnect(el), { once: true });
-      });
-      return;
-    }
-    openReKey(el, c, con, ctx);
-  }
-  // Donors for a form that changes THIS account's key: every other account of the family.
-  function otherAccounts(ctx, c) {
-    return ctx ? { conns: (ctx.conns || []).filter(x => x.id !== c.id), byId: ctx.byId } : null;
-  }
-  function openReKey(el, c, con, ctx) {
-    const flds = (con && con.fields) || [];
-    const rows = flds.map(f =>
-      '<label class="mcp-lb">' + esc(f.label || f.key)
-      + '<input class="js-input" data-rk="' + esc(f.key) + '" placeholder="' + esc(window.t("cs.cn_keep_old_ph")) + '"'
-      + ((/secret|password|token|key/i.test(f.key)) ? ' type="password"' : "") + '></label>').join("");
-    const m = connModal(mHead(esc(window.t("cs.cn_rekey_head")) + " " + esc(c.label || ""))
-      + '<div class="conn-form">' + (con ? reuseHtml(reuseDonors(con, otherAccounts(ctx, c)), con) : "")
-      + '<div class="mp-note">' + esc(window.t("cs.cn_rekey_note")) + '</div>'
-      + (rows || '<div class="mp-note">' + esc(window.t("cs.cn_rekey_nofield")) + '</div>')
-      + '<div class="mp-note" id="rkErr" style="color:var(--red)"></div></div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button>'
-      + (rows ? '<button class="mp-btn primary" id="rkGo">' + esc(window.t("cs.cn_save_check")) + '</button>' : "") + '</div>');
-    wireReuse(m, con, otherAccounts(ctx, c));
-    const go = m.querySelector("#rkGo");
-    if (go) go.onclick = async () => {
-      const fields = {};
-      m.querySelectorAll("[data-rk]").forEach(i => { if (i.value.trim()) fields[i.dataset.rk] = i.value.trim(); });
-      if (!Object.keys(fields).length && !m._reuseFrom) { m.querySelector("#rkErr").textContent = window.t("cs.cn_no_new_value"); return; }
-      go.disabled = true; go.textContent = window.t("settings.checking");
-      await postJson("/connect/update", { id: c.id, fields: fields, reuse_from: m._reuseFrom || "" });
-      const r = await postJson("/connect/health/check", { id: c.id });
-      if (r && r.ok) { closeConnModal(); renderConnect(el); return; }
-      go.disabled = false; go.textContent = window.t("cs.cn_save_check");
-      m.querySelector("#rkErr").innerHTML = Icons.warn((r && r.message) || window.t("cs.cn_still_fail"));
-    };
-  }
-  // Change the key of a Google OAuth account (Gmail, Calendar, Analytics, Ads, Tag Manager...), or borrow one saved
-  // for another Google service, then sign in again. Before this the menu could only sign in again with the key it had,
-  // so a client whose secret was replaced in Google Cloud could only be fixed by deleting the account.
-  function openOauthReKey(el, c, con, ctx) {
-    const flds = (con.fields || []).filter(f => f.key === "client_id" || f.key === "client_secret");
-    const rows = flds.map(f =>
-      '<label class="mcp-lb">' + esc(f.label || f.key)
-      + '<input class="js-input" data-f="' + esc(f.key) + '" placeholder="' + esc(window.t("cs.cn_keep_old_ph")) + '"'
-      + (f.key === "client_secret" ? ' type="password"' : "") + '></label>').join("");
-    const m = connModal(mHead(esc(window.t("cs.cn_rekey_head")) + " " + esc(c.label || ""))
-      + '<div class="conn-form">' + reuseHtml(reuseDonors(con, otherAccounts(ctx, c)), con)
-      + '<div class="mp-note">' + esc(window.t("cs.cn_rekey_note")) + '</div>'
-      + jsonDropHtml(con) + rows
-      + '<button class="mp-btn primary" id="orkGo">' + esc(window.t("cs.cn_oauth_save_open")) + '</button></div>'
-      + '<div class="mp-foot"><span class="mp-note" id="orkErr"></span><button class="mp-btn" data-act="close">'
-      + esc(window.t("common.close")) + '</button></div>');
-    wireWizCommon(m); wireJsonDrop(m); wireReuse(m, con, otherAccounts(ctx, c));
-    m.querySelector("#orkGo").onclick = async () => {
-      const err = m.querySelector("#orkErr"), go = m.querySelector("#orkGo");
-      const fields = {};
-      m.querySelectorAll("[data-f]").forEach(i => { if (i.value.trim()) fields[i.dataset.f] = i.value.trim(); });
-      go.disabled = true; err.textContent = "";
-      const r = await postJson("/connect/oauth/start", { id: c.id, connector_id: c.connector_id, fields: fields,
-        reuse_from: m._reuseFrom || "" });
-      go.disabled = false;
-      if (!r || r.ok === false) { err.textContent = (r && r.error) || window.t("app.err_cap"); return; }
-      window.open(r.url, "_blank");
-      err.textContent = window.t("cs.cn_oauth_after");
-      window.addEventListener("focus", () => renderConnect(el), { once: true });
-    };
-  }
-  function connectorCard(con, conns) {
-    const chips = conns.map(connChip).join("")
-      + '<button class="conn-chip add" data-addacc="' + esc(con.id) + '">＋ ' + esc(window.t("cs.cn_add_account")) + '</button>';
-    // Catalog descriptions run up to ~320 chars: two clamped lines, the full text in (i) (0.214.0).
-    const dai = (con.description || "").length > 100;
-    return '<div class="prov-card conn-card">'
-      + '<div class="prov-head"><span class="conn-ico">' + iconInner(con) + '</span>'
-      + '<div class="prov-info"><div class="prov-name">' + esc(con.name || con.id) + (dai ? infoBtn() : "") + '</div>'
-      + '<div class="prov-status j-clamp2">' + esc(con.description || "") + '</div>'
-      + (dai ? infoBody(esc(con.description)) : "")
-      + (con.guide_url ? '<a class="cat-doc" href="' + esc(safeHref(con.guide_url))
-          + '" target="_blank" rel="noopener">' + esc(window.t("cs.cn_guide_github")) + ' ↗</a>' : "")
-      + '</div></div>'
-      + '<div class="conn-accounts">' + chips + '</div>'
-      + '</div>';
-  }
-
-  // Tên danh mục trong catalog là tiếng Việt và là KHOÁ lọc (`data-cat`), nên chỉ dịch lúc vẽ
-  // chip/nhãn; xem `JavisI18n.catLabel`. Không có bộ dịch (test chạy tách file) thì giữ nguyên.
-  function nhanDanhMuc(x) {
-    const i = window.JavisI18n;
-    return i && typeof i.catLabel === "function" ? i.catLabel(x) : (x || "");
-  }
-
-  // ── Nhóm connector (khối B): mọi dịch vụ Google gom về MỘT card, bấm vào chọn dịch vụ ──
-  const GROUP_META = {
-    google: { name: "Google", icon: '<span class="gico">G</span>', category: "Văn phòng",
-              desc_key: "cs.cn_g_google" },
-    // Built in since 2026-11-05 (owner: a default connection next to GitHub): two ways in, token or web sign-in.
-    // No category here: the card takes its members' category from the catalog, so the filter chip matches it.
-    cloudflare: { name: "Cloudflare", icon: iconInner({ icon: "/static/logos/cloudflare.jpg" }), desc_key: "cs.cn_g_cloudflare" },
-  };
-  function catSolo(cat) { return cat.filter(c => !c.group); }
-  function groupCards(cat, conns) {
-    const byGroup = {};
-    cat.forEach(c => { if (c.group) (byGroup[c.group] = byGroup[c.group] || []).push(c); });
-    return Object.keys(byGroup).map(g => {
-      const meta = Object.assign({ name: g, icon: ic("plug"), category: byGroup[g][0].category || "Khác", desc: "" },
-                                 GROUP_META[g] || {});
-      const ids = byGroup[g].map(c => c.id);
-      const nConn = (conns || []).filter(x => ids.includes(x.connector_id)).length;
-      const gDesc = meta.desc_key ? window.t(meta.desc_key) : (meta.desc || "");
-      const dai = gDesc.length > 100;
-      return '<div class="cat-card" data-cat="' + esc(meta.category) + '">'
-        + '<div class="cat-ico">' + meta.icon + '</div>'
-        + '<div class="cat-name">' + esc(meta.name) + ' <span class="prov-kind">' + esc(window.t("cs.cn_services", { so: byGroup[g].length })) + '</span>'
-        + (nConn ? ' <span class="prov-kind" style="color:var(--green)">' + esc(window.t("cs.cn_linked_n", { so: nConn })) + '</span>' : "") + (dai ? infoBtn() : "") + '</div>'
-        + '<div class="cat-desc j-clamp2">' + esc(gDesc) + '</div>'
-        + (dai ? infoBody(esc(gDesc)) : "")
-        + '<button class="gcard-btn" data-groupopen="' + esc(g) + '">' + esc(window.t("cs.cn_pick_service")) + '</button>'
-        + '</div>';
-    }).join("");
-  }
-  function openGroupPicker(el, g, items, ctx, isFirst) {
-    const meta = GROUP_META[g] || { name: g };
-    const rows = items.map(c => {
-      const acc = (ctx.conns || []).filter(x => x.connector_id === c.id);
-      const badge = c.auth_type === "oauth" ? esc(window.t("cs.cn_signin_with", { ten: meta.name }))
-        : esc(window.t(c.auth_type === "qr" ? "cs.cn_auth_qr" : "cs.cn_auth_apikey"));
-      const short = (c.name || c.id).replace(/^Google\s+/, "");
-      return '<button class="conn-menu-btn gp-row" data-gp="' + esc(c.id) + '">'
-        + '<span class="gp-ico">' + iconInner(c) + '</span>'
-        + '<span class="gp-main"><span class="gp-name">' + esc(short)
-        + (c.status === "beta" ? ' <span class="prov-kind" style="color:var(--warn-ink)">beta</span>' : "")
-        + (acc.length ? ' <span class="prov-kind" style="color:var(--green)">' + esc(window.t("cs.cn_linked_n", { so: acc.length })) + '</span>' : "")
-        + '</span><span class="mp-note">' + esc(c.group_line || c.description || "") + '</span></span>'
-        + '<span class="prov-kind">' + badge + '</span></button>';
-    }).join("");
-    const m = connModal(mHead(esc(meta.name.toUpperCase()) + " - " + esc(window.t("cs.cn_pick_service_head")))
-      + '<div class="conn-menu">' + rows + '</div>'
-      + '<div class="mp-foot"><span class="mp-note">' + esc(window.t("cs.cn_reuse_note")) + '</span>'
-      + '<button class="mp-btn" data-act="close">' + esc(window.t("common.close")) + '</button></div>', 560);
-    m.querySelectorAll("[data-gp]").forEach(b => b.onclick = () => {
-      const con = items.find(x => x.id === b.dataset.gp);
-      closeConnModal();
-      openAddFlow(el, con, isFirst, ctx);
-    });
-  }
-
-  function catalogCard(con) {
-    const soon = con.status === "soon";
-    const dai = (con.description || "").length > 100;   // long: clamp + full text in (i)
-    const badge = '<span class="prov-kind">' + esc(AUTH_BADGE[con.auth_type] ? window.t(AUTH_BADGE[con.auth_type]) : (con.auth_type || "")) + '</span>'
-      + (con.status === "beta" ? ' <span class="prov-kind" style="color:var(--warn-ink)">beta</span>' : "")
-      + (soon ? ' <span class="prov-kind">' + esc(window.t("cs.cn_soon_badge")) + '</span>' : "");
-    // Nút gỡ: dọn kho cho gọn. KHÔNG xoá file trong system/ (cây code read-only trên Docker,
-    // và git pull sẽ mọc lại) - chỉ ghi vào STATE_DIR/core-off.json, nên cài lại được.
-    // Thẻ "Tự thêm (nâng cao)" không có nút này: nó là lối vào, không phải một dịch vụ.
-    const nutGo = con.id === "custom" ? ""
-      : '<button class="cat-x" data-coreoff="' + esc(con.id) + '" title="' + esc(window.t("cs.cn_core_off_title")) + '">'
-        + ic("x") + '</button>';
-    return '<div class="cat-card' + (soon ? " soon" : "") + '" data-cat="' + esc(con.category || "Khác") + '">'
-      + nutGo
-      + '<div class="cat-ico">' + iconInner(con) + '</div>'
-      + '<div class="cat-name">' + esc(con.name) + ' ' + badge + (dai ? infoBtn() : "") + '</div>'
-      + '<div class="cat-desc j-clamp2">' + esc(con.description || "") + '</div>'
-      + (dai ? infoBody(esc(con.description)) : "")
-      + (soon
-        ? '<button class="gcard-btn" disabled style="opacity:.5">' + esc(window.t("cs.cn_soon_btn")) + '</button>'
-          + (con.guide_url ? ' <a class="cat-doc" href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">docs ↗</a>' : "")
-        : '<button class="gcard-btn" data-connect="' + esc(con.id) + '">' + esc(window.t("models.connect")) + '</button>'
-          + (con.guide_url ? ' <a class="cat-doc" href="' + esc(safeHref(con.guide_url))
-              + '" target="_blank" rel="noopener">' + esc(window.t("cs.cn_guide")) + ' ↗</a>' : ""))
-      + '</div>';
-  }
-
-  // Connector này cần một công cụ tuỳ chọn mà máy chưa có? Nói ngay trong form đấu nối.
-  // Nhận biết theo LỆNH chứ không theo id, để connector đến từ gói hay tự thêm tay đều được
-  // nhắc như nhau (đúng cách mcp_store nhận biết ở phía server).
-  async function nhacCongCuThieu(m, con) {
-    const o = m && m.querySelector("#ctNhac");
-    if (!o) return;
-    const dau = ((con.command || "") + " " + (con.args || []).join(" ")).toLowerCase();
-    if (dau.indexOf("playwright") < 0) return;
-    let d = null;
-    try { d = await (await fetch("/tools/optional")).json(); } catch (e) { return; }
-    const ct = ((d && d.tools) || []).find(x => x.id === "browser");
-    if (!ct || ct.trang_thai === "san_sang") return;
-    o.innerHTML = '<div class="conn-risk">' + WARN_ICON + ' ' + esc(window.t("cs.ct_nhac_browser"))
-      + ' <a href="#" id="ctDiToi">' + esc(window.t("cs.ct_toi_trang")) + ' ↗</a></div>';
-    const a = o.querySelector("#ctDiToi");
-    if (a) a.onclick = (e) => {
-      e.preventDefault();
-      try { m.remove(); } catch (err) {}
-      _plView = "machine";   // land on "Software on this machine", where the browser is installed
-      try { Alpine.store("nav").go("plugins"); } catch (err) {}
-    };
-  }
-
-  function openAddFlow(el, con, isFirst, ctx) {
-    if (!con) return;
-    if (con.id === "custom") return openMcpForm(el);
-    if (con.auth_type === "qr") return openQrFlow(el, con, isFirst);
-    if (con.auth_type === "oauth") return openOauthFlow(el, con, ctx);
-    openApikeyFlow(el, con, isFirst, ctx);
-  }
-
-  // Ô đăng nhập của connector. `default` điền SẴN vào ô: có connector đòi một giá trị kỹ
-  // thuật mà người thường không thể tự biết (vd URL hồ sơ agent UCP của Shopify) - để trống
-  // thì họ đứng hình, mà ghi cứng trong code thì hết đổi được. Điền sẵn + cho sửa là vừa.
-  function fieldsHtml(con, rows) {
-    return (con.fields || []).map(f =>
-      '<label class="mcp-lb">' + esc(f.label || f.key)
-      + (f.multiline
-        ? '<textarea class="js-input" data-f="' + esc(f.key) + '" rows="' + rows + '" placeholder="' + esc(f.placeholder || "") + '">' + esc(f.default || "") + '</textarea>'
-        : '<input class="js-input" data-f="' + esc(f.key) + '" placeholder="' + esc(f.placeholder || "") + '" value="' + esc(f.default || "") + '">')
-      + '</label>').join("");
-  }
-
-  function openApikeyFlow(el, con, isFirst, ctx) {
-    const hasSteps = con.steps && con.steps.length;
-    const fields = fieldsHtml(con, 5);
-    const m = connModal(mHead(esc(window.t("cs.cn_connect_head")) + " " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">'
-      // Cảnh báo rủi ro phải hiện NGAY LÚC QUYẾT ĐỊNH, không đợi tới hộp thoại đổi quyền.
-      + (con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "")
-      // Chỗ NHẮC công cụ tuỳ chọn còn thiếu. Đặt ngay đây vì lúc người ta đấu Playwright mới
-      // là lúc phát hiện ra máy chưa có trình duyệt - bắt họ tự mò sang trang khác thì kết
-      // nối đấu xong vẫn không chạy và không ai hiểu vì sao.
-      + '<div id="ctNhac"></div>'
-      // A key saved for another Google service comes FIRST: with it, most of the setup steps below are already done.
-      + reuseHtml(reuseDonors(con, ctx), con)
-      // Có steps thì wizard từng bước THAY guide tường chữ (guide giữ làm fallback catalog cũ)
-      + (hasSteps ? stepsHtml(con)
-        : (con.guide ? '<div class="conn-guide">' + esc(con.guide) + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">' + esc(window.t("cs.cn_guide")) + ' ↗</a>' : "") + '</div>' : ""))
-      + oauthWizard(con)   // nút mở trang ngoài (vd "Tạo App Password") khi catalog khai auth.setup.links
-      + jsonDropHtml(con)
-      + fields
-      + '<label class="mcp-lb">' + esc(window.t("cs.cn_label_long")) + '<input class="js-input" id="cLabel"></label>'
-      + '</div>'
-      + '<div class="mp-foot"><span class="mp-note" id="cErr"></span><div><button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button><button class="mp-btn primary" id="cGo">' + esc(window.t("models.connect")) + '</button></div></div>');
-    wireWizCommon(m); wireJsonDrop(m); wireReuse(m, con, ctx);
-    nhacCongCuThieu(m, con);
-    m.querySelector("#cGo").onclick = async () => {
-      const fieldsVal = {};
-      m.querySelectorAll("[data-f]").forEach(inp => { fieldsVal[inp.dataset.f] = inp.value.trim(); });
-      const missing = missingField(m, con);
-      const err = m.querySelector("#cErr"), go = m.querySelector("#cGo");
-      if (missing) { err.textContent = window.t("cs.cn_missing") + " " + missing; return; }
-      go.disabled = true; go.textContent = window.t("cs.cn_checking_key"); err.textContent = "";
-      const r = await postJson("/connect/add", { connector_id: con.id, fields: fieldsVal,
-        label: m.querySelector("#cLabel").value.trim(), reuse_from: m._reuseFrom || "",
-        force: !!m._forceAdd });
-      if (!r.ok) {
-        err.textContent = r.error || window.t("app.err_cap");
-        // can_force = server chặn có lý do (vd connector cần trình duyệt trên máy chạy Javis
-        // mà đang mở qua domain public - issue #112). Bấm lần nữa là xác nhận vẫn muốn đấu.
-        if (r.can_force) { m._forceAdd = true; go.textContent = window.t("cs.cn_force_add"); }
-        else { go.textContent = window.t("models.connect"); }
-        go.disabled = false; return;
-      }
-      m.querySelector(".conn-form").innerHTML = '<div class="conn-ok">' + CHECK_ICON + ' ' + esc(window.t("cs.cn_added")) + ' <b>' + esc(r.label || con.name) + '</b> (' + esc(window.t("cs.cn_tools_n", { so: r.tools || 0 })) + ')'
-        + (isFirst ? '<div class="conn-hint">' + esc(window.t("cs.cn_hint_pos")) + '</div>' : "") + '</div>';
-      go.style.display = "none";
-      setTimeout(() => { closeConnModal(); renderConnect(el); }, 1600);
-    };
-  }
-
-  // Open the consent screen of a connector's companion store pack. Returns what `caiGoiKho` returned,
-  // or "" when there is nothing to offer. Never installs anything by itself.
-  async function moiGoiDiKem(el, pack) {
-    if (pack && !window.JavisPacks && window.JavisNapCham) await window.JavisNapCham.cho("packs");   // nạp chậm, 0.417.0
-    if (!pack || !window.JavisPacks || typeof window.JavisPacks.caiGoiKho !== "function") return "";
-    return window.JavisPacks.caiGoiKho(pack, { batSan: true, sauKhiCai: () => renderConnect(el) });
-  }
-
-  function openQrFlow(el, con, isFirst) {
-    const risk = con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "";
-    const guide = con.guide
-      ? '<div class="conn-guide">' + esc(con.guide)
-        + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url))
-          + '" target="_blank" rel="noopener">' + esc(window.t("cs.cn_guide_full")) + ' ↗</a>' : "")
-        + '</div>'
-      : "";
-    const m = connModal(mHead(esc(window.t("cs.cn_connect_head")) + " " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">' + risk + guide
-      + '<label class="mcp-lb">' + esc(window.t("cs.cn_label_short")) + '<input class="js-input" id="qLabel"></label>'
-      + '<button class="mp-btn primary" id="qGo">' + esc(window.t(con.risk ? "cs.cn_qr_risk" : "cs.cn_qr_show")) + '</button>'
-      + '<div id="qrZone"></div></div>'
-      + '<div class="mp-foot"><span class="mp-note" id="qErr"></span><button class="mp-btn" data-act="close">' + esc(window.t("common.close")) + '</button></div>');
-    m.querySelector("#qGo").onclick = async () => {
-      const err = m.querySelector("#qErr");
-      err.textContent = "";
-      const r = await postJson("/connect/zalo/start", { label: m.querySelector("#qLabel").value.trim() });
-      if (!r.ok) { err.textContent = r.error || window.t("app.err_cap"); return; }
-      m.querySelector("#qGo").style.display = "none";
-      const zone = m.querySelector("#qrZone");
-      zone.innerHTML = '<div class="mp-note" style="margin-top:8px">' + esc(window.t("cs.cn_qr_booting")) + '</div>';
-      _connPoll = setInterval(async () => {
-        let st;
-        try { st = await (await fetch("/connect/zalo/status?sid=" + encodeURIComponent(r.sid))).json(); } catch (e) { return; }
-        if (st.state === "qr" && st.qr) {
-          zone.innerHTML = '<img class="qr-img" src="' + st.qr + '"><div class="mp-note">' + esc(window.t("cs.cn_qr_howto")) + '</div>';
-        } else if (st.state === "done") {
-          clearInterval(_connPoll); _connPoll = null;
-          zone.innerHTML = '<div class="conn-ok">' + CHECK_ICON + ' ' + esc(window.t("cs.cn_signed_in")) + ' <b>' + esc(st.label || "Zalo") + '</b>'
-            + (isFirst ? '<div class="conn-hint">' + esc(window.t("cs.cn_hint_zalo")) + '</div>' : "") + '</div>';
-          setTimeout(() => {
-            closeConnModal(); renderConnect(el);
-            // 0.73.0: the extra tools of this service (Zalo: send images, tag people, read group images)
-            // live in a store pack. Offer it right away, through the pack's own consent screen, with
-            // "run now" pre-set: the user just connected this very service on purpose.
-            moiGoiDiKem(el, con.companion_pack);
-          }, 1800);
-        } else if (st.state === "error") {
-          clearInterval(_connPoll); _connPoll = null;
-          zone.innerHTML = "";
-          err.textContent = st.error || window.t("cs.cn_signin_err");
-          m.querySelector("#qGo").style.display = "";
-        }
-      }, 1500);
-    };
-  }
-
-  // Wizard cài đặt cho connector tự-tạo-app (Facebook/Meta): nút mở thẳng trang Developer
-  // + ô Redirect URI kèm nút sao chép. Chỉ hiện khi connector khai auth.setup trong catalog.
-  function oauthWizard(con) {
-    // Có steps (wizard từng bước) thì steps thay hẳn khối setup links cũ
-    if (con.steps && con.steps.length) return "";
-    const s = con.setup || {};
-    const hasLinks = Array.isArray(s.links) && s.links.length;
-    if (!hasLinks && !s.redirect) return "";
-    let h = '<div class="conn-wizard">';
-    if (hasLinks) {
-      h += '<div class="wiz-links">' + s.links.map(l =>
-        '<button type="button" class="mp-btn wiz-open" data-url="' + esc(l.url) + '">' + esc(l.label) + ' ↗</button>'
-      ).join("") + '</div>';
-    }
-    if (s.redirect) {
-      h += '<label class="mcp-lb">' + esc(window.t("cs.cn_redirect_lbl")) + '<div class="wiz-copy"><input class="js-input" id="wizRedirect" readonly value="' + esc(_redirectUri()) + '">'
-        + '<button type="button" class="mp-btn wiz-copy-btn" id="wizCopy">' + esc(window.t("cs.cn_copy")) + '</button></div></label>';
-    }
-    return h + '</div>';
-  }
-
-  // ── Khối B: wizard từng bước + kéo thả JSON + dùng lại key (nhóm Google) ──
-  function _redirectUri() {
-    // Theo ĐÚNG địa chỉ đang mở: VPS có tên miền thì ra https://<tên-miền>/... (trước đây
-    // ghi cứng localhost nên người chạy Hostinger dán vào là hỏng). Riêng 127.0.0.1 ép về
-    // localhost vì Meta chỉ miễn HTTP cho host 'localhost'.
-    return location.origin.replace("://127.0.0.1", "://localhost") + "/connect/oauth/callback";
-  }
-  function redirectCopyBox() {
-    const uri = _redirectUri();
-    return '<div class="wiz-copy"><input class="js-input" readonly value="' + esc(uri) + '">'
-      + '<button type="button" class="mp-btn wiz-copy-btn">' + esc(window.t("cs.cn_copy")) + '</button></div>';
-  }
-  // Ô sao chép TÊN MIỀN trần (không https, không /) - cho ô "Miền ứng dụng"
-  // (App Domains) của Facebook. Cũng động theo địa chỉ đang mở như redirect.
-  function domainCopyBox() {
-    const host = location.hostname === "127.0.0.1" ? "localhost" : location.hostname;
-    return '<div class="wiz-copy"><input class="js-input" readonly value="' + esc(host) + '">'
-      + '<button type="button" class="mp-btn wiz-copy-btn">' + esc(window.t("cs.cn_copy")) + '</button></div>';
-  }
-  function stepsHtml(con) {
-    const st = con.steps || [];
-    if (!st.length) return "";
-    return '<ol class="conn-steps">' + st.map(s =>
-      '<li>' + esc(s.text)
-      + (s.link ? ' <button type="button" class="mp-btn wiz-open step-link" data-url="' + esc(s.link) + '">' + esc(s.link_label || window.t("cs.cn_open_page")) + ' ↗</button>' : "")
-      + (s.copy === "redirect" ? redirectCopyBox() : s.copy === "domain" ? domainCopyBox() : "")
-      + '</li>').join("") + '</ol>';
-  }
-  function wireWizCommon(m) {
-    m.querySelectorAll(".wiz-open").forEach(b => { b.onclick = () => window.open(b.dataset.url, "_blank", "noopener"); });
-    m.querySelectorAll(".wiz-copy-btn").forEach(btn => btn.onclick = async () => {
-      const inp = btn.parentElement.querySelector("input");
-      if (!inp) return;
-      try { await navigator.clipboard.writeText(inp.value); }
-      catch (e) { inp.select(); try { document.execCommand("copy"); } catch (_) {} }
-      btn.innerHTML = esc(window.t("cs.ac_copied")) + " " + CHECK_ICON;
-      setTimeout(() => { btn.textContent = window.t("cs.cn_copy"); }, 1400);
-    });
-  }
-  function hasClientFields(con) {
-    const ks = (con.fields || []).map(f => f.key);
-    return ks.includes("client_id") && ks.includes("client_secret");
-  }
-  function jsonDropHtml(con) {
-    // CHỈ nhóm Google: Facebook/Meta cũng đặt tên field client_id/client_secret (nhãn App ID)
-    // nhưng không hề có file JSON để tải - từng mọc nhầm ô "tải từ Google" sang form Facebook.
-    // The Google key family, not the display group: Ads, Analytics and Tag Manager download the same JSON.
-    if (!hasClientFields(con) || con.key_family !== "google") return "";
-    return '<div class="json-drop" id="jsonDrop"><span id="jdMsg">' + ic("file-code") + ' ' + esc(window.t("cs.cn_jsondrop")) + '</span>'
-      + '<input type="file" accept=".json,application/json" style="display:none"></div>';
-  }
-  function wireJsonDrop(m) {
-    const z = m.querySelector("#jsonDrop");
-    if (!z) return;
-    const file = z.querySelector('input[type="file"]');
-    const msg = z.querySelector("#jdMsg");
-    const fill = (txt) => {
-      let c = null;
-      try { const d = JSON.parse(txt); c = d.web || d.installed || d; } catch (e) {}
-      if (!c || !c.client_id) {
-        z.classList.remove("ok"); z.classList.add("bad");
-        msg.innerHTML = WARN_ICON + " " + esc(window.t("cs.cn_json_bad"));
-        return;
-      }
-      const idI = m.querySelector('[data-f="client_id"]'), scI = m.querySelector('[data-f="client_secret"]');
-      if (idI) idI.value = c.client_id || "";
-      if (scI) scI.value = c.client_secret || "";
-      z.classList.remove("bad"); z.classList.add("ok");
-      msg.innerHTML = CHECK_ICON + " " + esc(window.t("cs.cn_json_ok")) + " (" + esc((c.client_id || "").slice(0, 28)) + "…)"
-        + (c.client_secret ? "" : " " + esc(window.t("cs.cn_json_nosecret")));
-    };
-    z.onclick = () => file.click();
-    file.onchange = () => { if (file.files[0]) file.files[0].text().then(fill); };
-    z.ondragover = (e) => { e.preventDefault(); z.classList.add("over"); };
-    z.ondragleave = () => z.classList.remove("over");
-    z.ondrop = (e) => {
-      e.preventDefault(); z.classList.remove("over");
-      const f = e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) f.text().then(fill);
-    };
-  }
-  // Sign-in keys one service of a key family can lend another, each lent as a whole set. Same list as
-  // REUSABLE_KEY_SETS in server/mcp_store.py, which does the copying: the browser never sees a key.
-  const REUSE_SETS = [["client_id", "client_secret"], ["service_account"]];
-  function reuseSets(con) {
-    const ks = ((con && con.fields) || []).map(f => f.key);
-    return REUSE_SETS.filter(s => s.every(k => ks.includes(k)));
-  }
-  // The keys both forms carry, so the right inputs grey out and count as given.
-  function sharedReuseKeys(con, donorCon) {
-    const theirs = reuseSets(donorCon).map(s => s.join(","));
-    return reuseSets(con).filter(s => theirs.includes(s.join(","))).reduce((a, s) => a.concat(s), []);
-  }
-  // Donors: accounts of any service of the same key family (key_family, from the server) that hold a key this form
-  // takes. Google Ads, Analytics and Search Console sit outside the Google card yet share its keys, so the display
-  // group is not enough. Google shows a client secret only once; a key kept here is the only copy many owners have.
-  function reuseDonors(con, ctx) {
-    if (!ctx || !con.key_family || !reuseSets(con).length) return [];
-    return (ctx.conns || []).filter(x => {
-      const cc = (ctx.byId || {})[x.connector_id] || {};
-      return cc.key_family === con.key_family && sharedReuseKeys(con, cc).length > 0;
-    });
-  }
-  // What to check when a borrowed key fails, by how this form signs in. Behind (i): it is only needed when it fails.
-  function reuseInfoKey(con) {
-    if (!hasClientFields(con)) return "cs.cn_reuse_info_sa";
-    return con.auth_type === "oauth" ? "cs.cn_reuse_info_oauth" : "cs.cn_reuse_info_local";
-  }
-  function reuseHtml(donors, con) {
-    if (!donors.length) return "";
-    return '<div class="reuse-row"><span class="mp-note">' + esc(window.t("cs.cn_reuse_row")) + infoBtn() + '</span>'
-      + infoBody(esc(window.t(reuseInfoKey(con || {}))))
-      + '<select class="js-input" id="reuseSel">' + donors.map(d =>
-        '<option value="' + esc(d.id) + '">' + esc(d.label || d.id) + '</option>').join("") + '</select>'
-      + '<button type="button" class="mp-btn" id="reuseBtn">' + esc(window.t("cs.cn_reuse_btn")) + '</button></div>';
-  }
-  function wireReuse(m, con, ctx) {
-    const btn = m.querySelector("#reuseBtn");
-    if (!btn) return;
-    btn.onclick = () => {
-      m._reuseFrom = m.querySelector("#reuseSel").value;
-      const donor = ((ctx && ctx.conns) || []).find(x => x.id === m._reuseFrom) || {};
-      m._reuseKeys = sharedReuseKeys(con || {}, ((ctx && ctx.byId) || {})[donor.connector_id] || {});
-      m._reuseKeys.forEach(k => {
-        m.querySelectorAll('[data-f="' + k + '"], [data-rk="' + k + '"]').forEach(i => {
-          i.value = ""; i.placeholder = window.t("cs.cn_reuse_ph"); i.disabled = true;
-        });
-      });
-      btn.innerHTML = CHECK_ICON + " " + esc(window.t("cs.cn_reuse_ok")); btn.disabled = true;
-    };
-  }
-  // Field client_id/secret coi như ĐÃ CÓ khi user chọn dùng lại key
-  function missingField(m, con) {
-    let missing = "";
-    m.querySelectorAll("[data-f]").forEach(inp => {
-      const k = inp.dataset.f, v = inp.value.trim();
-      const fd = (con.fields || []).find(x => x.key === k) || {};
-      const reused = m._reuseFrom && (m._reuseKeys || []).includes(k);
-      if (!v && !fd.optional && !reused) missing = fd.label || k;
-    });
-    return missing;
-  }
-
-  function openOauthFlow(el, con, ctx) {
-    // Provider không tự đăng ký client (vd Google) khai sẵn fields client_id/secret user tự tạo.
-    // Có ô multiline (vd google-ads cho dán sẵn file ADC làm đường lui) nên render y như luồng
-    // apikey, đừng ép hết thành input 1 dòng.
-    const hasSteps = con.steps && con.steps.length;
-    const fields = fieldsHtml(con, 4);
-    const m = connModal(mHead(esc(window.t("cs.cn_connect_head")) + " " + esc((con.name || "").toUpperCase()))
-      + '<div class="conn-form">'
-      // Cảnh báo rủi ro phải hiện NGAY LÚC QUYẾT ĐỊNH, không đợi tới hộp thoại đổi quyền.
-      + (con.risk ? '<div class="conn-risk">' + WARN_ICON + ' ' + esc(con.risk) + '</div>' : "")
-      // A key saved for another Google service comes FIRST: with it, most of the setup steps below are already done.
-      + reuseHtml(reuseDonors(con, ctx), con)
-      + (hasSteps ? stepsHtml(con)
-        : '<div class="conn-guide">' + esc(con.guide || window.t("cs.cn_oauth_guide"))
-          + (con.guide_url ? ' <a href="' + esc(safeHref(con.guide_url)) + '" target="_blank" rel="noopener">' + esc(window.t("cs.cn_guide")) + ' ↗</a>' : "") + '</div>')
-      + oauthWizard(con)
-      + jsonDropHtml(con)
-      + fields
-      + '<button class="mp-btn primary" id="oGo">' + esc(window.t(fields ? "cs.cn_oauth_save_open" : "cs.cn_oauth_open")) + '</button></div>'
-      + '<div class="mp-foot"><span class="mp-note" id="oErr"></span><button class="mp-btn" data-act="close">' + esc(window.t("common.close")) + '</button></div>');
-    wireWizCommon(m); wireJsonDrop(m); wireReuse(m, con, ctx);
-    m.querySelector("#oGo").onclick = async () => {
-      const err = m.querySelector("#oErr"), go = m.querySelector("#oGo");
-      const fieldsVal = {};
-      m.querySelectorAll("[data-f]").forEach(inp => { fieldsVal[inp.dataset.f] = inp.value.trim(); });
-      const missing = missingField(m, con);
-      if (missing) { err.textContent = window.t("cs.cn_missing") + " " + missing; return; }
-      go.disabled = true; err.textContent = "";
-      const r = await postJson("/connect/oauth/start", { connector_id: con.id, fields: fieldsVal,
-        reuse_from: m._reuseFrom || "" });
-      go.disabled = false;
-      if (!r.ok) { err.textContent = r.error || window.t("app.err_cap"); return; }
-      window.open(r.url, "_blank");
-      err.textContent = window.t("cs.cn_oauth_after");
-    };
-  }
-
-  function openPermPicker(el, c, con) {
-    const DESC = { readonly: "cs.cn_pd_readonly", safe: "cs.cn_pd_safe", full: "cs.cn_pd_full" };
-    const opts = ["readonly", "safe", "full"].map(p =>
-      '<button class="conn-menu-btn" data-p="' + p + '">' + permChip(p) + ' <span class="mp-note">' + esc(window.t(DESC[p])) + '</span></button>').join("");
-    const m = connModal(mHead(esc(window.t("cs.cn_perm_head")) + " " + esc(c.label || "")) + '<div class="conn-menu">' + opts + '</div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button></div>');
-    m.querySelectorAll("[data-p]").forEach(b => b.onclick = async () => {
-      const p = b.dataset.p;
-      if (p === "full") return openFullAck(el, c, con);
-      await postJson("/connect/update", { id: c.id, perm: p });
-      closeConnModal(); renderConnect(el);
-    });
-  }
-  function openFullAck(el, c, con) {
-    const text = (con && con.risk) ? con.risk : window.t("cs.cn_full_risk");
-    const m = connModal(mHead(WARN_ICON + " " + esc(window.t("cs.cn_full_head")))
-      + '<div class="conn-form"><div class="conn-risk">' + esc(text) + '</div>'
-      + '<label style="display:flex;gap:8px;align-items:center;cursor:pointer;font-size:14px"><input type="checkbox" id="ackChk"> ' + esc(window.t("cs.cn_full_ack")) + '</label></div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button><button class="mp-btn primary" id="ackGo" disabled>' + esc(window.t("cs.cn_full_btn")) + '</button></div>');
-    m.querySelector("#ackChk").onchange = (e) => { m.querySelector("#ackGo").disabled = !e.target.checked; };
-    m.querySelector("#ackGo").onclick = async () => {
-      await postJson("/connect/update", { id: c.id, perm: "full" });
-      closeConnModal(); renderConnect(el);
-    };
-  }
-
-  function openAccountMenu(el, c, con, ctx) {
-    const m = connModal(mHead(esc(c.label || window.t("cs.cn_account_fallback")))
-      + '<div class="conn-menu">'
-      + ((c.connector_id || "custom") === "custom"
-          ? '<button class="conn-menu-btn" data-m="edit">' + ic("settings") + ' ' + esc(window.t("cs.mf_menu_edit")) + '</button>' : "")
-      + '<button class="conn-menu-btn" data-m="test">' + ic("rotate-cw") + ' ' + esc(window.t("cs.cn_menu_test")) + '</button>'
-      + '<button class="conn-menu-btn" data-m="rekey">' + ic("repeat") + ' ' + esc(window.t("cs.cn_menu_rekey")) + '</button>'
-      + '<button class="conn-menu-btn" data-m="default"' + (c.is_default ? " disabled" : "") + '>' + ic("star") + ' ' + esc(window.t("cs.cn_menu_default")) + '</button>'
-      + '<button class="conn-menu-btn" data-m="rename">' + ic("pencil") + ' ' + esc(window.t("cs.fm_rename")) + '</button>'
-      + '<button class="conn-menu-btn" data-m="perm">' + ic("shield") + ' ' + esc(window.t("cs.cn_menu_perm")) + ' (' + esc(PERM_META[c.perm] ? window.t(PERM_META[c.perm].key) : c.perm) + ')</button>'
-      + '<button class="conn-menu-btn" data-m="deny">' + ic("ban") + ' ' + esc(window.t("cs.cn_menu_deny")) + ((c.deny_tools || []).length ? " (" + c.deny_tools.length + ")" : "") + '</button>'
-      + (con && con.cred_dir ? '<button class="conn-menu-btn" data-m="relogin">' + ic("key")
-          + ' ' + esc(window.t("cs.cn_menu_relogin")) + '</button>' : "")
-      + '<button class="conn-menu-btn" data-m="audit">' + ic("scroll") + ' ' + esc(window.t("cs.cn_menu_audit")) + '</button>'
-      + '<button class="conn-menu-btn" data-m="toggle">' + esc(c.enabled ? "○ " + window.t("cs.cn_menu_pause") : "● " + window.t("cs.cn_menu_resume")) + '</button>'
-      + '<button class="conn-menu-btn danger" data-m="del">' + ic("trash-2") + ' ' + esc(window.t("cs.cn_menu_del")) + '</button>'
-      + '</div><div class="mp-foot"><span class="mp-note" id="cmNote"></span><button class="mp-btn" data-act="close">' + esc(window.t("common.close")) + '</button></div>');
-    const note = m.querySelector("#cmNote");
-    m.querySelectorAll("[data-m]").forEach(b => b.onclick = async () => {
-      const act = b.dataset.m;
-      if (act === "test") {
-        note.textContent = window.t("cs.cn_testing");
-        const r = await postJson("/connect/test", { id: c.id });
-        note.innerHTML = r.ok ? CHECK_ICON + " OK - " + esc(window.t("cs.cn_tools_n", { so: r.tools || 0 })) + (r.label ? " (" + esc(r.label) + ")" : "") : WARN_ICON + " " + esc(r.error || window.t("cs.cn_error_low"));
-      } else if (act === "edit") {
-        closeConnModal(); openMcpForm(el, c);
-      } else if (act === "rekey") {
-        closeConnModal(); reconnectAccount(el, c, con, ctx);
-      } else if (act === "default") {
-        await postJson("/connect/default", { id: c.id }); closeConnModal(); renderConnect(el);
-      } else if (act === "rename") {
-        const v = prompt(window.t("cs.fm_new_name"), c.label || ""); if (v === null) return;
-        await postJson("/connect/update", { id: c.id, label: v.trim() }); closeConnModal(); renderConnect(el);
-      } else if (act === "perm") {
-        openPermPicker(el, c, con);
-      } else if (act === "deny") {
-        const v = prompt(window.t("cs.cn_deny_prompt"), (c.deny_tools || []).join(", "));
-        if (v === null) return;
-        await postJson("/connect/update", { id: c.id, deny_tools: v.split(",").map(x => x.trim()).filter(Boolean) });
-        closeConnModal(); renderConnect(el);
-      } else if (act === "relogin") {
-        // Nguồn tự giữ token ngoài Javis (workspace-mcp): nút Kết nối lại chỉ lưu key chứ không
-        // đụng được token, nên token cấp thiếu quyền là thiếu mãi. Đây là đường duy nhất bắt nó
-        // hỏi lại quyền.
-        if (!confirm(window.t("cs.cn_relogin_confirm", { ten: c.label || "" }))) return;
-        note.textContent = window.t("cs.cn_deleting");
-        const r = await postJson("/connect/relogin", { id: c.id });
-        note.innerHTML = (r && r.ok ? CHECK_ICON : WARN_ICON) + " " + esc((r && (r.message || r.error)) || window.t("app.err_cap"));
-      } else if (act === "audit") {
-        openAuditModal(c);
-      } else if (act === "toggle") {
-        await postJson("/connect/toggle", { id: c.id }); closeConnModal(); renderConnect(el);
-      } else if (act === "del") {
-        closeConnModal(); openPurgeModal(el, c, con);
-      }
-    });
-  }
-
-  function _dungLuong(b) {
-    b = Number(b || 0);
-    if (!b) return "";
-    if (b < 1024) return b + " B";
-    if (b < 1024 * 1024) return Math.round(b / 1024) + " KB";
-    return (b / 1024 / 1024).toFixed(1) + " MB";
-  }
-
-  // Đầu hộp thoại kiểu pkm: icon của dịch vụ, tiêu đề, dòng phụ, nút đóng. Cùng khuôn với
-  // hộp gỡ gói ở trang Kho (packs.js pkmDau) - hai màn hình "sắp xoá một thứ" nên trông như
-  // một, không phải hai thiết kế rời nhau.
-  function pgDau(tieuDe, phu, con) {
-    return '<div class="pkm-dau">'
-      + '<span class="pkm-ico">' + iconInner(con || { icon: "plug" }) + '</span>'
-      + '<div class="pkm-chu"><div class="pkm-ten">' + tieuDe + '</div>'
-      + (phu ? '<div class="pkm-phu">' + phu + '</div>' : "") + '</div>'
-      + '<button class="mp-x" data-act="close" title="' + esc(window.t("common.close")) + '">'
-      + X_ICON + '</button></div>';
-  }
-
-  /** Chân hộp thoại pkm: gắn THẲNG vào .mp-box chứ không nằm trong thân.
-   *  Nằm trong thân thì nó cuộn đi mất cùng nội dung, và với một hộp thoại xoá thì cái nút
-   *  phải luôn ở đáy, luôn nhìn thấy. Gọi lại nhiều lần cũng chỉ còn một chân. */
-  function pgChan(hop, html) {
-    if (!hop) return null;
-    const cu = hop.querySelector(".pkm-chan");
-    if (cu) cu.remove();
-    const el = document.createElement("div");
-    el.className = "pkm-chan";
-    el.innerHTML = html;
-    hop.appendChild(el);
-    el.querySelectorAll('[data-act="close"]').forEach(b => b.onclick = closeConnModal);
-    return el;
-  }
-
-  function pgPhu(ten, dichVu) {
-    return esc(ten || "")
-      + (dichVu ? ' <span class="pkm-nhe">· ' + esc(dichVu) + '</span>' : "");
-  }
-
-  async function openPurgeModal(el, c, con) {
-    // Hộp này VẼ TỪ /connect/purge-plan chứ không tự liệt kê. Lý do: danh sách "sẽ mất những
-    // gì" viết tay trong JS thì sau vài tháng nó lệch khỏi việc server thật sự làm, mà lệch
-    // theo hướng nguy hiểm - người dùng đọc thấy ít hơn thực tế. Server đi một vòng quét thật
-    // rồi trả về đúng cái nó sắp xoá.
-    //
-    // Vỏ hộp là .pkm (console.css) chứ KHÔNG phải .mp-body. `.mp-body` là lưới HAI CỘT dựng
-    // cho bộ chọn model, nên màn hình đọc-từ-trên-xuống này bị nó bẻ làm đôi: danh sách "sẽ
-    // mất" dạt sang cột phải, ô tích rơi ra khỏi mạch đọc, và mọi khoảng cách là của một bố
-    // cục khác. Đúng lỗi chủ repo báo 21/09 - bản .pkm đã được thiết kế sẵn từ trang Kho mà
-    // màn này chưa hề dùng tới.
-    let d;
-    connModal(pgDau(esc(window.t("cs.cn_pg_head")), pgPhu(c.label, con && con.name), con)
-      + '<div class="pkm-than" id="pgBody"><div class="pkm-danh"><div class="pkm-quay"></div>'
-      + '<div>' + esc(window.t("cs.cn_pg_checking")) + '</div></div></div>', 0, true);
-    try { d = await (await fetch("/connect/purge-plan?id=" + encodeURIComponent(c.id))).json(); }
-    catch (e) { d = { ok: false, error: String(e) }; }
-    const body = document.getElementById("pgBody");
-    if (!body) return;
-    const hop = body.parentNode;
-
-    // Hai lối cụt (đọc hỏng, kết nối đang bận): vẫn phải có nút đóng, không thì người dùng
-    // mắc lại trong một hộp chỉ có mỗi dòng chữ.
-    function cut(mau, chu) {
-      body.innerHTML = '<div class="pkm-canh ' + mau + '">'
-        + '<div class="pkm-canh-tieu">' + ic("triangle-alert")
-        + esc(window.t("cs.cn_pg_head")) + '</div><div>' + esc(chu) + '</div></div>';
-      pgChan(hop, '<button class="mp-btn" data-act="close">'
-                  + esc(window.t("common.close")) + '</button>');
-    }
-    if (!d || !d.ok) { cut("do", (d && d.error) || window.t("cs.cn_pg_read_err")); return; }
-    if (d.busy) { cut("vang", window.t("cs.cn_pg_busy")); return; }
-
-    const muc = (d.items || []).map(function (i) {
-      const co = _dungLuong(i.bytes);
-      return '<li>' + esc(i.label) + (i.n > 1 ? ' <b>&times;' + i.n + '</b>' : "")
-        + (co ? ' <span class="pkm-nhe">(' + co + ')</span>' : "")
-        + (i.note ? '<div class="pkm-o-phu">' + esc(i.note) + '</div>' : "")
-        + '</li>';
-    }).join("");
-
-    // Cảnh báo lấy từ CATALOG (trường purge_warning), không viết cứng ở đây: mất phiên quét QR
-    // là tính chất của connector, nên nó phải đi cùng connector chứ không nằm trong giao diện.
-    const nang = !!d.warning;
-    body.innerHTML =
-      (nang ? '<div class="pkm-canh vang"><div class="pkm-canh-tieu">' + ic("triangle-alert")
-                + esc(window.t("cs.cn_pg_warn_head")) + '</div><div>' + esc(d.warning)
-                + '</div></div>' : "")
-      + '<div class="pkm-canh do"><div class="pkm-canh-tieu">' + ic("trash-2")
-      + esc(window.t("cs.cn_pg_lost")) + '</div><ul class="pkm-mat">' + muc + '</ul></div>'
-      // Hàng gạt thay cho ô tích 13px: bấm được cả dải, và câu phụ nói thẳng mặc định là GIỮ
-      // nhật ký. Một ô tích trần thì người ta phải đoán bật hay tắt mới là an toàn.
-      + '<button class="pkm-gat" id="pgAudit" type="button" aria-pressed="false">'
-      + '<span><span class="pkm-gat-t">' + esc(window.t("cs.cn_pg_audit")) + '</span>'
-      + '<span class="pkm-gat-s">' + esc(window.t("cs.cn_pg_audit_note")) + '</span></span>'
-      + '<span class="pkm-cong"><span></span></span></button>'
-      + (nang ? '<div class="pkm-canh do"><div class="pkm-canh-tieu">' + ic("pen-line")
-                + esc(window.t("cs.cn_pg_type_a")) + ' ' + esc(d.label) + ' '
-                + esc(window.t("cs.cn_pg_type_b")) + '</div>'
-                + '<input class="mp-input" id="pgName" placeholder="'
-                + esc(window.t("cs.cn_pg_type_ph")) + '"></div>' : "");
-
-    pgChan(hop, '<span class="mp-note" id="pgNote"></span>'
-      + '<button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button>'
-      + '<button class="mp-btn danger" id="pgTrash">'
-      + esc(window.t(nang ? "cs.cn_pg_trash" : "cs.cn_menu_del")) + '</button>'
-      + (nang ? '<button class="mp-btn danger" id="pgHard">'
-                + esc(window.t("cs.cn_pg_hard")) + '</button>' : ""));
-
-    const gat = document.getElementById("pgAudit");
-    if (gat) gat.onclick = () => gat.setAttribute("aria-pressed",
-      gat.getAttribute("aria-pressed") === "true" ? "false" : "true");
-
-    const note = document.getElementById("pgNote");
-    async function chay(hard) {
-      note.textContent = window.t("cs.cn_deleting");
-      const r = await postJson("/connect/delete", {
-        id: c.id, hard: !!hard,
-        purge_audit: !!(gat && gat.getAttribute("aria-pressed") === "true")
-      });
-      if (!r || !r.ok) {
-        note.innerHTML = WARN_ICON + " " + esc((r && r.error) || window.t("app.err_cap"));
-        return;
-      }
-      closeConnModal();
-      renderConnect(el);
-    }
-    const nutTrash = document.getElementById("pgTrash");
-    if (nutTrash) nutTrash.onclick = () => chay(false);
-    const nutHard = document.getElementById("pgHard");
-    if (nutHard) nutHard.onclick = () => {
-      const v = (document.getElementById("pgName") || {}).value || "";
-      if (v.trim() !== (d.label || "").trim()) {
-        note.innerHTML = WARN_ICON + " " + esc(window.t("cs.cn_pg_name_mismatch"));
-        return;
-      }
-      chay(true);
-    };
-  }
-
-  async function openAuditModal(c) {
-    const m = connModal(mHead(esc(window.t("cs.cn_audit_head")) + " " + esc(c.label || "")) + '<div class="conn-audit" id="audBody">' + esc(window.t("common.loading")) + '</div>'
-      + '<div class="mp-foot"><button class="mp-btn" data-act="close">' + esc(window.t("common.close")) + '</button></div>', 640);
-    let d;
-    try { d = await (await fetch("/connect/audit?limit=80&id=" + encodeURIComponent(c.id))).json(); } catch (e) { d = { entries: [] }; }
-    const rows = (d.entries || []).map(e =>
-      '<div class="aud-row' + (e.ok ? "" : " bad") + '"><span class="aud-ts">' + esc((e.ts || "").replace("T", " ")) + '</span> '
-      + esc(e.tool || "") + ' <span class="mp-note">' + esc(e.mode || "") + "/" + esc(e.cls || "") + " · " + (e.ms || 0) + "ms</span>"
-      + (e.ok ? "" : '<div class="aud-err">' + esc(e.err || "") + '</div>') + '</div>').join("");
-    m.querySelector("#audBody").innerHTML = rows || '<div class="mp-note">' + esc(window.t("cs.cn_audit_empty")) + '</div>';
-  }
-  // Built-in MCP of a CLI (Claude Code / Codex), display only. "claude.ai Supabase" and
-  // "plugin:engineering:slack" read as "Supabase" and "slack"; the raw name stays in the tooltip.
-  function ambientName(name) {
-    const n = String(name || "");
-    if (/^claude\.ai /i.test(n)) return n.slice(10);
-    if (n.startsWith("plugin:")) return n.split(":").pop() || n;
-    return n;
-  }
-  function ambientHost(s) {
-    const u = s.url || "";
-    if (!u) return s.command || "";
-    try { return new URL(u).host; } catch (e) { return u; }
-  }
-  function ambientCard(s, kind) {
-    const ok = s.connected;
-    const host = ambientHost(s);
-    return '<div class="prov-card amb-card' + (ok ? "" : " amb-off") + '" title="' + esc(s.name) + '">'
-      + '<div class="prov-head"><span class="prov-shield ' + (ok ? "on" : "") + '">' + _shield(ok) + '</span>'
-      + '<div class="prov-info"><div class="prov-name">' + esc(ambientName(s.name))
-      + ' <span class="prov-kind">' + esc(kind || "claude code") + '</span></div>'
-      + '<div class="prov-status ' + (ok ? "on" : "") + '">'
-      + (ok ? ic("circle", { cls: "ic-fill ic-ok" }) + " " + esc(window.t("cs.cn_amb_ok"))
-            : WARN_ICON + " " + esc(s.status))
-      + (host ? ' <span class="amb-host">· ' + esc(host) + '</span>' : "")
-      + '</div></div></div></div>';
-  }
-  // Only the working ones: a source still waiting for its sign-in does nothing for the brain,
-  // so the list stays short (owner, 2026-10-25). The rest sit behind one "Show" line.
-  function ambientList(list, kind, emptyKey) {
-    if (!list.length) return '<div class="mp-empty">' + esc(window.t(emptyKey)) + '</div>';
-    const on = list.filter(s => s.connected);
-    const off = list.filter(s => !s.connected);
-    return on.map(s => ambientCard(s, kind)).join("")
-      + (on.length ? "" : '<div class="mp-empty">' + esc(window.t("cs.cn_amb_none_ok")) + '</div>')
-      + (off.length
-          ? '<div class="amb-hidden"><span>' + esc(window.t("cs.cn_amb_off_n", { count: off.length })) + '</span>'
-            + '<button class="mp-btn" type="button" data-amb-show>' + esc(window.t("cs.cn_amb_show")) + '</button></div>'
-            + '<div class="amb-off-list" hidden>' + off.map(s => ambientCard(s, kind)).join("") + '</div>'
-          : "");
-  }
-  // Tab đang mở của trang Kết nối. Để NGOÀI renderConnect vì trang tự vẽ lại sau mỗi lần
-  // đấu, ngắt hay gỡ dịch vụ - giữ trong hàm thì mỗi thao tác lại quăng người dùng về tab đầu.
-  let _mcpTab = "danoi";
-
-  async function renderConnect(el) {
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    let d;
-    try { d = await (await fetch("/connect/catalog")).json(); } catch (e) { el.innerHTML = placeholder("mcp", window.t("cs.cn_load_err")); return; }
-    const cat = d.catalog || [];
-    const conns = d.connections || [];
-    const byId = {};
-    cat.forEach(c => byId[c.id] = c);
-    byId.custom = { id: "custom", name: window.t("cs.cn_custom_name"), icon: "star", category: "Khác",
-                    description: window.t("cs.cn_custom_desc"), auth_type: "apikey" };
-    const st = await freshSettings();
-    const main = (st.model && st.model.main) || {};
-    const provs = (st.model && st.model.providers) || [];
-    // MỌI provider Javis hỗ trợ đều gọi được kho Kết nối: hai CLI (Claude Code, Codex) đi
-    // native, bốn provider API đi qua vòng gọi tool + hub trong _api_stream_mcp. Gemini từng
-    // thiếu trong danh sách này nên khách chạy Gemini bị banner vàng "chưa hỗ trợ gọi công cụ"
-    // dù bên dưới đã chạy MCP ngon - nhánh vàng giờ chỉ còn để chặn provider lạ.
-    const MCP_PROVIDERS = ["anthropic-cli", "openrouter", "openai", "anthropic-api", "gemini", "groq", "deepseek", "ollama", "ollama-local", "openai-compat", "anthropic-compat"];
-    const mainLabel = (provs.find(p => p.id === main.provider) || {}).label || main.provider || "-";
-    let warn = "";
-    // Only a problem is worth a banner here. The green "your engine uses the Connections store"
-    // notes were noise on every visit (owner, 2026-10-25).
-    if (main.provider !== "openai-oauth" && !MCP_PROVIDERS.includes(main.provider)) {
-      warn = `<div class="gcard" style="border:1px solid var(--warn-ink);background:rgba(185,130,31,.10);max-width:740px;margin-bottom:14px"><div class="gcard-meta" style="opacity:1">${WARN_ICON} ${esc(window.t("cs.cn_w_notool_a"))} <b>${esc(mainLabel)}</b> ${esc(window.t("cs.cn_w_notool_b"))} <b>Models</b>.</div></div>`;
-    }
-    const groups = {};
-    conns.forEach(c => { const k = c.connector_id || "custom"; (groups[k] = groups[k] || []).push(c); });
-    const connectedHtml = Object.keys(groups).map(cid =>
-      connectorCard(byId[cid] || { id: cid, name: cid, icon: "plug" }, groups[cid])).join("");
-    const cats = Array.from(new Set(cat.map(c => c.category || "Khác")));
-    const removed = d.removed || [];
-    const orphans = d.orphans || [];
-    // Kết nối mất khuôn thì `mcp_store.resolved` từ chối dựng dial spec, tức nó IM. Phải nói ra
-    // thay vì để người dùng ngồi đoán vì sao một nguồn đang có mà Javis bảo không có.
-    //
-    // Hai nguyên nhân, hai lối thoát khác hẳn nhau - trộn làm một là đẩy người dùng đi sai
-    // đường ở đúng lúc họ đang hoảng:
-    //   `co_trong_kho`  người dùng vừa tự gỡ dịch vụ đó → cài lại ở khu "Đã gỡ" ngay dưới.
-    //   không có        dịch vụ đã DỌN RA Javis Store (0.55.36 dọn 16 cái) → cài lại từ kho.
-    //
-    // Câu cũ ở nhánh thứ hai xui người dùng nâng cấp app hoặc bỏ kết nối đi. Từ 0.55.36 nó
-    // vừa sai vừa nguy hiểm: nâng cấp không mọc lại dịch vụ nữa, còn bỏ kết nối là vứt luôn
-    // credential họ đã đấu - trong khi thứ họ cần chỉ là bấm cài một gói.
-    const moCoiKho = orphans.filter(o => !o.co_trong_kho);
-    const banMoCoi = orphans.length
-      ? '<div class="conn-guide" style="border-left:3px solid var(--warn,#e0a33e);padding-left:10px;margin-bottom:12px">'
-        + WARN_ICON + ' <b>' + esc(window.t("cs.cn_orphan_head", { count: orphans.length })) + '</b> '
-        + orphans.map(o => esc(o.label)).join(", ") + '. '
-        + (orphans.some(o => o.co_trong_kho)
-            ? esc(window.t("cs.cn_orphan_local")) + ' ' : "")
-        + (moCoiKho.length
-            // Why and what reinstalling does: in (i); the reinstall buttons stay visible.
-            ? infoBtn() + infoBody(esc(window.t("cs.cn_orphan_store")))
-              // Nút xếp NGANG và chỉ rộng bằng chữ. `.gcard-btn` mặc định chiếm trọn hàng, nên
-              // để trần thì hai ba nút thành hai ba dải to đùng chồng lên nhau, trông như lỗi.
-              + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">'
-              + Array.from(new Set(moCoiKho.map(o => o.connector_id))).map(cid =>
-                  '<button class="gcard-btn" style="width:auto;flex:none" data-mocoi="' + esc(cid)
-                  + '">' + esc(window.t("cs.cn_orphan_btn", { ten: cid })) + '</button>').join("")
-              + '</div>'
-            : "")
-        + '</div>'
-      : "";
-    // A connected service whose extra tools moved to a store pack the machine does not have yet
-    // (0.73.0: Zalo -> javis.zalo). Javis never installs a pack silently, so it has to be said here.
-    const banDiKem = (d.companions || []).filter(c => c.state !== "installed").map(c =>
-      '<div class="conn-guide" style="border-left:3px solid var(--warn,#e0a33e);padding-left:10px;margin-bottom:12px">'
-      + WARN_ICON + ' ' + esc(window.t(c.state === "disabled" ? "cs.cn_companion_disabled" : "cs.cn_companion_missing",
-                                    { ten: c.name, goi: c.pack }))
-      + '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center">'
-      + '<button class="gcard-btn" style="width:auto;flex:none" data-dikem="' + esc(c.pack) + '" data-dikem-tt="' + esc(c.state) + '">'
-      + esc(window.t(c.state === "disabled" ? "cs.cn_companion_enable" : "cs.cn_companion_install")) + '</button>'
-      + '<span class="mp-note" data-dikem-note="' + esc(c.pack) + '"></span></div></div>').join("");
-    const khuDaGo = removed.length
-      ? '<details class="cview-section"><summary><h3 style="display:inline">◆ ' + esc(window.t("cs.cn_removed_head")) + ' '
-        + '<span style="opacity:.5">' + esc(window.t("cs.cn_removed_n", { count: removed.length })) + '</span></h3></summary>'
-        + '<div class="gcard-meta" style="max-width:740px;margin-top:10px">' + esc(window.t("cs.cn_removed_desc")) + '</div>'
-        + '<div class="prov-list" style="margin-top:12px">'
-        + removed.map(r => '<div class="prov-row"><div class="prov-ico">' + iconInner(r) + '</div>'
-            + '<div class="prov-main"><div class="prov-name">' + esc(r.name) + '</div>'
-            + '<div class="prov-meta">' + esc(nhanDanhMuc(r.category)) + '</div></div>'
-            + '<button class="gcard-btn" data-coreon="' + esc(r.id) + '">' + esc(window.t("store.reinstall")) + '</button></div>').join("")
-        + '</div></details>'
-      : "";
-    el.innerHTML = warn + banMoCoi + banDiKem
-      // Hai TAB, không phải một mạch cuộn. Trang này gộp hai danh sách rất khác nhau:
-      // thứ đang chạy, và thứ có thể đấu thêm. Gộp lại thì người đã đấu vài chục tài
-      // khoản phải cuộn qua hết đống đó mới tới chỗ đấu cái mới.
-      //
-      // Cả hai khối đều NẰM TRONG DOM, chỉ ẩn đi - phần dây nối bên dưới tìm theo id và
-      // chạy một lần cho cả hai, nên đổi tab không phải vẽ lại hay nối lại gì cả.
-      + '<div id="mcpTabDaNoi"' + (_mcpTab === "danoi" ? "" : " hidden") + '>'
-      + '<div class="cview-section"><h3>◆ ' + esc(window.t("cs.cn_connected_head")) + ' <span style="opacity:.5" id="connCount" data-n="' + conns.length + '">' + esc(window.t("cs.cn_account_n", { so: conns.length })) + '</span>' + infoBtn() + '</h3>'
-      + infoBody(esc(window.t("cs.cn_intro")))
-      + (conns.length > 3 ? '<input class="js-input conn-search" id="connQ" type="search" placeholder="' + esc(window.t("cs.cn_conn_search_ph")) + '">' : "")
-      + '<div class="gcard-meta" style="max-width:740px">'
-      + '<label style="cursor:pointer"><input type="checkbox" id="mcpStrict" ' + (d.strict ? "checked" : "") + '> ' + esc(window.t("cs.cn_strict")) + '</label></div>'
-      // GitHub is built into Javis (0.362.0, github-connect.js): its card is always first, connected or not.
-      + '<div class="prov-list" id="mcpGithub" style="margin-top:12px"></div>'
-      + '<div class="prov-list" id="connList" style="margin-top:12px">' + (connectedHtml || '<div class="mp-empty">' + esc(window.t("cs.cn_empty_a")) + ' <b>' + esc(window.t("cs.cn_tab_sanco")) + '</b> ' + esc(window.t("cs.cn_empty_b")) + '</div>') + '</div>'
-      // Connected Facebook Pages (messenger-connect.js), one card in this same list, drawn only once a Page is
-      // connected. 0.332.0: it used to be a section of its own further down, with the form open in the page.
-      + '<div class="prov-list" id="mcpMessenger"></div>'
-      + '<div class="mp-empty" id="connNone" hidden>' + esc(window.t("cs.cn_conn_search_none")) + '</div></div>'
-      // Lối đi tiếp, đặt ngay dưới danh sách. Không có nó thì tab này là ngõ cụt với
-      // người chưa đấu gì: họ nhìn một ô trống mà không biết bước kế tiếp ở đâu.
-      + '<div class="conn-guide" style="border:1px dashed var(--border);border-radius:12px;'
-      + 'padding:14px 16px;margin-top:14px;display:flex;flex-wrap:wrap;align-items:center;gap:12px">'
-      + '<span style="flex:1;min-width:240px">' + esc(window.t("cs.cn_more_services")) + '</span>'
-      + '<button class="mp-btn" id="mcpDiSanCo">' + esc(window.t("cs.cn_tab_sanco")) + '</button>'
-      + '<button class="mp-btn primary" id="mcpDiKho">Javis Store</button></div>'
-      + '<details class="cview-section amb-details" id="ambWrap"><summary><h3 style="display:inline">◆ ' + esc(window.t("cs.cn_amb_head")) + ' <span style="opacity:.5">' + esc(window.t("cs.cn_amb_hint")) + '</span></h3></summary>'
-      + '<div class="gcard-meta" style="max-width:740px;margin-top:10px">' + esc(window.t("cs.cn_amb_desc_a")) + ' <code>codex mcp</code>' + esc(window.t("cs.cn_amb_desc_b")) + '</div>'
-      + '<div class="prov-list" id="mcpAmbient" style="margin-top:12px"><div class="mp-empty">' + esc(window.t("cs.cn_amb_click")) + '</div></div>'
-      + '<div class="prov-list" id="mcpAmbientCodex" style="margin-top:12px"></div></details>'
-      + '</div>'
-      + '<div id="mcpTabSanCo"' + (_mcpTab === "sanco" ? "" : " hidden") + '>'
-      + '<div class="cview-section"><h3>◆ ' + esc(window.t("cs.cn_tab_sanco")) + '</h3>'
-      + '<div class="cat-tools"><input class="js-input" id="catQ" placeholder="' + esc(window.t("cs.cn_search_ph")) + '" style="max-width:220px">'
-      + '<span class="cat-filter"><button class="cat-chip on" data-catf="">' + esc(window.t("studio.all")) + '</button>' + cats.map(x => '<button class="cat-chip" data-catf="' + esc(x) + '">' + esc(nhanDanhMuc(x)) + '</button>').join("") + '</span></div>'
-      + '<div class="cat-grid" id="catGrid">' + catalogCard(byId.custom) + groupCards(cat, conns)
-      // Facebook Messenger is set up by its own form (messenger-connect.js), but it sits in this grid like every
-      // other service (0.332.0), filed under the same category as Zalo so the category chips find it.
-      + (window.JavisMessenger && window.JavisMessenger.catCard
-        ? window.JavisMessenger.catCard((cat.find(c => c.id === "zalo") || {}).category || "") : "")
-      + catSolo(cat).map(catalogCard).join("") + '</div></div>'
-      // Hai khu kết nối sẵn của CLI: GẬP mặc định (dân thường không cần thấy) + LAZY:
-      // chỉ gọi /mcp/ambient (chậm - phải health check) khi người dùng thật sự mở ra.
-      + '</div>';
-    // Ba tab. Hai tab đầu chỉ đổi khối hiển thị trong trang; tab thứ ba ĐIỀU HƯỚNG sang kho
-    // cài đặt - nơi có cả connector không nằm trong bản app.
-    const doiTab = (v) => {
-      _mcpTab = v;
-      const a = document.getElementById("mcpTabDaNoi");
-      const b = document.getElementById("mcpTabSanCo");
-      if (a) a.hidden = v !== "danoi";
-      if (b) b.hidden = v !== "sanco";
-      el.querySelectorAll("[data-tab-cb]").forEach((x, i) =>
-        x.classList.toggle("on", i === (v === "danoi" ? 0 : 1)));
-      // Đổi tab xong mà vẫn đang ở giữa trang cũ thì người dùng tưởng không có gì xảy ra.
-      try { el.scrollTop = 0; } catch (e) {}
-    };
-    const tabKho = hangTabKho("mcp", [
-      { nhan: window.t("cs.cn_connected_head"), chon: _mcpTab === "danoi", bam: () => doiTab("danoi") },
-      { nhan: window.t("cs.cn_tab_sanco"), chon: _mcpTab === "sanco", bam: () => doiTab("sanco") },
-    ]);
-    if (tabKho) el.insertBefore(tabKho, el.firstChild);
-    // messenger-connect.js opens its form in this page's shared connection dialog.
-    window.JavisConnModal = { open: connModal, head: mHead, close: closeConnModal };
-    if (window.JavisMessenger) window.JavisMessenger.mount(document.getElementById("mcpMessenger"));
-    if (window.JavisGithubRepos) window.JavisGithubRepos.mount(document.getElementById("mcpGithub"));
-    el.querySelectorAll("#catGrid [data-msc-open]").forEach(b => b.onclick = () => {
-      if (window.JavisMessenger && window.JavisMessenger.openForm) window.JavisMessenger.openForm(null);
-    });
-    el.querySelectorAll("#catGrid [data-th-open]").forEach(b => b.onclick = () => {
-      if (window.JavisMessenger && window.JavisMessenger.openThreadsForm) window.JavisMessenger.openThreadsForm();
-    });
-    const nutSanCo = document.getElementById("mcpDiSanCo");
-    if (nutSanCo) nutSanCo.onclick = () => doiTab("sanco");
-    // Từ banner mồ côi sang thẳng gói cần cài, ô tìm điền sẵn id connector. Thả người dùng vào
-    // một kho ba chục mục rồi bảo tự tìm cái vừa biến mất là bắt họ làm việc của mình.
-    el.querySelectorAll("[data-dikem]").forEach(b => b.onclick = async () => {
-      const pack = b.dataset.dikem;
-      const note = el.querySelector('[data-dikem-note="' + pack + '"]');
-      if (b.dataset.dikemTt === "disabled") {
-        const r = await postJson("/packs/toggle", { id: pack, enabled: true });
-        if (r && r.ok) renderConnect(el);
-        else if (note) note.textContent = (r && r.error) || window.t("app.err_cap");
-        return;
-      }
-      const kq = await moiGoiDiKem(el, pack);
-      if (kq === "khong_co" && note) note.textContent = window.t("cs.cn_companion_unavail", { goi: pack });
-      else if (kq === "need_password" && note) note.textContent = window.t("cs.cn_companion_need_password");
-      else if (kq === "da_cai" || kq === "da_tat") renderConnect(el);
-    });
-    el.querySelectorAll("[data-mocoi]").forEach(b => b.onclick = () => {
-      if (window.JavisPacks && window.JavisPacks.moKho) {
-        window.JavisPacks.moKho("connector", "mcp",
-          VIEW_META.mcp ? VIEW_META.mcp.label : window.t("page.mcp.label"), b.dataset.mocoi);
-      }
-    });
-    const nutKho = document.getElementById("mcpDiKho");
-    if (nutKho) nutKho.onclick = () => {
-      if (window.JavisPacks && window.JavisPacks.moKho) {
-        window.JavisPacks.moKho("connector", "mcp", VIEW_META.mcp ? VIEW_META.mcp.label : window.t("page.mcp.label"));
-      }
-    };
-    document.getElementById("mcpStrict").onchange = (e) => postJson("/mcp/strict", { strict: e.target.checked });
-    // Gỡ một dịch vụ có sẵn. Luồng hỏi lại nằm trong `JavisPacks.goApp` chứ không viết lại ở
-    // đây: dấu × trên thẻ và nút Gỡ trong kho là CÙNG một hành động, nên phải hỏi y hệt nhau -
-    // hai bản sao thì sớm muộn cũng lệch, mà lệch ở đúng chỗ hỏi trước khi xoá.
-    el.querySelectorAll("[data-coreoff]").forEach(b => b.onclick = async (ev) => {
-      ev.stopPropagation();
-      const con = byId[b.dataset.coreoff] || {};
-      if (!window.JavisPacks && window.JavisNapCham) await window.JavisNapCham.cho("packs");   // nạp chậm, 0.417.0
-      if (!window.JavisPacks || !window.JavisPacks.goApp) { alert(window.t("cs.cn_reload_retry")); return; }
-      const r = await window.JavisPacks.goApp(con.name || b.dataset.coreoff, b.dataset.coreoff);
-      if (r.ok) renderConnect(el);
-      else if (!r.huy) alert(r.error);
-    });
-    el.querySelectorAll("[data-coreon]").forEach(b => b.onclick = async () => {
-      const r = await postJson("/connect/core-toggle", { id: b.dataset.coreon, off: false });
-      if (r && r.ok) renderConnect(el);
-      else alert((r && r.error) || window.t("cs.cn_reinstall_err"));
-    });
-    // Sức khoẻ kết nối: tô ngay khi mở trang + làm tươi mỗi 60s (tự dừng khi rời trang)
-    clearInterval(_healthTimer);
-    refreshConnHealth(el, conns, byId);
-    _healthTimer = setInterval(() => refreshConnHealth(el, conns, byId), 60000);
-    const isFirst = conns.length === 0;
-    const ctx = { conns: conns, byId: byId };   // cho flow biết tài khoản sẵn có (dùng lại key, đếm đã nối)
-    el.querySelectorAll("[data-connect]").forEach(b => b.onclick = () => openAddFlow(el, byId[b.dataset.connect], isFirst, ctx));
-    el.querySelectorAll("[data-addacc]").forEach(b => b.onclick = () => openAddFlow(el, byId[b.dataset.addacc], false, ctx));
-    el.querySelectorAll("[data-groupopen]").forEach(b => b.onclick = () =>
-      openGroupPicker(el, b.dataset.groupopen, cat.filter(c => c.group === b.dataset.groupopen), ctx, isFirst));
-    el.querySelectorAll("[data-conn]").forEach(b => b.onclick = () => {
-      const c = conns.find(x => x.id === b.dataset.conn);
-      if (c) openAccountMenu(el, c, byId[c.connector_id], ctx);
-    });
-    const applyFilter = () => {
-      const q = (document.getElementById("catQ").value || "").toLowerCase();
-      const onChip = el.querySelector(".cat-chip.on");
-      const cf = onChip ? (onChip.dataset.catf || "") : "";
-      el.querySelectorAll("#catGrid .cat-card").forEach(card => {
-        const okQ = !q || card.textContent.toLowerCase().includes(q);
-        const okC = !cf || card.dataset.cat === cf;
-        card.style.display = (okQ && okC) ? "" : "none";
-      });
-    };
-    document.getElementById("catQ").oninput = applyFilter;
-    // Search on the Connected tab: service name, account labels and the built-in sources that
-    // are loaded. Typing opens the built-in section so a match there is not hidden in a fold.
-    function filterConnected() {
-      const qEl = document.getElementById("connQ");
-      const q = qEl ? qEl.value.trim().toLowerCase() : "";
-      let hits = 0;
-      el.querySelectorAll("#connList .conn-card").forEach(card => {
-        const okQ = !q || card.textContent.toLowerCase().includes(q);
-        card.style.display = okQ ? "" : "none";
-        if (okQ) hits++;
-      });
-      el.querySelectorAll("#ambWrap .amb-card").forEach(card => {
-        const okQ = !q || (card.textContent + " " + (card.title || "")).toLowerCase().includes(q);
-        card.style.display = okQ ? "" : "none";
-        if (okQ && q && !card.classList.contains("amb-off")) hits++;
-      });
-      // The Messenger card and the "more services" strip stay out of the way while searching,
-      // unless the Messenger card itself matches.
-      const msg = document.getElementById("mcpMessenger");
-      if (msg) {
-        const okM = !q || msg.textContent.toLowerCase().includes(q);
-        msg.style.display = okM ? "" : "none";
-        if (okM && q && msg.textContent.trim()) hits++;
-      }
-      const tab = document.getElementById("mcpTabDaNoi");
-      if (tab) tab.classList.toggle("searching", !!q);
-      const none = document.getElementById("connNone");
-      if (none) none.hidden = !q || hits > 0;
-    }
-    const connQ = document.getElementById("connQ");
-    if (connQ) connQ.oninput = () => {
-      const w = document.getElementById("ambWrap");
-      if (connQ.value.trim() && w && !w.open) w.open = true;
-      filterConnected();
-    };
-    el.querySelectorAll(".cat-chip").forEach(ch => ch.onclick = () => {
-      el.querySelectorAll(".cat-chip").forEach(x => x.classList.remove("on"));
-      ch.classList.add("on");
-      applyFilter();
-    });
-    // Lazy: chỉ tải danh sách ambient khi người dùng mở khu gập (lần đầu)
-    const ambWrap = document.getElementById("ambWrap");
-    if (ambWrap) ambWrap.addEventListener("toggle", () => {
-      if (!ambWrap.open || ambWrap._loaded) return;
-      ambWrap._loaded = true;
-      const box = document.getElementById("mcpAmbient");
-      if (box) box.innerHTML = '<div class="mp-empty">' + esc(window.t("cs.cn_amb_loading")) + '</div>';
-      fetch("/mcp/ambient").then(r => r.json()).then(a => {
-        if (box) {
-          const list = a.servers || [];
-          box.innerHTML = ambientList(list, "claude code", "cs.cn_amb_none_claude");
-        }
-        const cbox = document.getElementById("mcpAmbientCodex");
-        if (cbox) {
-          const clist = a.codex_servers || [];
-          cbox.innerHTML = ambientList(clist, "codex", "cs.cn_amb_none_codex");
-        }
-        ambWrap.querySelectorAll("[data-amb-show]").forEach(btn => btn.onclick = () => {
-          const rest = btn.parentNode.nextElementSibling;
-          if (rest) rest.hidden = !rest.hidden;
-          btn.textContent = window.t(rest && !rest.hidden ? "cs.cn_amb_hide" : "cs.cn_amb_show");
-        });
-        filterConnected();
-      }).catch(() => {
-        ambWrap._loaded = false;   // mở lại sẽ thử tải lại
-        ["mcpAmbient", "mcpAmbientCodex"].forEach(id => { const b = document.getElementById(id); if (b) b.innerHTML = '<div class="mp-empty">' + esc(window.t("cs.cn_load_err")) + '</div>'; });
-      });
-    });
-  }
-  // ---- Form "Tự thêm MCP" (thêm mới + SỬA) ----
-  // Làm lại 0.64.31 sau khi chủ repo báo: "thêm MCP hơi khó, ví dụ Composio thì thêm API key
-  // như nào, và thêm xong không có chỗ sửa lại". Ba lỗ của bản cũ:
-  //   1. Key phải gõ thành dòng "Tên-header: giá-trị" trong một ô văn bản thô, không ai nói cho
-  //      người dùng biết tên header là gì. Composio đưa `x-consumer-api-key`, người ta dán mỗi
-  //      cái key vào là hỏng mà không có lỗi gì.
-  //   2. Chế độ Sửa có sẵn trong hàm này nhưng KHÔNG nút nào gọi tới: menu "Kết nối lại" của
-  //      kết nối tự thêm rơi vào hộp "không có trường key để thay".
-  //   3. Lưu xong là đóng, không thử kết nối, nên sai URL/key chỉ lộ ra lúc đang chat.
-  // Giờ: dán nguyên cấu hình của nhà cung cấp (URL, JSON mcpServers, lệnh `claude mcp add`,
-  // `npx ...`) là tự điền; key nhập theo từng dòng tên + giá trị; lưu xong kiểm tra luôn.
-  // Phần đọc cấu hình nằm ở mcp-form-parse.js (thuần, có test node).
-  function openMcpForm(el, server) {
-    const P = window.JavisMcpParse;
-    let editId = server ? server.id : "";
-    let savedEndpointUrl = server ? (server.url || "") : "";
-    // Kết nối đã chuyển sang OAuth thì Lưu phải GIỮ chế độ đó: gửi auth=header là token thôi
-    // được gắn, máy chủ trả 401 và người dùng bị đẩy đi đăng nhập lại vô cớ.
-    let dangOauth = !!(server && server.auth === "oauth");
-    const eyeBtn = '<button type="button" class="mcpf-eye" data-eye title="' + esc(window.t("cs.mf_show")) + '">' + ic("eye") + '</button>';
-    const dongKey = (ten, daLuu) => {
-      const phV = daLuu ? window.t("cs.mf_saved_ph") : window.t("cs.mf_key_val_ph");
-      return '<div class="mcpf-dong">'
-      + '<input class="js-input mcpf-k" list="mcpfGoiY" autocomplete="off" spellcheck="false" value="' + esc(ten || "") + '" placeholder="' + esc(window.t("cs.mf_key_name_ph")) + '">'
-      + '<span class="mcpf-gt"><input class="js-input mcpf-v" type="password" autocomplete="new-password" spellcheck="false" data-daluu="' + (daLuu ? "1" : "") + '" placeholder="' + esc(phV) + '">' + eyeBtn + '</span>'
-      + '<button type="button" class="mcpf-xoa" data-xoa title="' + esc(window.t("cs.mf_remove_row")) + '">' + ic("x") + '</button>'
-      + '<div class="mcpf-nhac" hidden></div></div>';
-    };
-    const m = connModal(pgDau(esc(window.t(server ? "cs.mf_edit_head" : "cs.mf_add_head")),
-        server ? pgPhu(server.label || server.name, "") : esc(window.t("cs.mf_sub")), { icon: "plug" })
-      + '<div class="pkm-than mcpf">'
-      + (server ? "" :
-        '<div class="mcpf-dan"><label class="mcpf-nhan" for="mfDan">' + ic("clipboard-paste") + esc(window.t("cs.mf_paste_lbl")) + '</label>'
-        + '<textarea class="js-input" id="mfDan" rows="3" spellcheck="false" placeholder="' + esc(window.t("cs.mf_paste_ph")) + '"></textarea>'
-        + '<div class="mcpf-dan-kq" id="mfDanKq">' + esc(window.t("cs.mf_paste_hint")) + '</div></div>')
-      + '<label class="mcpf-nhan" for="mfTen">' + esc(window.t("cs.mf_name")) + '</label>'
-      + '<input class="js-input" id="mfTen" placeholder="' + esc(window.t("cs.mf_name_ph")) + '">'
-      + '<div class="mcpf-nhan">' + esc(window.t("cs.mf_kind")) + '</div>'
-      + '<div class="mcpf-kieu" role="tablist">'
-      + '<button type="button" data-kieu="url">' + ic("link") + '<span><b>' + esc(window.t("cs.mf_kind_url")) + '</b><small>' + esc(window.t("cs.mf_kind_url_d")) + '</small></span></button>'
-      + '<button type="button" data-kieu="stdio">' + ic("terminal") + '<span><b>' + esc(window.t("cs.mf_kind_cmd")) + '</b><small>' + esc(window.t("cs.mf_kind_cmd_d")) + '</small></span></button></div>'
-      + '<div id="mfUrlKhoi"><label class="mcpf-nhan" for="mfUrl">' + esc(window.t("cs.mf_url")) + '</label>'
-      + '<input class="js-input" id="mfUrl" inputmode="url" spellcheck="false" placeholder="' + esc(window.t("cs.mf_url_ph")) + '">'
-      + '<details class="mcpf-nc"><summary>' + esc(window.t("cs.mf_adv")) + '</summary>'
-      + '<label class="mcpf-nhan" for="mfGiao">' + esc(window.t("cs.mf_proto")) + '</label>'
-      + '<select class="js-input" id="mfGiao"><option value="http">' + esc(window.t("cs.mf_proto_http")) + '</option><option value="sse">SSE</option></select></details></div>'
-      + '<div id="mfCmdKhoi" hidden><label class="mcpf-nhan" for="mfCmd">' + esc(window.t("cs.mf_cmd")) + '</label>'
-      + '<input class="js-input" id="mfCmd" spellcheck="false" placeholder="' + esc(window.t("cs.mf_cmd_ph")) + '"></div>'
-      + '<div class="mcpf-nhan" id="mfKeyNhan"></div>'
-      + '<div class="mcpf-goi-y" id="mfKeyGoiY"></div>'
-      + '<div id="mfDongUrl" class="mcpf-ds"></div><div id="mfDongCmd" class="mcpf-ds" hidden></div>'
-      + '<button type="button" class="mp-btn mcpf-them" id="mfThemDong">' + ic("plus") + esc(window.t("cs.mf_add_row")) + '</button>'
-      + '<datalist id="mcpfGoiY">' + (P ? P.HEADER_GOI_Y : []).map(h => '<option value="' + esc(h) + '">').join("") + '</datalist>'
-      + '<div id="mfKq"></div>'
-      + '</div>', 0, true);
-    m.onclick = null;   // form có ô đang gõ key: bấm trượt ra nền KHÔNG được đóng mất chữ
-    const hop = m.querySelector(".mp-box");
-    const $ = (s) => m.querySelector(s);
-    const chan = pgChan(hop, '<span class="mp-note" id="mfErr"></span>'
-      + '<button class="mp-btn" data-act="close">' + esc(window.t("common.cancel")) + '</button>'
-      + '<button class="mp-btn primary" id="mfLuu">' + esc(window.t("cs.mf_save_test")) + '</button>');
-    let kieu = "url";
-    // Mỗi kiểu một khung dòng riêng, chỉ ẩn/hiện: đổi qua lại giữa URL và Lệnh không mất chữ đã gõ.
-    const box = () => $(kieu === "url" ? "#mfDongUrl" : "#mfDongCmd");
-
-    function ganDong(box) {
-      box.querySelectorAll(".mcpf-dong").forEach(d => {
-        d.querySelector("[data-xoa]").onclick = () => { d.remove(); capNhatGoiY(); };
-        d.querySelector("[data-eye]").onclick = () => {
-          const v = d.querySelector(".mcpf-v"); v.type = v.type === "password" ? "text" : "password";
-        };
-        const k = d.querySelector(".mcpf-k"), v = d.querySelector(".mcpf-v"), n = d.querySelector(".mcpf-nhac");
-        const soat = () => {
-          const thieu = kieu === "url" && P && P.thieuBearer(k.value, v.value);
-          n.hidden = !thieu;
-          if (thieu) n.textContent = window.t("cs.mf_bearer_hint");
-        };
-        k.oninput = soat; v.oninput = soat;
-      });
-    }
-    function veDong(cap) {
-      box().innerHTML = cap.map(x => dongKey(x[0], x[1])).join("");
-      ganDong(box());
-    }
-    function docDong() {
-      return Array.from(box().querySelectorAll(".mcpf-dong")).map(d => ({
-        k: d.querySelector(".mcpf-k").value.trim(), v: d.querySelector(".mcpf-v").value.trim(),
-        daLuu: !!d.querySelector(".mcpf-v").dataset.daluu,
-      }));
-    }
-    function capNhatGoiY() {
-      const ncc = kieu === "url" && P ? P.nhaCungCap($("#mfUrl").value.trim()) : null;
-      // Khoá dịch viết tường minh cho từng nhà: ghép chuỗi động thì test i18n không soát được.
-      const HINT_NCC = { composio: "cs.mf_hint_composio" };
-      $("#mfKeyGoiY").textContent = ncc && HINT_NCC[ncc.ten] ? window.t(HINT_NCC[ncc.ten], { h: ncc.header })
-        : window.t(kieu === "url" ? "cs.mf_hint_header" : "cs.mf_hint_env");
-    }
-    function datKieu(k) {
-      kieu = k;
-      m.querySelectorAll("[data-kieu]").forEach(b => b.setAttribute("aria-pressed", b.dataset.kieu === k ? "true" : "false"));
-      $("#mfUrlKhoi").hidden = k !== "url";
-      $("#mfCmdKhoi").hidden = k !== "stdio";
-      $("#mfDongUrl").hidden = k !== "url";
-      $("#mfDongCmd").hidden = k !== "stdio";
-      if (!box().children.length) veDong([["", false]]);
-      $("#mfKeyNhan").textContent = window.t(k === "url" ? "cs.mf_keys_header" : "cs.mf_keys_env");
-      capNhatGoiY();
-    }
-    m.querySelectorAll("[data-kieu]").forEach(b => b.onclick = () => datKieu(b.dataset.kieu));
-    $("#mfThemDong").onclick = () => {
-      box().insertAdjacentHTML("beforeend", dongKey("", false));
-      ganDong(box());
-      const ds = box().querySelectorAll(".mcpf-k"); ds[ds.length - 1].focus();
-    };
-    $("#mfUrl").oninput = () => {
-      if (P) $("#mfGiao").value = P.doanTransport($("#mfUrl").value.trim());
-      capNhatGoiY();
-    };
-
-    // Nạp một bản nháp (từ ô Dán hoặc từ kết nối đang sửa) vào form.
-    function napNhap(d, daLuuKeys) {
-      if (d.name && !$("#mfTen").value.trim()) $("#mfTen").value = d.name;
-      const la = d.transport === "stdio" ? "stdio" : "url";
-      datKieu(la);
-      if (la === "url") { $("#mfUrl").value = d.url || ""; $("#mfGiao").value = d.transport === "sse" ? "sse" : "http"; }
-      else $("#mfCmd").value = P ? P.ghepLenh(d.command, d.args) : [d.command].concat(d.args || []).join(" ");
-      const bang = la === "url" ? (d.headers || {}) : (d.env || {});
-      const cap = Object.keys(bang).map(k => [k, !!(daLuuKeys && daLuuKeys.includes(k))]);
-      veDong(cap.length ? cap : [["", false]]);
-      // Giá trị có sẵn trong khối dán (vd key đã nằm trong JSON) thì điền luôn.
-      box().querySelectorAll(".mcpf-dong").forEach(r => {
-        const k = r.querySelector(".mcpf-k").value;
-        if (bang[k]) r.querySelector(".mcpf-v").value = bang[k];
-      });
-      capNhatGoiY();
-    }
-
-    if (server) {
-      const la = server.transport === "stdio" ? "stdio" : (server.transport || "http");
-      napNhap({ name: server.label || server.name, transport: la, url: server.url || "",
-        command: server.command || "", args: server.args || [],
-        headers: Object.fromEntries((server.header_keys || []).map(k => [k, ""])),
-        env: Object.fromEntries((server.env_keys || []).map(k => [k, ""])) },
-        (server.header_keys || []).concat(server.env_keys || []));
-    } else {
-      datKieu("url");
-      const dan = $("#mfDan"), kq = $("#mfDanKq");
-      const thuDoc = () => {
-        const txt = dan.value.trim();
-        if (!txt) { kq.className = "mcpf-dan-kq"; kq.textContent = window.t("cs.mf_paste_hint"); return; }
-        const d = P ? P.docCauHinh(txt) : null;
-        if (!d) { kq.className = "mcpf-dan-kq loi"; kq.textContent = window.t("cs.mf_paste_bad"); return; }
-        $("#mfTen").value = "";
-        napNhap(d);
-        const n = Object.keys(d.transport === "stdio" ? d.env : d.headers).length;
-        kq.className = "mcpf-dan-kq ok";
-        kq.textContent = window.t(d.transport === "stdio" ? "cs.mf_paste_ok_cmd" : "cs.mf_paste_ok_url", { so: n });
-        // Còn ô key trống thì đưa con trỏ tới đó: bước duy nhất người dùng còn phải làm.
-        const trong = Array.from(box().querySelectorAll(".mcpf-v")).find(i => !i.value);
-        if (trong) trong.focus();
-      };
-      dan.oninput = () => { clearTimeout(dan._t); dan._t = setTimeout(thuDoc, 250); };
-    }
-
-    function baoKq(mau, tieu, chu) {
-      $("#mfKq").innerHTML = '<div class="pkm-canh ' + mau + '"><div class="pkm-canh-tieu">'
-        + ic(mau === "tin" ? "circle-check" : "triangle-alert") + esc(tieu) + '</div>'
-        + (chu ? '<div>' + esc(chu) + '</div>' : "") + '</div>';
-      $("#mfKq").scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
-
-    const luu = $("#mfLuu"), err = $("#mfErr");
-    luu.onclick = async () => {
-      err.textContent = ""; $("#mfKq").innerHTML = "";
-      const name = $("#mfTen").value.trim();
-      if (!name) { err.textContent = window.t("cs.cn_mcp_need_name"); $("#mfTen").focus(); return; }
-      if (dangOauth && kieu !== "url") {
-        err.textContent = window.t("cs.mf_oauth_origin_locked"); return;
-      }
-      const body = { name: name, transport: kieu === "url" ? $("#mfGiao").value : "stdio" };
-      const dong = docDong().filter(x => x.k);
-      const bang = {};
-      for (const x of dong) {
-        if (!x.v && !x.daLuu) { err.textContent = window.t("cs.mf_need_val", { k: x.k }); return; }
-        bang[x.k] = x.v;   // rỗng + đã lưu = giữ giá trị cũ (server bỏ qua giá trị rỗng)
-      }
-      if (kieu === "url") {
-        body.url = $("#mfUrl").value.trim();
-        if (!/^https?:\/\//i.test(body.url)) { err.textContent = window.t("cs.mf_need_url"); $("#mfUrl").focus(); return; }
-        // Existing OAuth credentials must stay on their original server origin.
-        if (dangOauth) {
-          let sameOrigin = false;
-          try {
-            const currentEndpoint = new URL(savedEndpointUrl);
-            const updatedEndpoint = new URL(body.url);
-            sameOrigin = currentEndpoint.origin === updatedEndpoint.origin
-              && !updatedEndpoint.username && !updatedEndpoint.password;
-          } catch (_) { /* Invalid endpoints are rejected before any update. */ }
-          if (!sameOrigin) {
-            err.textContent = window.t("cs.mf_oauth_origin_locked");
-            $("#mfUrl").focus(); return;
-          }
-        }
-        body.auth = dangOauth ? "oauth" : "header"; body.headers = bang;
-        if (editId) body.env = {};
-      } else {
-        const tok = P ? P.tachLenh($("#mfCmd").value) : $("#mfCmd").value.trim().split(/\s+/).filter(Boolean);
-        if (!tok.length) { err.textContent = window.t("cs.mf_need_cmd"); $("#mfCmd").focus(); return; }
-        body.command = tok[0]; body.args = tok.slice(1); body.auth = "env"; body.env = bang;
-        body.url = "";
-        if (editId) body.headers = {};
-      }
-      luu.disabled = true; luu.textContent = window.t("settings.saving");
-      let r;
-      if (editId) { body.id = editId; body.prune = true; r = await postJson("/mcp/update", body); }
-      else {
-        r = await postJson("/mcp/add", body);
-        // Lưu được thì từ đây form là form SỬA của kết nối vừa tạo: bấm Lưu lần nữa sau khi
-        // chữa key không được đẻ ra một bản trùng.
-        if (r && r.ok && r.id) {
-          editId = r.id;
-          box().querySelectorAll(".mcpf-v").forEach(i => { if (i.value) { i.dataset.daluu = "1"; } });
-        }
-      }
-      if (!r || !r.ok) {
-        luu.disabled = false; luu.textContent = window.t("cs.mf_save_test");
-        err.textContent = (r && r.error) || window.t("app.err_cap"); return;
-      }
-      savedEndpointUrl = body.url || "";
-      luu.textContent = window.t("cs.cn_testing");
-      let t;
-      try { t = await postJson("/connect/test", { id: editId }); } catch (e) { t = { ok: false, error: String(e) }; }
-      try { await postJson("/connect/health/check", { id: editId }); } catch (e) { /* chỉ để đèn đổi màu */ }
-      luu.disabled = false; luu.textContent = window.t("cs.mf_save_test");
-      if (t && t.ok) {
-        baoKq("tin", window.t("cs.mf_ok", { so: t.tools || 0 }), "");
-        chan.querySelector("#mfLuu").textContent = window.t("common.close");
-        chan.querySelector("#mfLuu").onclick = () => { closeConnModal(); renderConnect(el); };
-        return;
-      }
-      // Server trả 401 = đòi đăng nhập OAuth (chuẩn MCP Authorization, như Claude/ChatGPT tự làm).
-      // Form này mặc định auth=header nên trước đây không có đường nào mở trang đăng nhập.
-      const canOauth = kieu === "url" && /\b401\b|unauthori[sz]ed/i.test((t && t.error) || "");
-      baoKq("do", window.t("cs.mf_fail_head"), ((t && t.error) || "") + " "
-        + window.t(canOauth ? "cs.mf_oauth_hint" : "cs.mf_fail_tail"));
-      if (canOauth) {
-        const ob = document.createElement("button");
-        ob.type = "button"; ob.className = "mp-btn primary"; ob.style.marginTop = "8px";
-        ob.innerHTML = ic("external-link") + esc(window.t("cs.mf_oauth_btn"));
-        ob.onclick = async () => {
-          // Mở tab NGAY trong cú bấm: mở sau await là trình duyệt chặn popup.
-          const w = window.open("", "_blank");
-          ob.disabled = true;
-          const syncAuth = async () => {
-            try {
-              const data = await (await fetch("/mcp/list")).json();
-              const current = (data.servers || []).find(c => c.id === editId);
-              if (current) dangOauth = current.auth === "oauth";
-            } catch (e) { /* keep the last known state until the connection can be read */ }
-          };
-          try {
-            const updated = await postJson("/mcp/update", { id: editId, auth: "oauth" });
-            if (!updated || updated.ok === false) {
-              throw new Error((updated && updated.error) || window.t("cs.cn_error_low"));
-            }
-            dangOauth = true;
-            const r = await postJson("/connect/oauth/start", { id: editId });
-            if (!r || r.ok === false) {
-              // A failed start may restore header auth, or retain OAuth when a token already
-              // exists. Follow the server's resulting state before the user saves again.
-              if (r && r.auth) dangOauth = r.auth === "oauth";
-              else await syncAuth();
-              if (w) w.close();
-              baoKq("do", window.t("cs.cn_signin_fail"), (r && r.error) || window.t("cs.cn_error_low"));
-              return;
-            }
-            if (w) w.location = r.url; else window.open(r.url, "_blank");
-            baoKq("tin", window.t("cs.cn_oauth_after"), "");
-            // Quay lại tab này sau khi đăng nhập xong thì tự kiểm tra lại, khỏi bắt bấm Lưu lần nữa.
-            window.addEventListener("focus", async () => {
-              let t2;
-              try { t2 = await postJson("/connect/test", { id: editId }); } catch (e) { t2 = null; }
-              if (t2 && t2.ok) {
-                baoKq("tin", window.t("cs.mf_ok", { so: t2.tools || 0 }), "");
-                chan.querySelector("#mfLuu").textContent = window.t("common.close");
-                chan.querySelector("#mfLuu").onclick = () => { closeConnModal(); renderConnect(el); };
-              }
-            }, { once: true });
-          } catch (e) {
-            await syncAuth();
-            if (w) w.close();
-            baoKq("do", window.t("cs.cn_signin_fail"), String(e));
-          } finally {
-            ob.disabled = false;
-          }
-        };
-        $("#mfKq .pkm-canh").appendChild(ob);
-      }
-      chan.querySelector('[data-act="close"]').textContent = window.t("common.close");
-      chan.querySelector('[data-act="close"]').onclick = () => { closeConnModal(); renderConnect(el); };
-    };
-    setTimeout(() => { const f = $("#mfDan") || $("#mfTen"); if (f) f.focus(); }, 50);
-  }
 
   // ---- Trang Kênh Admin (0.85.0): mỗi kênh một tab ----
-  // Kênh ADMIN là đường CHỦ nói chuyện với Javis qua app chat, đủ quyền như dashboard. Bot trả lời
-  // KHÁCH nằm ở trang Chatbot, và tên trang nói rõ điều đó vì hai thứ từng bị nhầm.
-  //
-  // Mỗi tab cùng một khuôn, và khuôn đó sửa đúng chỗ người dùng vấp ở bản cũ:
-  //   - Đầu tab là CÔNG TẮC Bật/Tắt có tác dụng ngay. Bản cũ là một ô checkbox phải nhớ bấm Lưu
-  //     mới ăn, trong khi nút bên dưới lại ghi "Lưu & bật": bỏ tích rồi bấm "Lưu & bật" thì kênh
-  //     TẮT. Hai điều khiển nói hai ý ngược nhau.
-  //   - Trạng thái (nhãn màu + một câu nói việc cần làm tiếp) đứng ngay dưới tên kênh, không nằm
-  //     lọt thỏm dưới hai nút như trước.
-  //   - Hai bước đánh số: 1. Kết nối, 2. Ai được dùng. Nút Lưu ở CUỐI, ghi đúng việc nó làm
-  //     ("Lưu và bật kênh" khi đang tắt, "Lưu thay đổi" khi đang chạy).
-  // Một cột, nút xuống cuối: trang cài đặt phải đọc được trên điện thoại.
+  // Admin channels: the OWNER talks to Javis from a chat app, with dashboard rights. Bots answering CUSTOMERS live on
+  // the Chatbot page (the two were confused once). Every tab, one shape, fixing what tripped people before:
+  //   - an On/Off SWITCH at the top acting at once (the old tick needed Save, next to a "Save & enable" button);
+  //   - the status (coloured label + the next thing to do) right under the channel name;
+  //   - two numbered steps, 1. Connect, 2. Who may use it; Save at the END, saying what it does.
+  // One column, buttons last: a settings page must read on a phone.
   const ADMIN_CH = [
     { key: "telegram", set: "telegram", api: "/telegram", title: "Telegram",
-      fields: [["token", true, "123456:ABC..."]], allowKey: "chat_id", openAllow: true },
+      fields: [["token", true, "123456:ABC..."]], allowKey: "chat_id", queue: true },
     { key: "zalo", set: "zalo_bot", api: "/zalo-bot", title: "Zalo",
       fields: [["token", true, "123456789:abc-xyz"]], allowKey: "chat_id", queue: true },
     { key: "lark", set: "lark", api: "/lark", title: "Lark / Feishu", tab: "Lark", guide: "lark",
@@ -7305,7 +3308,7 @@
   // Hướng dẫn mở đúng bản theo ngôn ngữ giao diện: tiếng Việt ở docs/, mọi thứ tiếng khác ở docs/en/.
   const DOC_GUIDE = { slack: "29-slack-whatsapp.md", whatsapp: "29-slack-whatsapp.md",
                       discord: "30-discord-lark.md", lark: "30-discord-lark.md" };
-  const docGuideUrl = (k) => "https://github.com/blogminhquy/javis-os/blob/main/docs/"
+  const docGuideUrl = (k) => "https://git.javisos.com/javis-os/blob/docs/"
     + ((window.JavisI18n && window.JavisI18n.lang() === "vi") ? "" : "en/") + DOC_GUIDE[k];
   const ACH_TAB_KEY = "javis.adminChannelTab";
   // Khoá viết rõ từng cái (không ghép chuỗi) để bộ soát i18n thấy được khoá nào đang dùng.
@@ -7339,8 +3342,8 @@
         : tr("cs.ch_st_boterr") + " " + esc(d.last_error || ""));
     } else if (st.state === "run") {
       const n = st.ids.length;
-      const who = n ? tr("cs.ch_n_ids", { count: n })
-        : (def.openAllow ? "<b>" + tr("cs.ch_st_everyone") + "</b>" : tr("cs.ch_zl_st_noallow"));
+      // An empty list admits nobody on every owner channel, Telegram too since 2026-12-15.
+      const who = n ? tr("cs.ch_n_ids", { count: n }) : tr("cs.ch_zl_st_noallow");
       line = ic("circle", { cls: "ic-fill ic-ok" }) + " " + tr("ach.st_run_line")
         + (d.bot_name ? " (" + esc(d.bot_name) + ")" : "") + " - " + who + ".";
     } else line = ic("circle", { cls: "ic-dim" }) + " " + tr("cs.ch_st_stopped");
@@ -7356,12 +3359,21 @@
 
   async function renderChannels(el) {
     el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    const [s, ...stats] = await Promise.all([freshSettings(), ...ADMIN_CH.map(achFetch)]);
-    const state = {};
-    ADMIN_CH.forEach((def, i) => { state[def.key] = achState(def, stats[i]); });
     let cur = "";
     try { cur = localStorage.getItem(ACH_TAB_KEY) || ""; } catch (e) {}
-    if (!ADMIN_CH.some(c => c.key === cur)) {
+    const state = {}, reads = {};
+    const settings = freshSettings();
+    for (const def of ADMIN_CH) {
+      reads[def.key] = achFetch(def).then(data => {
+        const status = state[def.key] = achState(def, data);
+        const dot = el.querySelector(`#ach-tab-${def.key} .ach-dot`);
+        if (dot) dot.className = "ach-dot st-" + status.state;
+      });
+    }
+    const saved = ADMIN_CH.some(c => c.key === cur);
+    const [s] = await Promise.all([settings, saved ? reads[cur] : Promise.all(Object.values(reads))]);
+    if (!el.isConnected) return;
+    if (!saved) {
       // Lần đầu: mở kênh đang chạy (hoặc đang lỗi) đầu tiên, không thì Telegram.
       const live = ADMIN_CH.find(c => ["run", "err", "start"].includes(state[c.key].state));
       cur = live ? live.key : "telegram";
@@ -7372,10 +3384,17 @@
         <div class="ach-tabs" role="tablist" aria-label="${esc(t("page.channels.title"))}">
           ${ADMIN_CH.map(c => `<button type="button" role="tab" id="ach-tab-${c.key}" data-ach-tab="${c.key}"
             aria-controls="ach-panel" aria-selected="${c.key === cur}" tabindex="${c.key === cur ? 0 : -1}">
-            ${Icons.kenh(c.key, { size: "18px" })}<span>${esc(c.tab || c.title)}</span><i class="ach-dot st-${state[c.key].state}" aria-hidden="true"></i></button>`).join("")}
+            ${Icons.kenh(c.key, { size: "18px" })}<span>${esc(c.tab || c.title)}</span><i class="ach-dot st-${state[c.key]?.state || "pending"}" aria-hidden="true"></i></button>`).join("")}
         </div>
         <section id="ach-panel" class="ach-panel" role="tabpanel" tabindex="0"></section>
+        <div class="ach-opt"><label for="achTrace"><input type="checkbox" id="achTrace"${(s.chat || {}).tool_trace === true ? " checked" : ""}> ${esc(t("ach.tool_trace"))}</label>${infoBtn()}</div>
+        ${infoBody(esc(t("ach.tool_trace_h")))}
       </div>`;
+    el.querySelector("#achTrace").onchange = async (e) => {   // #1893
+      const c = e.target, ok = (await saveSetting("chat", { tool_trace: c.checked })).ok;
+      if (!ok) c.checked = !c.checked;
+      toast(t(ok ? "ach.tool_trace_saved" : "ach.tool_trace_fail"), !ok);
+    };
     const go = el.querySelector("[data-ach-go]");
     if (go) go.onclick = (e) => { e.preventDefault(); navigateTo("chatbots"); };
     const keys = ADMIN_CH.map(c => c.key);
@@ -7407,7 +3426,12 @@
         }
       });
       panel.setAttribute("aria-labelledby", "ach-tab-" + key);
-      achPanel(panel, ADMIN_CH.find(c => c.key === key), s, state, el);
+      const draw = () => achPanel(panel, ADMIN_CH.find(c => c.key === key), s, state, el);
+      if (state[key]) draw();
+      else {
+        panel.textContent = t("common.loading");
+        reads[key].then(() => { if (cur === key && el.isConnected) draw(); });
+      }
     };
     el.querySelectorAll("[data-ach-tab]").forEach(btn => {
       btn.onclick = () => select(btn.dataset.achTab, true);
@@ -7439,7 +3463,7 @@
       const val = secret ? "" : esc(c[f] || "");
       const pholder = esc(isSet ? window.t("ach.secret_keep") : ph);
       return `<label class="js-lbl" for="${id(f)}">${esc(lbl(f))}${isSet ? ' <span class="ach-saved">' + ic("check") + " " + tr("ach.saved_badge") + "</span>" : ""}</label>
-        <input class="js-input" id="${id(f)}" type="${secret ? "password" : "text"}" value="${val}" placeholder="${pholder}" autocomplete="off" spellcheck="false">`;
+        <input class="js-input" id="${id(f)}" ${secret ? SECRET_ATTRS : 'type="text" autocomplete="off" spellcheck="false"'} value="${val}" placeholder="${pholder}">`;
     }).join("");
     const guideLink = DOC_GUIDE[def.guide]
       ? ` <a href="${docGuideUrl(def.guide)}" target="_blank" rel="noopener">${tr("cs.oc_guide_link")} ↗</a>` : "";
@@ -7661,6 +3685,25 @@
   // ---- Trang Tài khoản: workspace + đăng nhập ----
   async function renderAccount(el) {
     el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
+    // D6 (2026-12-17): an account that is not the owner gets its own page (member-account.js, lazy group "account"):
+    // its name, its linked Telegram and Zalo chats. The owner's page below is about the install.
+    const who = window.JavisAccount ? await window.JavisAccount.ready : null;
+    if (who && who.member) {
+      const gen = _renderGen;
+      if (window.JavisNapCham) await window.JavisNapCham.cho("account");
+      if (gen !== _renderGen) return;
+      if (window.JavisMemberAccount) {
+        // D7: the row that opens the menu order.
+        window.JavisMemberAccount.addRow({
+          id: "menu-order", onClick: openMenuOrder,
+          html: () => '<span class="ma-ico">' + ic("menu") + '</span><span class="ma-t">' + esc(t("menu_order.title")) +
+            '</span><span class="ma-chev">' + ic("chevron-right") + "</span>",
+        });
+        return window.JavisMemberAccount.render(el);
+      }
+      el.innerHTML = placeholder("account", window.t("cs.mod_not_ready", { ten: "member-account.js" }));
+      return;
+    }
     const s = await freshSettings();
     const auth = s.auth || {};
     // 2026-11-09 (owner): Security has its own tab: account state, 2FA, devices signed in, sign-in history.
@@ -7673,6 +3716,7 @@
         <button type="button" role="tab" data-ac-tab="security" aria-controls="acPanelSecurity" aria-selected="${acTab === "security"}" tabindex="${acTab === "security" ? 0 : -1}">${ic("shield")}<span>${esc(t("sec.tab_security"))}</span><i class="ach-dot" id="secTabDot" aria-hidden="true"></i></button>
       </div>
       <div id="acPanelAccount" role="tabpanel" ${acTab === "account" ? "" : "hidden"}>
+      <div class="cview-section"><div class="ac-pp" id="acProfile"></div></div>
       <div class="cview-section">
         <h3>Workspace</h3>
         <div class="gcard" style="max-width:560px">
@@ -7686,10 +3730,12 @@
         <h3>${esc(window.t("cs.ac_login_head"))}</h3>
         <div class="gcard" style="max-width:560px">
           <div class="gcard-meta" id="acAuthMeta">${auth.has_password ? ic("lock") + " " + esc(window.t("cs.ac_pw_set")) + " <b>" + esc(auth.username || "admin") + "</b>" : esc(window.t("cs.ac_pw_none"))}</div>
-          <label class="js-lbl">${esc(window.t("common.account"))}</label><input class="js-input" id="acUser" value="${esc(auth.username || "")}" placeholder="${esc(window.t("cs.ac_user_ph"))}">
+          <form class="cred-form" onsubmit="return false">
+          <label class="js-lbl">${esc(window.t("common.account"))}</label><input class="js-input" id="acUser" value="${esc(auth.username || "")}" placeholder="${esc(window.t("cs.ac_user_ph"))}" autocomplete="username">
           ${auth.has_password ? '<label class="js-lbl">' + esc(window.t("cs.ac_cur_pw")) + '</label><input class="js-input" id="acCur" type="password" placeholder="' + esc(window.t("cs.ac_cur_pw_ph")) + '" autocomplete="current-password">' : ""}
           <label class="js-lbl">${esc(window.t(auth.has_password ? "cs.ac_new_pw" : "cs.ac_pw"))}</label><input class="js-input" id="acPass" type="password" autocomplete="new-password" placeholder="${esc(window.t(auth.has_password ? "cs.ac_new_pw_ph" : "cs.ac_pw_ph"))}">
           <label class="js-lbl">${esc(window.t(auth.has_password ? "cs.ac_new_pw2" : "cs.ac_pw2"))}</label><input class="js-input" id="acPass2" type="password" autocomplete="new-password" placeholder="${esc(window.t("cs.ac_pw2_ph"))}">
+          </form>
           <div class="js-actions">
             <button class="gcard-btn" id="acSave">${esc(window.t(auth.has_password ? "cs.ac_change_pw" : "cs.ac_set_pw"))}</button>
             ${auth.has_password ? '<button class="gcard-btn ghost" id="acLogout">' + esc(window.t("cs.ac_logout")) + '</button><button class="gcard-btn ghost" id="acDisable">' + esc(window.t("cs.ac_disable")) + '</button>' : ""}
@@ -7749,6 +3795,9 @@
     });
     renderSecurity();
     renderForgot(document.getElementById("acForgot"));
+    // 2026-12-20: the owner's own profile picture.
+    if (window.JavisNapCham) window.JavisNapCham.goi("account", () => window.JavisProfilePicture.render(
+      document.getElementById("acProfile"), { name: auth.username || s.workspace_name || "", role: t("pp.role_owner"), fresh: true })).catch(() => {});
     const wsStatus = document.getElementById("acWsStatus");
     document.getElementById("acWsSave").onclick = async () => {
       wsStatus.textContent = window.t("settings.saving");
@@ -7803,8 +3852,9 @@
     const lo = document.getElementById("acLogout");
     if (lo) lo.onclick = async () => {
       await fetch("/auth/logout", { method: "POST" });
-      // 2026-11-08: chats kept in this browser for a quick first paint (chat-cache.js) leave with the session.
-      try { if (window.JavisChatCache) await window.JavisChatCache.clear(); } catch (e) {}
+      // Every chat copy kept in this browser leaves with the session, in every open tab (chat-cache.js, "Leaving").
+      // (clear: a page opened before an update still holds the earlier chat-cache.js, which only had that.)
+      try { const kept = window.JavisChatCache; if (kept) await (kept.leave ? kept.leave() : kept.clear()); } catch (e) {}
       location.reload();
     };
     const dis = document.getElementById("acDisable");
@@ -7829,11 +3879,12 @@
   const AC_TAB_KEY = "javis.account.tab";
   const SEC_EVENT_GROUP = {
     login_ok: "login", login_new_network: "login", login_fail: "login", login_2fa_fail: "login",
-    login_recovery_code: "login", login_locked: "login", logout: "login", sessions_revoked: "login",
+    login_recovery_code: "login", login_locked: "login", login_rush: "login", logout: "login", sessions_revoked: "login",
     setup: "change", username_changed: "change", password_changed: "change", "2fa_enabled": "change",
     "2fa_disabled": "change", "2fa_recovery_regenerated": "change", token_created: "change", token_revoked: "change",
     login_disabled: "change", env_account_created: "change", env_account_reset: "change", env_2fa_reset: "change",
-    auth_changed_outside: "change", agent_secret_blocked: "change",
+    auth_changed_outside: "change", agent_secret_blocked: "change", setup_blocked: "change",
+    account_clear_blocked: "change", github_connected: "change", github_changed: "change", github_disconnected: "change",
   };
   let _secFilter = "all";
 
@@ -7991,9 +4042,11 @@
         + (con <= 2 ? ' <span class="tfa-warn">' + esc(window.t("cs.tfa_rec_low")) + '</span>' : "");
       body.innerHTML = `
         <label class="js-lbl">${esc(window.t("cs.tfa_pw_lbl"))}</label>
+        <form class="cred-form" onsubmit="return false">
         <input class="js-input" id="tfaPw" type="password" placeholder="${esc(window.t("cs.ac_cur_pw_ph"))}">
         <label class="js-lbl">${esc(window.t("cs.tfa_code_lbl"))}</label>
         <input class="js-input" id="tfaCode" inputmode="numeric" placeholder="${esc(window.t("cs.tfa_code_ph"))}">
+        </form>
         <div class="js-actions">
           <button class="gcard-btn" id="tfaRegen">${esc(window.t("cs.tfa_regen"))}</button>
           <button class="gcard-btn ghost" id="tfaOff">${esc(window.t("cs.tfa_off"))}</button>
@@ -8081,7 +4134,7 @@
   }
 
   // ---- Token API (CLI, scripts) ----
-  // 2026-11-09 (owner): moved from the Account page to the Integrations page ("Tích hợp"), tab Token API. A token is a door for
+  // 2026-11-09 (owner): moved from the Account page to the Webhook & API page, tab Token API. A token is a door for
   // another program (the `javis` CLI, a script, cron) to call Javis, like a webhook, not part of the owner's own sign-in.
   function renderTokenPanel(box) {
     if (!box) return;
@@ -8101,8 +4154,8 @@
           <div id="tkNew"></div>
           <div id="tkList" class="tk-list"></div>
           <div class="tk-docs">
-            <a href="https://github.com/blogminhquy/javis-os/blob/main/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_cli"))} ↗</a>
-            <a href="https://github.com/blogminhquy/javis-os/blob/main/docs/14-bao-mat-tai-khoan.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_sec"))} ↗</a>
+            <a href="https://git.javisos.com/javis-os/blob/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_cli"))} ↗</a>
+            <a href="https://git.javisos.com/javis-os/blob/docs/14-bao-mat-tai-khoan.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_doc_sec"))} ↗</a>
           </div>
         </div>
       </div>
@@ -8131,7 +4184,7 @@
             <button class="gcard-btn ghost" id="tkHide">${esc(window.t("cs.ac_tk_hide"))}</button>
           </div>
           <div class="gcard-meta">${esc(window.t("cs.ac_tk_paste"))} <code>javis login ${esc(location.origin)} --token &lt;token&gt;</code></div>
-          <div class="gcard-meta">${esc(window.t("cs.ac_tk_nocli"))} <code>pip install javis-cli</code> · <a class="tk-doclink" href="https://github.com/blogminhquy/javis-os/blob/main/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_tk_seedoc"))} ↗</a></div>
+          <div class="gcard-meta">${esc(window.t("cs.ac_tk_nocli"))} <code>pip install javis-cli</code> · <a class="tk-doclink" href="https://git.javisos.com/javis-os/blob/docs/24-cli-terminal.md" target="_blank" rel="noopener">${esc(window.t("cs.ac_tk_seedoc"))} ↗</a></div>
         </div>`;
       document.getElementById("tkCopy").onclick = () => {
         const c = document.getElementById("tkCopy");
@@ -8185,15 +4238,43 @@
     const old = document.getElementById("csToast");
     if (old) old.remove();
     clearTimeout(_toastTimer);
-    const n = document.createElement("div");
+    const n = document.createElement("div"), words = String(text || "");
     n.id = "csToast";
-    n.className = "mp-toast";
+    n.className = "mp-toast" + (isError ? " is-error" : "");
     n.setAttribute("role", isError ? "alert" : "status");
-    if (isError) n.style.background = "var(--danger, #b42318)";
-    n.textContent = String(text || "");
+    if (isError) {
+      // 2026-12-14 (owner: the solid red block was hard on the eye): an error is the same dark notice with a warning
+      // mark, the sentence read from the left, and a button to close it.
+      const part = (tag, cls, html) => { const e = document.createElement(tag); e.className = cls; if (html) e.innerHTML = html; return n.appendChild(e); };
+      part("span", "mp-toast-ico", WARN_ICON);
+      part("span", "mp-toast-text").textContent = words;
+      const x = part("button", "mp-toast-x", X_ICON);
+      x.type = "button";
+      x.setAttribute("aria-label", window.t("common.close"));
+      x.onclick = () => n.remove();
+    } else n.textContent = words;
+    // Just above the chat box, and centred on it, while it sits at the foot of the screen: the notice never covers what
+    // is being typed.
+    const box = document.getElementById("hudVoice"), r = box && box.getClientRects().length ? box.getBoundingClientRect() : null;
+    if (r && r.top > window.innerHeight / 2 && r.bottom > window.innerHeight - 160) {
+      n.style.bottom = Math.round(window.innerHeight - r.top + 10) + "px";
+      n.style.left = Math.round(r.left + r.width / 2) + "px";
+    }
     document.body.appendChild(n);
-    _toastTimer = setTimeout(() => n.remove(), isError ? 5000 : 2500);
+    // A plain notice that wraps is made as wide as its longest line: a wrapped box otherwise keeps its full width and
+    // the centred words float in a bar far wider than they are.
+    if (!isError && document.createRange) {
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      const lines = Array.from(range.getClientRects());
+      if (lines.length > 1) n.style.width = Math.ceil(Math.max.apply(null, lines.map(q => q.width))) + 36 + "px";
+    }
+    // A sentence stays long enough to be read: 60 ms a character, 9 s at most.
+    _toastTimer = setTimeout(() => n.remove(), Math.min(9000, Math.max(isError ? 5000 : 2500, words.length * 60)));
   }
+  // 2026-12-14: files outside this one (sessions-ui.js, file-editor.js) called window.JavisToast, which nothing had ever
+  // set, so their notices never showed. It is this toast.
+  window.JavisToast = toast;
 
   async function saveSetting(section, dataObj) {
     const fd = new FormData();
@@ -8238,869 +4319,13 @@
     if (qs && holder && qs.parentNode !== holder) holder.appendChild(qs);
   }
 
-  // ---- Trang Cài đặt: nhúng #quickSet + bộ chọn nhà cung cấp giọng đọc ----
-  // Dòng trạng thái 2FA trong khối "Tài khoản đăng nhập" cũ (#quickSet, index.html).
-  //
-  // Vì sao cần: Javis có HAI bề mặt cài đặt tài khoản - trang Tài khoản (đủ thứ, gồm cả 2FA)
-  // và khối cũ này nhúng trong trang Cài đặt (chỉ đổi mật khẩu). Ai mở Cài đặt trước sẽ thấy
-  // một khối tài khoản không nhắc gì tới 2FA và kết luận Javis không có, rồi thôi.
-  //
-  // Đây CHỈ là trạng thái + lối đi. Nút bấm mang data-settings-go="account" nên nó dùng chung
-  // đúng đường chuyển trang với mấy nút còn lại, không tự gọi navigateTo.
-  async function renderTfaRow() {
-    const row = document.getElementById("setTfaRow");
-    if (!row) return;                     // index.html bản cũ (cache) → bỏ qua, không làm sập trang
-    let a = {};
-    try { a = await (await fetch("/auth/status")).json(); } catch (e) { row.hidden = true; return; }
-    // Chưa đặt mật khẩu thì chưa có gì để chồng lớp thứ hai lên. Nói thẳng thứ tự phải làm,
-    // thay vì hiện một nút bấm vào rồi mới biết là chưa tới lượt.
-    if (a.needs_setup) {
-      row.hidden = false;
-      row.innerHTML = `${ic("shield")} ${esc(window.t("cs.ac_2fa_head"))}: <b>${esc(window.t("cs.tfa_row_needpw_a"))}</b> ${esc(window.t("cs.tfa_row_needpw_b"))}`;
-      return;
-    }
-    const con = Number(a.totp_recovery_left || 0);
-    row.hidden = false;
-    // totp_broken đứng TRƯỚC: khoá hỏng mà hiện "chưa bật" là chủ tưởng cập nhật đè mất
-    // 2FA, trong khi thật ra cổng đang đòi mã khôi phục (vụ 16/08).
-    row.innerHTML = a.totp_broken
-      ? `${ic("shield")} ${esc(window.t("cs.ac_2fa_head"))}: <b class="tfa-low">${esc(window.t("cs.tfa_row_broken"))}</b>`
-        + ` ${esc(window.t("cs.tfa_row_broken_b"))}`
-        + ` <button class="s-btn" data-settings-go="account" data-ac-open="security">${esc(window.t("cs.tfa_row_fix"))}</button>`
-      : a.totp_enabled
-      ? `${ic("shield")} ${esc(window.t("cs.ac_2fa_head"))}: <b class="tfa-on">${esc(window.t("cs.tfa_row_on"))}</b>`
-        + ` · ${esc(window.t("cs.tfa_row_left", { so: con }))}`
-        + (con <= 2 ? ` <b class="tfa-low">${esc(window.t("cs.tfa_row_low"))}</b>` : "")
-        + ` <button class="s-btn-ghost" data-settings-go="account" data-ac-open="security">${esc(window.t("cs.tfa_row_manage"))}</button>`
-      : `${ic("shield")} ${esc(window.t("cs.ac_2fa_head"))}: <b class="tfa-off">${esc(window.t("cs.tfa_row_off"))}</b>`
-        + ` ${esc(window.t("cs.tfa_off_note2"))}`
-        + ` <button class="s-btn" data-settings-go="account" data-ac-open="security">${esc(window.t("cs.tfa_row_enable"))}</button>`;
-  }
+  // The Settings page (its cards and tabs) lives in console-settings.js (lazy group "settings", 2026-12-13).
 
-  // ---- Thẻ GIỌNG NÓI (0.65.19, docs/dev/2026-10-voice-call-spec.md mục 5) ----
-  // Ba ô: dòng "Đang dùng", Giọng Javis (danh sách đổi theo đường gọi), Tập trung. Nâng cao: Đường
-  // gọi, Tốc độ đọc, ElevenLabs. MỌI Ô TỰ LƯU khi đổi, không còn nút Lưu. Khung là node tĩnh trong
-  // index.html (#voiceCard); hàm này chỉ đổ lựa chọn và nối tay bắt, nên gọi lại bao nhiêu lần
-  // cũng được (mỗi lần mở tab Giọng nói, mỗi lần đổi đường gọi).
-  // Đọc /voice/options?brains=0: bỏ danh sách bộ não giọng (máy tự chọn) nên không phải chờ
-  // `agy models`, có khi tới 30 giây.
-  const OPENAI_TTS_VOICES = ["alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse"];
-  const LIVE_API_NAMES = { gemini: "Gemini", openai: "OpenAI", "gpt-live": "GPT-Live" };
-  // Mã lý do -> khoá i18n viết ĐỦ (test_i18n quét khoá tĩnh, không đọc được khoá ghép chuỗi).
-  const CALL_REASON = {
-    auto_api: "settings.vc_reason_auto_api", auto_basic: "settings.vc_reason_auto_basic",
-    chosen_unavailable: "settings.vc_reason_chosen_unavailable",
-  };
-  const CHATGPT_DETAIL = {
-    no_cli: "settings.vc_detail_no_cli", no_login: "settings.vc_detail_no_login", old_cli: "settings.vc_detail_old_cli",
-    quota: "settings.vc_detail_quota",
-  };
-
-  async function renderVoiceCard() {
-    const gen = _renderGen;
-    const $ = (id) => document.getElementById(id);
-    if (!$("voiceCard")) return;
-    let o = null;
-    try { o = await (await fetch("/voice/options?brains=0", { cache: "no-store" })).json(); } catch (e) { o = null; }
-    if (gen !== _renderGen) return;
-    if (!o || !o.ok) { $("vcNow").textContent = t("settings.v2_load_fail"); return; }
-    const call = o.call || {}, tts = o.tts || {}, v = o.voice || {};
-    const opt = (val, label, cur) => `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
-
-    // Dòng "Đang dùng": tên đường gọi, bộ não trả lời nhanh khi ở đường Cơ bản, và lý do khi
-    // máy đang ở đường dự phòng (chưa nối ChatGPT, Codex cũ, thiếu key...).
-    const engineName = call.engine === "chatgpt" ? "ChatGPT Live"
-      : call.engine === "api" ? t("call.engine_api", { provider: LIVE_API_NAMES[call.live_provider] || "API" })
-      : t("call.engine_basic");
-    // 0.298.0: the engine line moved into "what you will hear" (capNhatNghe below); the why stays as a dim line.
-    const parts = [];
-    if (call.engine === "basic" && o.voice_brain && o.voice_brain.id) parts.push(t("settings.vc_now_brain", { brain: o.voice_brain.label }));
-    if (CALL_REASON[call.reason]) parts.push(t(CALL_REASON[call.reason]));
-    if (call.engine !== "chatgpt" && ["auto", "chatgpt"].includes(call.setting || "auto") && CHATGPT_DETAIL[call.detail]) parts.push(t(CHATGPT_DETAIL[call.detail]));
-    const nowExtra = parts.join(" ");
-
-    const luuGiong = async (data) => {
-      const st = $("vcStatus");
-      st.textContent = t("settings.saving");
-      const r = await saveSetting("voice", data);
-      st.textContent = r && r.ok ? t("settings.vc_saved") : t("settings.save_failed");
-      _settings = null;
-      try { if (window.JavisVoiceMode) window.JavisVoiceMode.refresh(); } catch (e) {}
-      return r;
-    };
-
-    // Giọng Javis: mỗi đường gọi một bộ giọng.
-    const sel = $("vcVoice"), tryBtn = $("vcTry");
-    const edgeSel = $("voiceSel");
-    const basic = call.engine === "basic";
-    const VC = window.JavisVoiceCatalog || { gioiCua: () => "n", tenDep: (x) => x, nhomTheoGioi: (d) => ({ f: [], m: [], n: d || [] }),
-                                             lechGioi: () => null, giongCungGioi: () => "" };
-    const tenGioi = (g) => g === "f" ? t("settings.vc_g_f") : g === "m" ? t("settings.vc_g_m") : "";
-    // "Juniper · Nữ": the live voices are bare names, so the gender word is what tells them apart (0.298.0).
-    const nhanGiong = (x) => VC.tenDep(x) + (tenGioi(VC.gioiCua(x)) ? " · " + tenGioi(VC.gioiCua(x)) : "");
-    const theoGioi = (ds, cur, val = (x) => x) => {
-      const g = VC.nhomTheoGioi(ds);
-      const nhom = (k, label) => g[k].length
-        ? `<optgroup label="${esc(label)}">${g[k].map(x => opt(val(x), nhanGiong(x), cur)).join("")}</optgroup>` : "";
-      return nhom("f", t("settings.vc_grp_f")) + nhom("m", t("settings.vc_grp_m")) + nhom("n", t("settings.vc_grp_other"));
-    };
-    // Reading voice (Edge, OpenAI, ElevenLabs): reads chat answers and voice notes, and is the call
-    // voice on the Basic path. 0.255.0: on ChatGPT Live / Live over an API the list above holds the
-    // live voices, so the reading voice gets its own row (#vcReadVoice) instead of disappearing.
-    const readSel = basic ? sel : $("vcReadVoice");
-    // 0.298.0: the Edge voice saved on the server first; this browser's copy only when there is none.
-    const edgeNow = tts.edge_voice || (edgeSel ? edgeSel.value : "");
-    const basicVoice = tts.provider === "openai" ? "openai:" + (tts.openai_voice || "alloy")
-      : tts.provider === "elevenlabs" ? "elevenlabs" : "edge:" + edgeNow;
-    const basicList = () => {
-      const edgeOpts = edgeSel ? Array.from(edgeSel.options).map(x => opt("edge:" + x.value, x.textContent, basicVoice)).join("") : "";
-      const oaOn = tts.openai_key_set || tts.provider === "openai";
-      return `<optgroup label="${esc(t("settings.vc_group_edge"))}">${edgeOpts}</optgroup>`
-        + (oaOn ? `<optgroup label="OpenAI">${OPENAI_TTS_VOICES.map(x => opt("openai:" + x, nhanGiong(x), basicVoice)).join("")}</optgroup>` : "")
-        + `<optgroup label="ElevenLabs">${opt("elevenlabs", t("settings.vc_eleven_opt"), basicVoice)}</optgroup>`;
-    };
-    let liveVoices = [];
-    if (call.engine === "chatgpt") {
-      const p = (o.live_providers || []).find(x => x.id === "chatgpt") || {};
-      liveVoices = p.voices || [];
-      sel.innerHTML = theoGioi(liveVoices, o.chatgpt_voice || p.default_voice);
-    } else if (call.engine === "api") {
-      const p = (o.live_providers || []).find(x => x.id === call.live_provider) || {};
-      liveVoices = p.voices || [];
-      const cur = liveVoices.includes(v.live_voice) ? v.live_voice : (p.default_voice || liveVoices[0] || "");
-      sel.innerHTML = theoGioi(liveVoices, cur);
-    }
-    // Đường Cơ bản: giọng Edge (miễn phí), giọng OpenAI khi đã có key ở trang Models, và giọng
-    // ElevenLabs riêng. Chọn giọng là chọn luôn nhà cung cấp.
-    readSel.innerHTML = basicList();
-    $("vcReadRow").hidden = basic;
-    // The first row says what it is for: one voice for everything on Basic, the call's own voice otherwise.
-    $("vcVoiceLbl").textContent = basic ? t("settings.vc_voice") : t("settings.vc_voice_call");
-    $("vcVoiceSub").textContent = basic ? t("settings.vc_voice_sub_basic") : t("settings.vc_voice_sub_live", { engine: engineName });
-    tryBtn.hidden = call.engine === "api";   // giọng của Live qua API không có mẫu thu sẵn
-    $("vcVoiceNote").hidden = !(basic && readSel.value.startsWith("edge:"));
-    $("vcRateRow").hidden = !basic;          // tốc độ đọc chỉ áp cho giọng đọc của đường Cơ bản
-    $("vcOpenaiNote").hidden = !!tts.openai_key_set;
-    $("vcEleven").hidden = readSel.value !== "elevenlabs";
-    $("vcElKeySet").hidden = !tts.elevenlabs_key_set;
-    $("vcElVoice").value = tts.elevenlabs_voice || "";
-
-    // Lines that say what you will hear, and a warning when the call and the reading voice are not the same
-    // gender, with a one-click fix that picks a call voice of the reading voice's gender.
-    const chuChon = (s) => { const o2 = Array.from(s.options || []).find(x => x.value === s.value); return o2 ? o2.textContent : ""; };
-    const capNhatNghe = () => {
-      const docLbl = chuChon(readSel);
-      $("vcNow").innerHTML = (basic
-        ? `<div>${esc(t("settings.vc_hear_basic", { voice: docLbl }))}</div>`
-        : `<div>${esc(t("settings.vc_hear_call", { engine: engineName, voice: chuChon(sel) }))}</div>`
-          + `<div>${esc(t("settings.vc_hear_read", { voice: docLbl }))}</div>`)
-        + (nowExtra ? `<div class="vc-now-why">${esc(nowExtra)}</div>` : "");
-      const lech = basic ? null : VC.lechGioi(sel.value, readSel.value.startsWith("edge:") ? readSel.value.slice(5) : readSel.value);
-      const box = $("vcMismatch");
-      const doiSang = lech ? VC.giongCungGioi(liveVoices, lech.doc) : "";
-      box.hidden = !(lech && doiSang);
-      if (lech && doiSang) {
-        $("vcMismatchTxt").textContent = t("settings.vc_mismatch", { call: tenGioi(lech.goi).toLowerCase(), read: tenGioi(lech.doc).toLowerCase() });
-        const fix = $("vcMismatchFix");
-        fix.textContent = t("settings.vc_mismatch_fix", { voice: nhanGiong(doiSang) });
-        fix.onclick = () => { sel.value = doiSang; sel.onchange(); };
-      }
-    };
-    // "Saved" right beside the field that changed: the old status line sat at the bottom of the card, far
-    // from where the owner was looking, so a save looked like nothing happened.
-    const daLuu = (el, r) => {
-      if (!el) return;
-      el.textContent = r && r.ok === false ? t("settings.save_failed") : t("settings.vc_saved_short");
-      el.classList.toggle("bad", !!(r && r.ok === false));
-      el.classList.add("on");
-      clearTimeout(el._tm);
-      el._tm = setTimeout(() => el.classList.remove("on"), 2600);
-    };
-    const savedEl = (s) => s === sel ? $("vcVoiceSaved") : $("vcReadSaved");
-    const pickReading = async (val) => {
-      $("vcVoiceNote").hidden = !(basic && val.startsWith("edge:"));
-      $("vcEleven").hidden = val !== "elevenlabs";
-      let r = { ok: true };
-      if (val.startsWith("edge:")) {
-        // Giọng Edge sống ở máy này (localStorage, app.js nghe sự kiện change của #voiceSel), và từ 0.298.0
-        // cả trên máy chủ để máy khác và ghi chú giọng nói dùng đúng giọng này.
-        if (edgeSel) { edgeSel.value = val.slice(5); edgeSel.dispatchEvent(new Event("change")); }
-        r = await luuGiong({ tts_provider: "edge", edge_voice: val.slice(5) });
-        tts.provider = "edge"; tts.edge_voice = val.slice(5);
-      } else if (val.startsWith("openai:")) {
-        r = await luuGiong({ tts_provider: "openai", openai_tts_voice: val.slice(7) });
-        tts.provider = "openai";
-      } else {
-        r = await luuGiong({ tts_provider: "elevenlabs" });
-        tts.provider = "elevenlabs";
-        if (!tts.elevenlabs_key_set) $("vcElKey").focus();
-        else loadElevenVoices();
-      }
-      daLuu(savedEl(readSel), r);
-      capNhatNghe();
-    };
-    sel.onchange = async () => {
-      const val = sel.value;
-      if (call.engine === "chatgpt" || call.engine === "api") {
-        const r = await luuGiong(call.engine === "chatgpt" ? { chatgpt_voice: val } : { live_voice: val });
-        daLuu(savedEl(sel), r);
-        capNhatNghe();
-        return;
-      }
-      await pickReading(val);
-    };
-    if (!basic) readSel.onchange = () => pickReading(readSel.value);
-    capNhatNghe();
-    // Nghe thử: ChatGPT Live phát mẫu thu sẵn (dashboard/voices/<giọng>.mp3, không mở phiên
-    // realtime nào); đường Cơ bản đọc một câu bằng giọng đang chọn (app.js JavisVoiceSample).
-    tryBtn.onclick = () => {
-      try {
-        if (window._vcSample) window._vcSample.pause();
-        if (call.engine === "chatgpt") {
-          window._vcSample = new Audio("/static/voices/" + encodeURIComponent(sel.value) + ".mp3");
-          window._vcSample.play().catch(() => {});
-        } else if (window.JavisVoiceSample) window.JavisVoiceSample();
-      } catch (e) {}
-    };
-    $("vcReadTry").onclick = () => { try { if (window.JavisVoiceSample) window.JavisVoiceSample(); } catch (e) {} };
+  // The Sharing page is drawn by share-page.js (lazy group "share", 2026-12-21).
 
 
-    // Live over an API key: TV filter and reply pace (0.220.0). ChatGPT Live and the basic path
-    // decide turn-taking themselves, so the box only shows when the call really runs on an API key.
-    const liveBox = $("vcLiveBox");
-    if (liveBox) {
-      liveBox.hidden = call.engine !== "api";
-      $("vcLiveProactive").value = v.live_proactive === false ? "off" : "on";
-      $("vcLiveTurn").value = v.live_turn || "normal";
-      $("vcLiveProactive").onchange = () => luuGiong({ live_proactive: $("vcLiveProactive").value === "on" });
-      $("vcLiveTurn").onchange = () => luuGiong({ live_turn: $("vcLiveTurn").value });
-    }
+  // The Mascot page and the Settings page itself live in console-settings.js (lazy group "settings", 2026-12-13).
 
-    $("vcEngine").value = call.setting || "auto";
-    $("vcEngine").onchange = async () => {
-      await luuGiong({ call_engine: $("vcEngine").value });
-      renderVoiceCard();   // dòng "Đang dùng" và danh sách giọng đổi theo đường mới
-    };
-
-    // Bộ não trả lời nhanh của đường Cơ bản (0.65.25, chủ dự án xin trả lại để tự chỉnh). Tự động
-    // là bộ não đầu tiên đang sẵn trên gói (voice_brain.auto_brain); Bộ não chính là tin từ mic đi
-    // như gõ chữ (mode standard). ChatGPT Live không dùng ô này: ChatGPT tự nghe và tự trả lời.
-    // 0.65.31: cả khối (bộ não + Model) CHỈ hiện khi đường đang dùng THẬT là Cơ bản, kể cả khi Tự
-    // động rơi xuống Cơ bản. Chủ dự án góp ý 02/10: đường gọi ChatGPT Live mà ô dưới ghi Antigravity
-    // thì đọc như Antigravity đang trả lời, trong khi câu trả lời vẫn là ChatGPT.
-    const brainBox = $("vcBrainBox");
-    if (brainBox) brainBox.hidden = !basic;
-    const brainSel = $("vcBrain");
-    const choices = o.brain_choices || [];
-    const brainCur = v.mode === "standard" ? "main" : (v.brain_provider || "auto");
-    const autoPick = choices.find(b => b.id === o.brain_auto);
-    brainSel.innerHTML = opt("auto", autoPick ? t("settings.vc_brain_auto_pick", { brain: autoPick.label }) : t("settings.vc_brain_auto"), brainCur)
-      + opt("main", t("settings.vc_brain_main"), brainCur)
-      + choices.map(b => opt(b.id, b.available ? b.label : t("settings.vc_brain_unavailable", { brain: b.label }), brainCur)).join("");
-    brainSel.onchange = async () => {
-      const val = brainSel.value;
-      const provider = val === "auto" || val === "main" ? "" : val;
-      if (val === "main") await luuGiong({ mode: "standard", brain_provider: "" });
-      else await luuGiong({ mode: "fast", brain_provider: provider });
-      renderVoiceCard();   // dòng "Đang dùng" và ô Model đổi theo bộ não mới
-    };
-
-    // Model của bộ não đang dùng (0.65.26). Mỗi bộ não nhớ model riêng (brain_models), vì tên model
-    // chỉ có nghĩa với đúng hãng của nó. Tự động thì chỉnh model của bộ não máy đang chọn. Danh
-    // sách tải riêng cho đúng một bộ não (/voice/brain-models): `agy models` có khi tới 30 giây.
-    const modelRow = $("vcBrainModelRow"), modelSel = $("vcBrainModel");
-    const modelFor = brainCur === "main" ? "" : brainCur === "auto" ? (o.brain_auto || "") : brainCur;
-    let curModel = ((v.brain_models || {})[modelFor]) || "";
-    const fillModels = (list, loading) => {
-      const pick = choices.find(b => b.id === modelFor) || {};
-      const def = pick.default_model ? t("settings.vc_brain_model_default_named", { model: pick.default_model }) : t("settings.vc_brain_model_default");
-      const ids = list.map(m => m.id);
-      // Model đã lưu mà danh sách không còn (hãng đổi tên, gói bị bớt): vẫn hiện để người dùng thấy và đổi.
-      const missing = curModel && !ids.includes(curModel)
-        ? opt(curModel, loading ? curModel : t("settings.vc_brain_model_missing", { model: curModel }), curModel) : "";
-      modelSel.innerHTML = opt("", def, curModel) + missing
-        + list.map(m => opt(m.id, m.label || m.id, curModel)).join("")
-        + (loading ? `<option value="" disabled>${esc(t("settings.vc_brain_model_loading"))}</option>` : "");
-    };
-    modelRow.hidden = !modelFor;
-    if (modelFor && basic) {   // khối đang ẩn thì đừng chạy `agy models` (có khi 30 giây)
-      fillModels([], true);
-      modelSel.onchange = () => { curModel = modelSel.value; return luuGiong({ brain_model_for: modelFor, brain_model: curModel }); };
-      // Không await: các ô bên dưới phải dùng được ngay trong lúc chờ danh sách.
-      fetch("/voice/brain-models?provider=" + encodeURIComponent(modelFor), { cache: "no-store" })
-        .then(r => r.json()).catch(() => null)
-        .then(ml => { if (gen === _renderGen) fillModels((ml && ml.ok && ml.models) || [], false); });
-    }
-
-    // ElevenLabs: key chỉ gửi khi gõ key MỚI (ô để trống là giữ key cũ), Voice ID lưu khi rời ô.
-    $("vcElKey").onchange = async () => {
-      const key = $("vcElKey").value.trim();
-      if (!key) return;
-      const r = await luuGiong({ elevenlabs_key: key });
-      if (r && r.ok) { $("vcElKey").value = ""; tts.elevenlabs_key_set = true; $("vcElKeySet").hidden = false; loadElevenVoices(); }
-    };
-    $("vcElVoice").onchange = () => luuGiong({ elevenlabs_voice: $("vcElVoice").value.trim() });
-    // 0.255.0: the account's voices by name, the raw Voice ID box only when the list cannot load.
-    const elSel = $("vcElVoiceSel"), elMsg = $("vcElVoiceMsg");
-    function loadElevenVoices() {
-      if (!tts.elevenlabs_key_set) return;
-      elMsg.textContent = t("settings.vc_el_loading");
-      fetch("/voice/elevenlabs/voices", { cache: "no-store" }).then(r => r.json()).catch(() => null).then(d => {
-        if (gen !== _renderGen) return;
-        if (!d || !d.ok || !(d.voices || []).length) {
-          elSel.hidden = true; $("vcElVoice").hidden = false;
-          elMsg.textContent = (d && d.error) || t("settings.vc_el_load_fail");
-          return;
-        }
-        const cur = tts.elevenlabs_voice || "";
-        const row = (x) => opt(x.id, [x.name, [x.gender, x.accent].filter(Boolean).join(", ")].filter(Boolean).join(" · "), cur);
-        const mine = d.voices.filter(x => x.category !== "premade"), premade = d.voices.filter(x => x.category === "premade");
-        const known = d.voices.some(x => x.id === cur);
-        elSel.innerHTML = (cur && !known ? opt(cur, t("settings.vc_el_custom", { id: cur }), cur) : "")
-          + (mine.length ? `<optgroup label="${esc(t("settings.vc_el_mine"))}">${mine.map(row).join("")}</optgroup>` : "")
-          + (premade.length ? `<optgroup label="${esc(t("settings.vc_el_premade"))}">${premade.map(row).join("")}</optgroup>` : "");
-        if (!cur) elSel.value = d.voices[0].id;
-        elSel.hidden = false; $("vcElVoice").hidden = true; elMsg.textContent = "";
-      });
-    }
-    elSel.onchange = () => { tts.elevenlabs_voice = elSel.value; $("vcElVoice").value = elSel.value; return luuGiong({ elevenlabs_voice: elSel.value }); };
-    const EL_MODEL_LABEL = {
-      eleven_flash_v2_5: "settings.vc_el_model_flash", eleven_v3: "settings.vc_el_model_v3",
-      eleven_turbo_v2_5: "settings.vc_el_model_turbo", eleven_multilingual_v2: "settings.vc_el_model_v2",
-    };
-    const elModels = (tts.elevenlabs_models || []).filter(m => m.id);
-    const elModelCur = tts.elevenlabs_model || "eleven_flash_v2_5";
-    $("vcElModel").innerHTML = elModels.map(m => opt(m.id, EL_MODEL_LABEL[m.id] ? t(EL_MODEL_LABEL[m.id]) : m.id, elModelCur)).join("");
-    $("vcElModel").onchange = () => luuGiong({ elevenlabs_model: $("vcElModel").value });
-    if (!$("vcEleven").hidden) loadElevenVoices();
-
-    // Lỗi gần nhất khiến câu nói rơi về bộ não chính (server nhớ tới khi một lượt chạy tốt).
-    // Không có dòng này thì người dùng chỉ thấy mic "đi thẳng vào bộ não chính" mà không biết vì sao.
-    const le = o.last_error || {}, elErr = $("v2LastErr");
-    elErr.hidden = !le.error;
-    if (le.error) {
-      const phut = Math.max(0, Math.round((Date.now() / 1000 - Number(le.at || 0)) / 60));
-      elErr.innerHTML = WARN_ICON + " " + esc(t("settings.v2_last_error",
-        { brain: le.label || le.provider || "?", error: le.error, min: phut }));
-    }
-  }
-
-  // ---- Thẻ LINH VẬT trên trang Cài đặt ----
-  // Pet là một module độc lập (dashboard/pet.js) và nó GIỮ trạng thái thật; ở đây chỉ vẽ ô
-  // chọn rồi gọi JavisPet.setCfg(). Không sao chép danh sách hình dáng hay bảng màu sang
-  // đây: hai bản danh sách lệch nhau là kiểu lỗi đã xảy ra với bảng icon một lần rồi.
-  // Trang LINH VẬT (nhóm Hệ thống). Tách khỏi trang Cài đặt vì nó không phải một công tắc
-  // hệ thống: đây là chỗ người dùng ngồi chọn hình dáng và màu cho con pet của mình, và
-  // nhét chung vào trang Cài đặt vốn đã dài thì không ai tìm ra.
-  // ---- Trang CHIA SẺ: mọi link công khai đang sống, và nút thu hồi từng cái ----
-  // Vì sao trang này bắt buộc phải có: link chia sẻ không hết hạn và không mật khẩu, ai cầm
-  // cũng xem được. Chỉ tạo được mà không có chỗ nhìn lại toàn bộ thì người dùng sẽ quên mình
-  // đã mở những gì, và một link lỡ gửi nhầm sẽ sống mãi. Chủ dự án nói đúng chỗ đó ngày 18/09.
-  // 2026-11-06 rebuild (owner: "đổi được đường dẫn", "bộ đếm thống kê view", "buton làm thành icon như phong cách trang
-  // nhiệm vụ", "nhớ có cả phân trang", "tự phản biện và tạo lại 1 trang quản lý link hữu dụng hơn"). What the page is
-  // for, in order: see which links are live and who reads them, find one fast, then copy, edit or kill it.
-  // - One low summary row: links, total views, views in the last 7 days.
-  // - Filter chips (all / files / conversations / never viewed) and a sort (newest, most viewed, recently viewed):
-  //   "never viewed" plus "oldest" is how a forgotten link gets found and revoked.
-  // - Row actions are icons like the Tasks page (open, copy, edit, revoke); revoke asks first, it cannot be undone.
-  // - Edit is one dialog for the name AND the custom address (/s/<slug>); the random token keeps working.
-  // Links per page, and the list size from which the search box shows.
-  const SHARE_PER_PAGE = 20;
-  // Ô tìm hiện từ link thứ HAI (chủ repo 20/09: "có thêm tìm kiếm và phân trang nữa nhé").
-  const SHARE_SEARCH_MIN = 1;
-
-  async function renderSharePage(el) {
-    const gen = _renderGen;
-    const state = { query: "", filter: "all", sort: "new", page: 0 };
-    try {
-      const saved = JSON.parse(localStorage.getItem("javis.share.view") || "{}");
-      if (["all", "file", "chat", "unseen"].indexOf(saved.filter) >= 0) state.filter = saved.filter;
-      if (["new", "views", "recent"].indexOf(saved.sort) >= 0) state.sort = saved.sort;
-    } catch (e) {}
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    let links = [];
-    try {
-      const r = await fetch("/share/list");
-      const d = await r.json();
-      links = (d && d.items) || [];
-    } catch (e) {
-      el.innerHTML = `<div class="settings-page"><div class="settings-card compact"><p>${esc(t("app.err_net"))}</p></div></div>`;
-      return;
-    }
-    if (gen !== _renderGen) return;
-    const stats = (m) => m.stats || { views: 0, visitors: 0, last: 0, week: 0, days: [] };
-    const num = (n) => Number(n || 0).toLocaleString();
-    draw();
-
-    function remember() {
-      try { localStorage.setItem("javis.share.view", JSON.stringify({ filter: state.filter, sort: state.sort })); } catch (e) {}
-    }
-    // Strip marks so "ghi chu" finds "ghi-chú". Declared here, not borrowed: tests run this function on its own.
-    function plain(x) {
-      return String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "")
-        .replace(/[đĐ]/g, "d").toLowerCase();
-    }
-    // Search by link name, path or custom address; several words must ALL match, to narrow down step by step.
-    function visible() {
-      const words = plain(state.query).trim().split(/\s+/).filter(Boolean);
-      let out = links.filter((m) => {
-        if (state.filter === "file" && m.loai === "hoi_thoai") return false;
-        if (state.filter === "chat" && m.loai !== "hoi_thoai") return false;
-        if (state.filter === "unseen" && stats(m).views > 0) return false;
-        if (!words.length) return true;
-        const hay = plain((m.ten || "") + " " + (m.path || "") + " " + (m.slug || ""));
-        return words.every((w) => hay.indexOf(w) >= 0);
-      });
-      const by = {
-        new: (a, b) => (b.tao_luc || 0) - (a.tao_luc || 0),
-        views: (a, b) => stats(b).views - stats(a).views || (b.tao_luc || 0) - (a.tao_luc || 0),
-        recent: (a, b) => (stats(b).last || 0) - (stats(a).last || 0) || (b.tao_luc || 0) - (a.tao_luc || 0),
-      }[state.sort];
-      return out.slice().sort(by);
-    }
-
-    function draw() {
-      if (!links.length) {
-        el.innerHTML = `<div class="settings-page"><div class="settings-card compact">
-          <p>${esc(t("share.empty"))}</p></div></div>`;
-        return;
-      }
-      const JI = window.JavisInfo;
-      const infoBtn = () => (JI ? JI.btn(t("info.more")) : "");
-      const infoBody = (h) => (JI ? JI.body(h) : '<div class="info-body">' + h + "</div>");
-      const total = links.reduce((s, m) => s + stats(m).views, 0);
-      const week = links.reduce((s, m) => s + stats(m).week, 0);
-      const showSearch = links.length > SHARE_SEARCH_MIN;
-      const chip = (v, key) => `<button type="button" class="share-chip${state.filter === v ? " on" : ""}" data-share-filter="${v}" aria-pressed="${state.filter === v}">${esc(t(key))}</button>`;
-      const opt = (v, key) => `<option value="${v}"${state.sort === v ? " selected" : ""}>${esc(t(key))}</option>`;
-      el.innerHTML = `<div class="settings-page"><div class="settings-card share-card">
-        <div class="share-sum">
-          <span class="share-stat"><b class="share-total">${links.length}</b> ${esc(t("share.live_links"))}</span>
-          <span class="share-stat">${ic("eye")}<b>${num(total)}</b> ${esc(t("share.views"))}</span>
-          <span class="share-stat">${ic("trending-up")}<b>${num(week)}</b> ${esc(t("share.in_7_days"))}</span>
-          ${infoBtn()}
-        </div>
-        ${infoBody(esc(t("share.warn")) + "<br><br>" + esc(t("share.stats_info")))}
-        ${showSearch ? `<input id="shareSearch" class="share-search" type="search" spellcheck="false"
-          autocomplete="off" placeholder="${esc(t("share.search_ph"))}" value="${esc(state.query)}">` : ""}
-        <div class="share-tools">
-          <div class="share-chips" role="group">${chip("all", "share.f_all")}${chip("file", "share.f_file")}${chip("chat", "share.f_chat")}${chip("unseen", "share.f_unseen")}</div>
-          <label class="share-sort">${ic("arrow-up-down")}<select id="shareSort" aria-label="${esc(t("share.sort"))}">${opt("new", "share.s_new")}${opt("views", "share.s_views")}${opt("recent", "share.s_recent")}</select></label>
-        </div>
-        <div class="share-count" id="shareCount"></div>
-        <div class="share-list" id="shareList"></div>
-      </div></div>`;
-      drawList();
-      const box = el.querySelector("#shareSearch");
-      // Typing redraws ONLY the list, never this card, so the box keeps focus and the caret stays put.
-      if (box) box.oninput = () => { state.query = box.value; state.page = 0; drawList(); };
-      el.querySelectorAll("[data-share-filter]").forEach((b) => {
-        b.onclick = () => { state.filter = b.dataset.shareFilter; state.page = 0; remember(); draw(); };
-      });
-      const sel = el.querySelector("#shareSort");
-      if (sel) sel.onchange = () => { state.sort = sel.value; state.page = 0; remember(); drawList(); };
-    }
-
-    // Filter, sort, then page with the shared pager (window.JavisPager, same as Skills and the log panel).
-    function drawList() {
-      const box = el.querySelector("#shareList");
-      if (!box) return;
-      const rows = visible();
-      const count = el.querySelector("#shareCount");
-      if (count) count.textContent = (state.query.trim() || state.filter !== "all")
-        ? t("share.count", { so: rows.length, tong: links.length }) : "";
-      const empty = `<div class="share-empty">${esc(t("share.no_match"))}</div>`;
-      const P = (typeof window !== "undefined" && window.JavisPager) || null;
-      if (P) {
-        P(box, rows, SHARE_PER_PAGE, (page) => page.map(row).join(""), empty,
-          { page: state.page, onPage: (p) => { state.page = p; } });
-      } else {
-        box.innerHTML = rows.length ? rows.map(row).join("") : empty;
-      }
-      // ONE handler on the list box, not one per button: the pager redraws the rows when the page turns, and buttons
-      // wired one by one were dead from page 2 on (bug until 2026-11-06).
-      box.onclick = (e) => {
-        const b = e && e.target && e.target.closest
-          ? e.target.closest("[data-share-revoke],[data-share-copy],[data-share-qr],[data-share-edit]") : null;
-        if (!b || b.disabled) return undefined;
-        if (b.dataset.shareRevoke) return revoke(b);
-        if (b.dataset.shareCopy) return copy(b);
-        if (b.dataset.shareQr) return qr(b.dataset.shareQr);
-        return edit(b.dataset.shareEdit);
-      };
-    }
-
-    function ago(sec) {
-      const s = Math.max(0, Date.now() / 1000 - sec);
-      if (s < 60) return t("share.ago_now");
-      if (s < 3600) return t("share.ago_min", { n: Math.floor(s / 60) });
-      if (s < 86400) return t("share.ago_hour", { n: Math.floor(s / 3600) });
-      if (s < 30 * 86400) return t("share.ago_day", { n: Math.floor(s / 86400) });
-      return when(sec);
-    }
-    function when(sec) {
-      try { return new Date(sec * 1000).toLocaleDateString(); } catch (e) { return ""; }
-    }
-    // 14 bars, oldest first; a bar's height is its share of the busiest day. Only drawn once the link has views.
-    function spark(days) {
-      const top = Math.max.apply(null, (days || []).concat([0]));
-      if (!top) return "";
-      return `<span class="share-spark" title="${esc(t("share.chart"))}" aria-hidden="true">${days.map((n) =>
-        `<i style="height:${n ? Math.max(12, Math.round((n / top) * 100)) : 4}%"${n ? "" : ' class="z"'}></i>`).join("")}</span>`;
-    }
-
-    function row(m) {
-      const url = location.origin + m.url;
-      const name = m.ten || String(m.path || "").split("/").pop() || m.path;
-      const st = stats(m);
-      const chat = m.loai === "hoi_thoai";
-      const where = chat ? ic("messages-square") + " " + esc(t("share.chat_label")) : esc(m.path || "");
-      const seen = st.views
-        ? `<span class="share-views">${ic("eye")}<b>${num(st.views)}</b></span>`
-          + `<span>${esc(t("share.visitors", { n: num(st.visitors) }))}</span>`
-          + `<span>${esc(t("share.week", { n: num(st.week) }))}</span>`
-          + (st.last ? `<span>${esc(t("share.last_seen", { t: ago(st.last) }))}</span>` : "")
-        : `<span class="share-views none">${ic("eye-off")}${esc(t("share.never"))}</span>`;
-      const b = (attr, val, icon, key, cls) => `<button type="button" class="share-ib${cls ? " " + cls : ""}" ${attr}="${esc(val)}" aria-label="${esc(t(key) + ": " + name)}" title="${esc(t(key))}">${ic(icon)}</button>`;
-      return `<div class="share-row" data-token="${esc(m.token)}">
-        <div class="share-info">
-          <div class="share-name">${esc(name)}</div>
-          <div class="share-path">${where}${m.tao_luc ? " · " + esc(when(m.tao_luc)) : ""}</div>
-          <a class="share-url" href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>
-          <div class="share-meta">${seen}${spark(st.days)}</div>
-        </div>
-        <div class="share-acts">
-          <a class="share-ib" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(t("share.a_open") + ": " + name)}" title="${esc(t("share.a_open"))}">${ic("external-link")}</a>
-          ${b("data-share-copy", url, "copy", "share.a_copy")}
-          ${b("data-share-qr", m.token, "qr-code", "share.a_qr")}
-          ${b("data-share-edit", m.token, "pencil", "share.a_edit")}
-          ${b("data-share-revoke", m.token, "trash-2", "share.a_revoke", "bad")}
-        </div>
-      </div>`;
-    }
-
-    function copy(b) {
-      const url = b.dataset.shareCopy;
-      const done = () => {
-        b.innerHTML = ic("check");
-        b.classList.add("ok");
-        b.title = t("common.copied");
-        setTimeout(() => { b.innerHTML = ic("copy"); b.classList.remove("ok"); b.title = t("share.a_copy"); }, 1400);
-      };
-      writeClipboard(url, done);
-    }
-    // The QR dialog's labelled Copy button: same clipboard path, its own "copied" feedback.
-    function copyText(url, b) {
-      writeClipboard(url, () => {
-        const was = b.innerHTML;
-        b.innerHTML = ic("check") + " " + esc(t("common.copied"));
-        setTimeout(() => { b.innerHTML = was; }, 1400);
-      });
-    }
-    function writeClipboard(url, done) {
-      // execCommand fallback: navigator.clipboard does not exist over plain HTTP on a LAN.
-      if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(url).then(done).catch(() => {});
-      } else {
-        const o = document.createElement("textarea");
-        o.value = url; document.body.appendChild(o); o.select();
-        try { document.execCommand("copy"); done(); } catch (e) {}
-        o.remove();
-      }
-    }
-
-    // QR of the link's current address (owner, 2026-11-06): drawn by the server (/share/qr, segno), shown big enough to
-    // scan off a screen, with a PNG download for print. Same dialog shell as Edit.
-    function qr(token) {
-      const m = links.find((x) => x.token === token);
-      if (!m) return;
-      const url = location.origin + m.url;
-      const src = (fmt, dl) => "/share/qr?token=" + encodeURIComponent(token) + "&origin=" + encodeURIComponent(location.origin)
-        + "&fmt=" + fmt + (dl ? "&dl=1" : "");
-      const dlg = document.createElement("div");
-      dlg.className = "share-dlg-wrap";
-      dlg.innerHTML = `<div class="share-dlg-scrim" data-dlg="close"></div>
-        <div class="share-dlg share-qr-dlg" role="dialog" aria-modal="true" aria-label="${esc(t("share.qr_title"))}">
-          <div class="share-dlg-h"><b>${esc(m.ten || t("share.qr_title"))}</b>
-            <button type="button" class="share-ib" data-dlg="close" aria-label="${esc(t("common.cancel"))}">${ic("x")}</button></div>
-          <img class="share-qr-img" src="${esc(src("svg"))}" alt="${esc(t("share.qr_title") + ": " + url)}" width="240" height="240">
-          <div class="share-qr-url">${esc(url)}</div>
-          <div class="share-dlg-acts">
-            <button type="button" class="gcard-btn ghost" data-dlg="copy">${ic("copy")} ${esc(t("share.a_copy"))}</button>
-            <a class="gcard-btn" data-dlg="png" href="${esc(src("png", true))}" download>${ic("download")} ${esc(t("share.qr_png"))}</a>
-          </div>
-        </div>`;
-      document.body.appendChild(dlg);
-      const close = () => { document.removeEventListener("keydown", onKey); dlg.remove(); };
-      const onKey = (e) => { if (e.key === "Escape") close(); };
-      document.addEventListener("keydown", onKey);
-      dlg.querySelectorAll('[data-dlg="close"]').forEach((x) => { x.onclick = close; });
-      const cp = dlg.querySelector('[data-dlg="copy"]');
-      if (cp) cp.onclick = () => copyText(url, cp);
-    }
-
-    // One dialog for the name and the custom address. Phone: a sheet from the bottom (CSS), like the Tasks page.
-    function edit(token) {
-      const m = links.find((x) => x.token === token);
-      if (!m) return;
-      const dlg = document.createElement("div");
-      dlg.className = "share-dlg-wrap";
-      dlg.innerHTML = `<div class="share-dlg-scrim" data-dlg="close"></div>
-        <div class="share-dlg" role="dialog" aria-modal="true" aria-label="${esc(t("share.edit_title"))}">
-          <div class="share-dlg-h"><b>${esc(t("share.edit_title"))}</b>
-            <button type="button" class="share-ib" data-dlg="close" aria-label="${esc(t("common.cancel"))}">${ic("x")}</button></div>
-          <label class="share-fld"><span>${esc(t("share.f_name"))}</span>
-            <input type="text" data-dlg-name="1" maxlength="120" value="${esc(m.ten || "")}" placeholder="${esc(t("share.f_name_ph"))}"></label>
-          <label class="share-fld"><span>${esc(t("share.f_slug"))}</span>
-            <span class="share-slug"><span class="share-slug-pre">/s/</span>
-            <input type="text" data-dlg-slug="1" maxlength="64" spellcheck="false" autocapitalize="off" autocomplete="off" value="${esc(m.slug || "")}" placeholder="${esc(t("share.f_slug_ph"))}"></span></label>
-          <div class="share-dlg-note">${esc(t("share.slug_note"))}</div>
-          <div class="share-dlg-note">${esc(t("share.token_url"))}: <span class="share-tok">${esc(location.origin + (m.token_url || "/s/" + m.token))}</span></div>
-          <div class="share-dlg-err" data-dlg-err="1" role="alert"></div>
-          <div class="share-dlg-acts">
-            <button type="button" class="gcard-btn ghost" data-dlg="close">${esc(t("common.cancel"))}</button>
-            <button type="button" class="gcard-btn" data-dlg="save">${esc(t("common.save"))}</button>
-          </div>
-        </div>`;
-      document.body.appendChild(dlg);
-      const nameIn = dlg.querySelector("[data-dlg-name]");
-      const slugIn = dlg.querySelector("[data-dlg-slug]");
-      const err = dlg.querySelector("[data-dlg-err]");
-      const close = () => { document.removeEventListener("keydown", onKey); dlg.remove(); };
-      const onKey = (e) => {
-        if (e.key === "Escape") close();
-        else if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") save();
-      };
-      document.addEventListener("keydown", onKey);
-      dlg.querySelectorAll('[data-dlg="close"]').forEach((x) => { x.onclick = close; });
-      const saveBtn = dlg.querySelector('[data-dlg="save"]');
-      if (saveBtn) saveBtn.onclick = () => save();
-      if (nameIn && nameIn.focus) nameIn.focus();
-      async function save() {
-        if (saveBtn) saveBtn.disabled = true;
-        try {
-          const r = await (await fetch("/share/rename", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ token, nhan: nameIn ? nameIn.value : m.ten, slug: slugIn ? slugIn.value : m.slug }),
-          })).json();
-          if (r && r.ok) {
-            m.ten = r.ten; m.slug = r.slug || ""; if (r.url) m.url = r.url;
-            close();
-            drawList();
-            return;
-          }
-          if (err) err.textContent = (r && r.error) || t("share.rename_fail");
-        } catch (e) {
-          if (err) err.textContent = t("share.rename_fail");
-        }
-        if (saveBtn) saveBtn.disabled = false;
-      }
-    }
-
-    async function revoke(b) {
-      const token = b.dataset.shareRevoke;
-      const m = links.find((x) => x.token === token);
-      if (!window.confirm(t("share.revoke_ask", { ten: (m && m.ten) || token }))) return;
-      b.disabled = true;
-      try {
-        await fetch("/share/revoke", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token }),
-        });
-        links = links.filter((x) => x.token !== token);
-        // Redraw the WHOLE card: the totals drop and the search box may fall under its threshold. The query lives in
-        // `state`, so it survives, and so does the page number (the pager clamps it when the last page empties).
-        draw();
-      } catch (e) { b.disabled = false; }
-    }
-  }
-
-  async function renderPetPage(el) {
-    const gen = _renderGen;
-    parkQuickSet();
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    const s = await freshSettings();
-    if (gen !== _renderGen) return;
-    // MỘT CỘT, không phải lưới hai ô. Chủ dự án chốt 15/09: kiểu hai hàng hai ô trên điện
-    // thoại rất khó xem, và trang này hay được mở trên điện thoại (chỉnh con pet đang nằm ở
-    // mép màn hình đó). Một cột thì thứ tự đọc trên mọi khổ màn là như nhau.
-    el.innerHTML = '<div class="settings-page"><div class="settings-group-body pet-page-body" id="petPageBody"></div>' +
-      '<div class="settings-group-body pet-page-body" id="petMenuBody"></div></div>';
-    renderPetCard(el.querySelector("#petPageBody"), (s.dashboard || {}).pet);
-    // Mascot menu (pet-menu.js): add features and reorder them, last on the page. Its own host, so redrawing the
-    // look editor above never throws away a menu draft.
-    if (window.JavisPetMenu) window.JavisPetMenu.renderSettings(el.querySelector("#petMenuBody"));
-  }
-
-  function renderPetCard(host, tuMayChu) {
-    if (!host) return;
-    const P = window.JavisPet;
-    if (!P) {                                   // pet.js chưa nạp (cache index.html cũ)
-      host.innerHTML = `<div class="settings-card compact"><p>${esc(t("settings.pet_missing"))}</p></div>`;
-      return;
-    }
-    if (tuMayChu) P.hydrate(tuMayChu);
-    // Bộ chỉnh diện mạo (hình dáng, cỡ, màu thân, màu mắt, cỡ mắt) nằm ở pet.js, dùng CHUNG
-    // với cài đặt avatar trợ lý (0.64.39): hai chỗ là một bộ, không lệch nhau được. Ở đây chỉ
-    // còn khối nút Lưu / Tắt / Đặt lại.
-    //
-    // Kích cỡ và cỡ mắt là THANH TRƯỢT: lúc kéo (tam = true) con pet đổi ngay nhưng chưa ghi
-    // máy chủ, thả tay mới ghi. Màu thân và màu mắt có thêm ô TỰ CHỌN kèm ô gõ mã màu.
-    // image: the "Own picture" block (upload, back to the Javis face, use as tab icon) sits first on this page only.
-    const OPTS_ED = { size: true, vanh: true, image: true };
-    const ve = () => {
-      const cur = P.get();
-      // Thứ tự: HÌNH DÁNG trước (thứ người ta tới đây để đổi), rồi cỡ, màu, màu mắt, và CUỐI
-      // CÙNG mới tới khối nút Lưu / Tắt / Đặt lại. Chủ dự án chốt 15/09.
-      // What the pet does and how to handle it fold into (i) by the heading (0.214.0). Tests run
-      // this body on its own, so the (i) helpers are local copies here.
-      const JI = window.JavisInfo;
-      const infoBtn = () => (JI ? JI.btn(t("info.more")) : "");
-      const infoBody = (h) => (JI ? JI.body(h) : '<div class="info-body">' + h + "</div>");
-      host.innerHTML = `<div class="settings-card"><div class="pet-editor" data-pet-editor>${P.editorHtml(cur, OPTS_ED)}</div></div>
-      <div class="settings-card">
-        <div class="settings-card-head"><b>${esc(t(cur.enabled ? "settings.pet_state_on" : "settings.pet_state_off"))}${infoBtn()}</b></div>
-        ${infoBody(esc(t("settings.pet_desc")) + "<br>" + esc(t("settings.pet_hint")))}
-        <div class="js-actions">
-          <button class="gcard-btn" id="setPetSave">${SAVE_ICON} ${esc(t("settings.pet_save"))}</button>
-          <button class="gcard-btn ${cur.enabled ? "ghost" : ""}" id="setPetToggle">${esc(cur.enabled ? t("settings.pet_off") : t("settings.pet_on"))}</button>
-          <button class="gcard-btn ghost" id="setPetReset">${esc(t("settings.pet_reset"))}</button>
-        </div>
-        <div class="gcard-meta" id="setPetStatus"></div>
-      </div>`;
-      // Nút Lưu. Mỗi cú bấm chọn hình/cỡ/màu đã tự gửi lên máy chủ rồi, nên nút này KHÔNG
-      // phải chỗ duy nhất để lưu - nó là chỗ NÓI RA kết quả: đã vào máy chủ thật hay chưa.
-      // Trước đây không có gì trả lời câu đó, nên một khoá bị bộ lọc phía server bỏ qua thì
-      // im lặng tuyệt đối cho tới lần tải lại trang sau.
-      const stt = host.querySelector("#setPetStatus");
-      host.querySelector("#setPetSave").onclick = async (e) => {
-        const nut = e.currentTarget;
-        nut.disabled = true;
-        stt.textContent = t("settings.pet_saving");
-        const r = await P.luu();
-        nut.disabled = false;
-        if (r.ok) { stt.innerHTML = OK_ICON + " " + esc(t("settings.pet_saved")); return; }
-        // Khoá nào không vào được thì gọi tên nó ra: "không lưu được" chung chung thì người
-        // dùng không biết bỏ cái gì đi cho xong.
-        stt.innerHTML = Icons.warn(t("settings.pet_save_fail") + (r.lech.length ? " (" + r.lech.join(", ") + ")" : ""));
-      };
-      host.querySelector("#setPetToggle").onclick = () => { P.setEnabled(!cur.enabled); ve(); };
-      host.querySelector("#setPetReset").onclick = () => { P.setCfg({ shape: "star", palette: "cam", size: 72, side: "right", pos: 0.62, eye: "den", eyeSize: 1, enabled: true, image: "", favicon: true }); ve(); };
-      P.editorBind(host.querySelector("[data-pet-editor]"), cur, (patch, tam) => P.setCfg(patch, tam), OPTS_ED);
-    };
-    ve();
-  }
-
-  // TÔNG MÀU (0.74.0): Tối / Sáng / Tự động theo giờ. Mọi thứ nằm ở theme.js và localStorage
-  // của MÁY NÀY, không gọi server: điện thoại để tự động còn máy bàn ghim tối là hợp lệ. Thẻ tự
-  // vẽ lại khi tông đổi từ chỗ khác (nút trên thanh trên cùng, đồng hồ tự động, tab khác), nên
-  // dòng "bây giờ đang nền..." không bao giờ nói sai tông đang thấy.
-  function themeNowText(T) {
-    const at = T.nextChange();
-    if (!at) return t("settings.theme.now_flat");
-    const light = T.isLight();
-    return t("settings.theme.now_auto", {
-      cur: t(light ? "settings.theme.cur_light" : "settings.theme.cur_dark"),
-      next: t(light ? "settings.theme.cur_dark" : "settings.theme.cur_light"),
-      at,
-    });
-  }
-  function renderThemeBox(box) {
-    const T = window.javisTheme;
-    if (!box || !T || !T.mode) return;
-    const mode = T.mode();
-    const sch = T.schedule();
-    // Khoá viết rõ từng cái (không ghép chuỗi) để test_i18n soát được chúng có trong từ điển.
-    const segBtn = (v, lb, d) => `<button type="button" class="seg-btn ${mode === v ? "sel" : ""}" data-theme-mode="${v}"
-      aria-pressed="${mode === v}"><span class="seg-lb">${esc(lb)}</span>
-      <span class="seg-d">${esc(d)}</span></button>`;
-    const now = mode === "auto" ? themeNowText(T) : "";
-    // (i) helpers as local copies: a test runs this body on its own (0.214.0).
-    const JI = window.JavisInfo;
-    const infoBtn = () => (JI ? JI.btn(t("info.more")) : "");
-    const infoBody = (h) => (JI ? JI.body(h) : '<div class="info-body">' + h + "</div>");
-    // Hai ô giờ chỉ VẼ khi đang tự động, không dùng thuộc tính hidden: .qs-field là flex và
-    // display của nó đè hidden (đã cắn một lần ở thẻ giọng nói).
-    box.innerHTML = `
-      <div class="popover-label">${esc(t("settings.theme.title"))}${infoBtn()}</div>
-      ${infoBody(esc(t("settings.theme.hint")))}
-      <div class="seg" role="group" aria-label="${esc(t("settings.theme.title"))}">
-        ${segBtn("dark", t("settings.theme.dark"), t("settings.theme.dark_d"))}
-        ${segBtn("light", t("settings.theme.light"), t("settings.theme.light_d"))}
-        ${segBtn("auto", t("settings.theme.auto"), t("settings.theme.auto_d"))}
-      </div>
-      ${mode === "auto" ? `
-      <div class="qs-field">
-        <label class="qs-lbl" for="vpThemeLight">${esc(t("settings.theme.light_from"))}</label>
-        <input type="time" class="js-input" id="vpThemeLight" value="${esc(sch.light)}">
-      </div>
-      <div class="qs-field">
-        <label class="qs-lbl" for="vpThemeDark">${esc(t("settings.theme.dark_from"))}</label>
-        <input type="time" class="js-input" id="vpThemeDark" value="${esc(sch.dark)}">
-      </div>
-      <div class="qs-hint" role="status">${esc(now)}</div>` : ""}`;
-    box.querySelectorAll("[data-theme-mode]").forEach(b => {
-      b.onclick = () => T.setMode(b.dataset.themeMode);   // sự kiện javis-theme-change vẽ lại thẻ
-    });
-    const inL = box.querySelector("#vpThemeLight");
-    const inD = box.querySelector("#vpThemeDark");
-    const saveSch = () => {
-      if (!T.setSchedule(inL.value, inD.value)) { toast(t("settings.theme.bad_time"), true); return; }
-      // Ô giờ còn giữ con trỏ nên thẻ không vẽ lại (xem bộ nghe bên dưới): chỉ thay dòng trạng thái.
-      const st = box.querySelector("[role=status]");
-      if (st) st.textContent = themeNowText(T);
-    };
-    if (inL) inL.onchange = saveSch;
-    if (inD) inD.onchange = saveSch;
-  }
-  // Đăng ký MỘT lần cho cả phiên; thẻ không có trên trang thì bỏ qua. Đang gõ dở ô giờ thì
-  // không vẽ lại, kẻo đồng hồ tự động hay tab khác giật mất ô người dùng đang sửa.
-  window.addEventListener("javis-theme-change", () => {
-    const box = document.getElementById("vpThemeBox");
-    if (!box || box.contains(document.activeElement) && document.activeElement.type === "time") return;
-    renderThemeBox(box);
-  });
-
-  async function renderSettingsPage(el) {
-    const tabs = ["general", "voice", "pet", "usage", "updates"];
-    const tab = Alpine.store("nav").settingsTab || "general";
-    el.innerHTML = `<div class="settings-tabs-page">
-      <div class="settings-tabs" role="tablist" aria-label="${esc(t("page.settings.label"))}">
-        ${tabs.map(id => `<button type="button" role="tab" id="settings-tab-${id}"
-          data-settings-tab="${id}" aria-controls="settings-panel" aria-selected="${id === tab}"
-          tabindex="${id === tab ? 0 : -1}">${esc(t(`settings.tab.${id}`))}</button>`).join("")}
-      </div>
-      <section id="settings-panel" class="settings-tab-content" role="tabpanel"
-        aria-labelledby="settings-tab-${tab}" tabindex="0" data-settings-tab="${tab}"></section>
-    </div>`;
-    const select = (id) => {
-      navigateTo("settings", true, id);
-      const btn = document.getElementById("settings-tab-" + id);
-      if (btn) { btn.focus({ preventScroll: true }); btn.scrollIntoView({ block: "nearest", inline: "nearest" }); }
-    };
-    el.querySelectorAll("[role=tab]").forEach(btn => {
-      btn.onclick = () => select(btn.dataset.settingsTab);
-      btn.onkeydown = e => {
-        const i = tabs.indexOf(btn.dataset.settingsTab);
-        const next = e.key === "ArrowRight" ? (i + 1) % tabs.length
-          : e.key === "ArrowLeft" ? (i + tabs.length - 1) % tabs.length
-          : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : -1;
-        if (next >= 0) { e.preventDefault(); select(tabs[next]); }
-      };
-    });
-    const panel = el.querySelector("#settings-panel");
-    try {
-      if (tab === "pet") await renderPetPage(panel);
-      else if (tab === "usage") await renderUsage(panel);
-      else if (tab === "updates") await renderLogs(panel);
-      else await renderSettings(panel, tab);
-    } catch (e) {
-      if (panel.isConnected) panel.innerHTML = `<div class="cview-placeholder">${esc(t("app.err_net"))}</div>`;
-    }
-  }
-
-  // Interface languages for the two pickers (Settings and the rail): the languages the server speaks
-  // plus dashboard-only dictionaries, a community `dashboard/i18n/xx.json` (German since 0.99.0).
   function uiLangChoices(s) {
     return (s && (s.ui_lang_list || s.lang_list)) || [];
   }
@@ -9114,233 +4339,6 @@
     return full.some(l => l.ma === "en") ? "en" : ma;
   }
 
-  async function renderSettings(el, tab = "general") {
-    const gen = _renderGen;               // chốt token: nếu user đổi trang trong lúc await → bỏ render này
-    parkQuickSet();                       // giữ #quickSet an toàn TRƯỚC khi ghi đè cviewBody
-    el.innerHTML = `<div class="pg-loading pg-page">${esc(t("common.loading"))}</div>`;
-    const s = await freshSettings();
-    if (gen !== _renderGen) return;       // đã sang trang khác → KHÔNG ghi đè trang mới bằng nội dung cũ
-    const model = s.model || {};
-    const telegram = s.telegram || {};
-    const dashboard = s.dashboard || {};
-    const graphOn = dashboard.graph_enabled !== false;
-    const stripC2pa = !!((s.image || {}).strip_c2pa);
-    const mainProviderId = model.main?.provider || (model.engine === "openrouter" ? "openrouter" : "anthropic-cli");
-    const mainProvider = (model.providers || []).find(p => p.id === mainProviderId);
-    const engine = mainProvider?.label || ({ "openrouter": "OpenRouter", "openai": "OpenAI API", "openai-oauth": "ChatGPT OAuth", "anthropic-cli": "Claude CLI" }[mainProviderId] || mainProviderId);
-    const currentModel = model.main?.model || (mainProviderId === "openrouter" ? model.openrouter_model : model.claude_model) || t("common.default");
-    const opt = (val, label, cur) => `<option value="${esc(val)}"${val === cur ? " selected" : ""}>${esc(label)}</option>`;
-    // Language here is the INTERFACE's only (owner, 2026-11-15): Javis replies in the language of whoever writes,
-    // like Claude or ChatGPT, so the "Javis replies in" picker is gone. A fixed reply language is said in the chat or
-    // written in the profile.
-    const lc = s.locale || {};
-    const uiLang = (window.JavisI18n && JavisI18n.lang()) || "vi";
-    // Timezone (0.443.0): what "today", "yesterday", reminders and report periods mean for Javis. Lives with the language
-    // pickers because both are "where and how I live", but it is saved separately (locale.tz), never inferred from language.
-    const tzName = lc.tz || (s.locale_fmt && s.locale_fmt.tz) || "Asia/Ho_Chi_Minh";
-    // MỘT thẻ cho cả hai ô ngôn ngữ (0.58.8). Trước là hai thẻ riêng nằm cạnh nhau trong lưới,
-    // mỗi thẻ đúng một ô chọn - hai cái khung cho hai dòng chữ.
-    const langHtml = `
-      <div class="qs-block">
-        <div class="popover-label">${esc(t("settings.grp_lang"))}</div>
-        <div class="qs-field">
-          <label class="qs-lbl" for="vpUiLang">${esc(t("settings.ui_lang.title"))}${infoBtn()}</label>
-          <select class="js-input" id="vpUiLang">
-            ${uiLangChoices(s).map(l => opt(l.ma, l.ten, uiLang)).join("")}
-          </select>
-        </div>
-        ${infoBody(`${esc(t("settings.ui_lang.hint"))}
-          <b>${esc(t("settings.ui_lang.beta"))}</b>`)}
-        <div class="qs-field">
-          <label class="qs-lbl" for="vpTz">${esc(t("settings.tz.title"))}${infoBtn()}</label>
-          <select class="js-input" id="vpTz">
-            ${window.JavisTz ? JavisTz.options(tzName) : opt(tzName, tzName, tzName)}
-          </select>
-        </div>
-        ${infoBody(esc(t("settings.tz.hint")))}
-        <div class="gcard-meta" id="vpTzNow"></div>
-      </div>`;
-
-    el.innerHTML = `<div class="settings-page">
-      <details class="settings-group" data-settings-section="general" open>
-        <summary><span><b>${esc(t("settings.grp_system"))}</b><small>${esc(t("settings.grp_system_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body">
-          <div class="settings-status-grid">
-            <div><span>Engine</span><b>${esc(engine)}</b></div>
-            <div><span>Model</span><b>${esc(currentModel)}</b></div>
-            <div><span>Workspace</span><b>${esc(s.workspace_name || "Javis OS")}</b></div>
-            <div><span>Telegram</span><b>${esc(telegram.enabled ? t("settings.on") : t("settings.off"))}</b></div>
-          </div>
-          <div class="settings-links">
-            <button data-settings-go="models"><span>◈</span><b>${esc(t("page.models.label"))}</b><small>${esc(t("settings.link_models_sub"))}</small></button>
-            <button data-settings-go="channels"><span>${ic("send")}</span><b>${esc(t("page.channels.label"))}</b><small>${esc(t("settings.link_channels_sub"))}</small></button>
-          </div>
-        </div>
-      </details>
-
-      <details class="settings-group" data-settings-section="general" open>
-        <summary><span><b>${esc(t("settings.grp_ui"))}</b><small>${esc(t("settings.grp_ui_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body settings-two-col">
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.graph"))}</b><span class="gcard-tag">${esc(graphOn ? t("settings.tag_on") : t("settings.tag_off"))}</span></div>
-            <p>${esc(t("settings.graph_desc"))}</p>
-            <div class="js-actions">
-              <button class="gcard-btn ${graphOn ? "ghost" : ""}" id="setGraphToggle">${esc(graphOn ? t("settings.graph_off") : t("settings.graph_on"))}</button>
-            </div>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.migrate"))}${infoBtn()}</b></div>
-            ${infoBody(esc(t("settings.migrate_desc")))}
-            <button class="gcard-btn ghost" id="setBrainMigrate">${esc(t("settings.migrate_btn"))}</button>
-            <div class="gcard-meta" id="setBrainMigrateResult"></div>
-          </div>
-          <div class="settings-card">
-            <div class="settings-card-head"><b>${esc(t("settings.c2pa"))}${infoBtn()}</b><span class="gcard-tag">${esc(stripC2pa ? t("settings.c2pa_stripping") : t("settings.c2pa_keeping"))}</span></div>
-            ${infoBody(esc(t("settings.c2pa_desc")))}
-            <div class="js-actions">
-              <button class="gcard-btn ${stripC2pa ? "ghost" : ""}" id="setC2paKeep">${esc(t("settings.c2pa_keep"))}</button>
-              <button class="gcard-btn ${stripC2pa ? "" : "ghost"}" id="setC2paStrip">${esc(t("settings.c2pa_strip"))}</button>
-            </div>
-            <div class="gcard-meta" id="setC2paMeta">${esc(stripC2pa
-              ? t("settings.c2pa_meta_strip")
-              : t("settings.c2pa_meta_keep"))}</div>
-          </div>
-        </div>
-      </details>
-
-      <div class="cs-host"></div>
-
-      <details class="settings-group" data-settings-section="general" id="setAutostartSec" style="display:none">
-        <summary><span><b>${esc(t("settings.grp_autostart"))}</b><small>${esc(t("settings.grp_autostart_sub"))}</small></span><span class="settings-caret">${ic("chevron-down")}</span></summary>
-        <div class="settings-group-body">
-          <div class="settings-card compact">
-            <div class="settings-card-head"><b>${esc(t("settings.autostart"))}</b><span class="gcard-tag" id="setAutoTag">…</span></div>
-            <p id="setAutoMeta">${esc(t("settings.checking"))}</p>
-            <button class="gcard-btn ghost" id="setAutoToggle" style="display:none"></button>
-            <div class="gcard-meta" id="setAutoStatus"></div>
-          </div>
-        </div>
-      </details>
-    </div>`;
-    const host = el.querySelector(".cs-host");
-    const qs = document.getElementById("quickSet");
-    if (qs && host) host.appendChild(qs);         // nhúng bộ điều khiển cũ vào trang (giữ handler)
-    // Phải chạy TRƯỚC vòng nối [data-settings-go] bên dưới: nút "Bật ngay" nằm trong khối vừa
-    // nhúng, và nó dựa vào chính vòng đó để nối hành động chuyển trang.
-    await renderTfaRow();
-    if (gen !== _renderGen) return;
-    // Khối tài khoản vừa nhúng do app.js nuôi, và đường vào trang này KHÔNG đi qua
-    // openSettings() - không gọi cái này thì ô "Tài khoản" trống trơn, ô mật khẩu hiện tại
-    // không hiện ra, và nút Lưu tưởng là chưa có tài khoản nên bấm không ăn.
-    if (window.__javisRefreshAuthRow) { try { await window.__javisRefreshAuthRow(); } catch (e) {} }
-    if (gen !== _renderGen) return;
-    if (tab === "general" && qs && !qs.dataset.generalReady && window.__javisRefreshExtras) {
-      try { window.__javisRefreshExtras(); qs.dataset.generalReady = "true"; } catch (e) {}
-    }
-    const langHost = document.getElementById("replyLangHost");
-    if (langHost) {
-      langHost.innerHTML = `<div class="qs-block" id="vpThemeBox"></div>` + langHtml;
-      renderThemeBox(document.getElementById("vpThemeBox"));
-      const selTz = document.getElementById("vpTz");
-      const tzNow = document.getElementById("vpTzNow");
-      const showTzNow = () => {
-        if (tzNow && selTz && window.JavisTz) tzNow.textContent = t("tz.now_there").replace("{time}", JavisTz.nowIn(selTz.value));
-      };
-      showTzNow();
-      if (selTz) selTz.onchange = async () => {
-        const r = await saveSetting("locale", { tz: selTz.value });
-        if (r && r.ok) { showTzNow(); toast(t("settings.tz.saved")); }
-        else { selTz.value = tzName; showTzNow(); toast((r && r.error) || t("settings.save_failed"), true); }
-      };
-      const selUi = document.getElementById("vpUiLang");
-      if (selUi) selUi.onchange = async () => {
-        // Đổi NGAY trên máy này trước, rồi mới lưu lên server. Ngôn ngữ giao diện là lựa chọn
-        // THEO THIẾT BỊ (người dùng mở Javis từ nhiều máy), nên trải nghiệm phải tức thì và
-        // không được phụ thuộc vào việc gọi mạng có thành công hay không.
-        try { await JavisI18n.setLang(selUi.value); } catch (e) { /* noop */ }
-        await saveSetting("locale", { ui_lang: uiLangForServer(selUi.value, s) });
-        // Vẽ lại trang Cài đặt bằng từ điển mới - không thì phần khung (tiêu đề nhóm, thẻ,
-        // nút) vẫn tiếng cũ tới lần mở sau, nhìn như đổi ngôn ngữ "không ăn".
-        refreshSettings();
-      };
-    }
-    // Thẻ Giọng nói (0.65.19): khung tĩnh trong index.html, mọi ô tự lưu nên không có bản nháp
-    // nào phải giữ khi chuyển tab; mỗi lần mở tab là đọc lại trạng thái thật từ máy chủ.
-    if (tab === "voice") renderVoiceCard();
-
-    el.querySelectorAll("[data-settings-go]").forEach(btn => {
-      btn.onclick = () => {
-        // 2FA now lives in Account > Security: open that tab, not the one visited last.
-        if (btn.dataset.acOpen) { try { localStorage.setItem(AC_TAB_KEY, btn.dataset.acOpen); } catch (e) {} }
-        navigateTo(btn.dataset.settingsGo);
-      };
-    });
-    const refreshSettings = () => { if (gen !== _renderGen) return; _settings = null; renderPage("settings"); };
-    const graphToggle = document.getElementById("setGraphToggle");
-    if (graphToggle) graphToggle.onclick = async () => {
-      graphToggle.disabled = true;
-      const next = !graphOn;
-      await saveSetting("dashboard", { graph_enabled: next });
-      graphEnabled = next; recomputeGraph(); refreshSettings();
-    };
-    // Gỡ dấu nguồn gốc AI: hỏi lại một lần khi BẬT (tắt thì cho về thẳng, vì về mặc định
-    // an toàn thì không cần cản). Chỉ đổi ảnh tạo MỚI, ảnh cũ giữ nguyên.
-    const setC2pa = async (strip) => {
-      if (strip && !confirm(window.t("cs.c2pa_confirm"))) return;
-      await saveSetting("image", { strip_c2pa: !!strip });
-      refreshSettings();
-    };
-    const c2paKeep = document.getElementById("setC2paKeep");
-    const c2paStrip = document.getElementById("setC2paStrip");
-    if (c2paKeep) c2paKeep.onclick = () => setC2pa(false);
-    if (c2paStrip) c2paStrip.onclick = () => setC2pa(true);
-
-    const migrate = document.getElementById("setBrainMigrate");
-    if (migrate) migrate.onclick = async () => {
-      if (!confirm(window.t("cs.st_mig_confirm"))) return;
-      migrate.disabled = true; migrate.textContent = window.t("cs.ov_mig_running");
-      const fd = new FormData(); fd.append("brain", fbrain());
-      let r = {}; try { r = await (await fetch("/brain/migrate", { method: "POST", body: fd })).json(); }
-      catch (e) { r = { ok: false, error: e.message }; }
-      const result = document.getElementById("setBrainMigrateResult");
-      if (result) result.innerHTML = r.ok
-        ? `${OK_ICON} ${(r.moved || []).length ? esc(window.t("cs.ov_mig_moved")) + " " + (r.moved || []).map(esc).join(", ") : esc(window.t("cs.st_mig_ok"))}${(r.skipped || []).length ? `<br><span class="dim">${esc(window.t("cs.ov_mig_skipped"))} ${(r.skipped || []).map(esc).join("; ")}</span>` : ""}`
-        : WARN_ICON + " " + esc(r.error || window.t("cs.st_mig_err"));
-      migrate.disabled = false; migrate.textContent = window.t("cs.ov_migrate_btn");
-    };
-
-    const loadAutostart = async () => {
-      const section = document.getElementById("setAutostartSec"); if (!section) return;
-      let j = {}; try { j = await (await fetch("/autostart", { cache: "no-store" })).json(); } catch (e) { return; }
-      if (gen !== _renderGen || !j.supported) return;
-      section.style.display = ""; section.open = true;
-      const on = !!j.enabled;
-      document.getElementById("setAutoTag").textContent =
-        on ? (j.ly_do ? window.t("cs.st_auto_broken") : window.t("cs.st_auto_on")) : window.t("cs.st_auto_off");
-      // Lý do do SERVER tính (`ly_do`), không dựng lại ở đây: cùng trạng thái này hiện ở cả
-      // trang Tổng quan lẫn trang Cài đặt, viết hai bản thì sớm muộn hai bản nói khác nhau.
-      // Bản trước trang này bỏ qua hẳn cờ `stale`, nên cùng một máy hỏng mà hai trang nói khác nhau.
-      document.getElementById("setAutoMeta").innerHTML = (on
-        ? esc(window.t("cs.st_auto_meta_on_a")) + " <code>localhost:7777</code> " + esc(window.t("cs.st_auto_meta_on_b"))
-        : esc(window.t("cs.st_auto_meta_off")))
-        + (j.ly_do ? '<br><span class="dim">' + WARN_ICON + " " + esc(j.ly_do) + "</span>" : "");
-      const button = document.getElementById("setAutoToggle");
-      // Cùng luật với thẻ ở trang Tổng quan (ovLoadAutostart): đang hỏng thì nút là Bật lại.
-      const hong = on && !!j.ly_do;
-      button.style.display = ""; button.disabled = false;
-      button.textContent = window.t(hong ? "cs.ov_auto_btn_fix" : on ? "cs.ov_auto_btn_off" : "cs.ov_auto_btn_on");
-      button.onclick = async () => {
-        button.disabled = true; document.getElementById("setAutoStatus").textContent = window.t("settings.saving");
-        const fd = new FormData(); fd.append("enabled", (on && !hong) ? "0" : "1");
-        let r = {}; try { r = await (await fetch("/autostart", { method: "POST", body: fd })).json(); } catch (e) { r = { ok: false, error: e.message }; }
-        if (gen !== _renderGen) return;
-        if (r.ok) { document.getElementById("setAutoStatus").textContent = ""; loadAutostart(); }
-        else { document.getElementById("setAutoStatus").innerHTML = WARN_ICON + " " + esc(r.error || window.t("app.err_cap")); button.disabled = false; }
-      };
-    };
-    if (tab === "general") loadAutostart();
-  }
-
   // ============================================
   // Trang TRÒ CHUYỆN - khung chat toàn khung (mượn node chat của cockpit + sidebar lịch sử)
   // Không nhân đôi bộ máy chat: relocate chính #chatArea/#attachBar/#modelBar/#hudVoice
@@ -9348,13 +4346,13 @@
   // rời trang. Cùng một cuộc trò chuyện hiển thị ở cả màn Javis lẫn tab này.
   // ============================================
   // attachBar lives INSIDE #hudVoice since 0.153.0, so it is no longer borrowed on its own.
-  const CHAT_NODE_IDS = ["callBar", "chatArea", "bgStrip", "goalBar", "modelBar", "hudVoice"];
+  // bgStrip left this list on 2026-11-29: it lives in the header status line now, the same on every page.
+  const CHAT_NODE_IDS = ["callBar", "chatArea", "goalBar", "modelBar", "hudVoice"];
   let _chatSlots = [];        // vị trí gốc từng node để trả về đúng chỗ trong HUD
 
   function _injectChatCss() {
     if (document.getElementById("cp-css")) return;
     const css = `
-    body.on-chat .cview-head{ display:none; }
     body.on-chat .cview-body{ padding:0; overflow:hidden; }
     /* Ẩn hẳn THÂN HUD (metrics/graph/panels) khi ở tab chat. cview fade-in 200ms của Alpine
        + canvas WebGL bị đẩy lớp compositing có thể để lộ HUD phía sau (loé orb) lúc mở tab. Giữ
@@ -9365,8 +4363,8 @@
       min-height:0; padding:14px 12px; border-right:1px solid var(--glass-brd); background:var(--surface-1); }
     .chatpage-main{ flex:1 1 auto; min-width:0; display:flex; flex-direction:column; min-height:0; padding:14px 20px 8px; }
     .chatpage-bar{ display:flex; align-items:center; gap:10px; padding:0 4px 10px; flex:none; }
-    /* Chip project lùi hẳn về mép phải: thanh này giờ chỉ còn hai nút bên trái, để chip
-       dính ngay sau chúng thì nó trông như nút thứ ba chứ không phải nhãn của cuộc chat. */
+    /* Chip project lùi hẳn về mép phải, để chip dính ngay sau tên cuộc chat thì nó trông như
+       một nút chứ không phải nhãn của cuộc chat. */
     .chatpage-bar .proj-chip-host{ margin-left:auto; }
     .cp-ico-btn{ background:none; border:1px solid var(--border); color:var(--text2); border-radius:8px;
       padding:4px 10px; cursor:pointer; font-size:14px; line-height:1; }
@@ -9394,8 +4392,7 @@
         border:1px solid var(--border); background:none; color:var(--text2); cursor:pointer; }
       .chatpage.side-thu .chatpage-side > .cside-expand:hover{ color:var(--accent); border-color:var(--accent); }
     }
-    .cp-min{ display:inline-flex; align-items:center; gap:5px; font-family:var(--font); }
-    /* 0.251.0: conversation name beside the collapse button. Quiet by default (no border, a hairline
+    /* 0.251.0: conversation name at the start of the bar (beside the drawer button on a phone). Quiet by default (no border, a hairline
        divider in front) so it reads as the page's heading rather than a third button. It shrinks
        before the chips on the right do. Hover shows a soft background and the pencil that says a
        click renames it. Long names end in an ellipsis. */
@@ -9448,14 +4445,15 @@
       .chatpage-main.edit-on > .chatpage-slot > *{ max-width:none; }
       .chatpage-main.edit-on > .chatpage-slot > .transcript{ grid-row:2; grid-column:2;
         min-height:0; overflow-y:auto; border-left:1px solid var(--border); padding-left:12px; }
-      .chatpage-main.edit-on > .chatpage-slot > .bg-strip{ grid-row:3; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .attach-bar{ grid-row:4; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .model-bar{ grid-row:5; grid-column:1 / -1; }
       .chatpage-main.edit-on > .chatpage-slot > .hud-voice{ grid-row:6; grid-column:1 / -1; }
       /* Nút thu khung hội thoại phải - đè lên góc trên-phải cột hội thoại (grid cho phép
          hai item cùng ô; slot display:contents nên không dùng position:absolute được). */
+      /* z-index 6, above the chat outline strip (#chatMarks, z-index 4, chat-marks.js): that strip runs the full height of
+         the right edge, so at 3 it covered this button, a hover opened the outline and a click never reached the button. */
       .chatpage-main.edit-on > .chatpage-slot > .cedit-thu-btn{ display:flex; grid-row:2;
-        grid-column:2; justify-self:end; align-self:start; z-index:3; margin:2px 2px 0 0;
+        grid-column:2; justify-self:end; align-self:start; z-index:6; margin:2px 2px 0 0;
         align-items:center; justify-content:center; width:26px; height:26px; border-radius:7px;
         border:1px solid var(--border); background:var(--bg2); color:var(--text3); cursor:pointer; }
       .chatpage-main.edit-on > .chatpage-slot > .cedit-thu-btn:hover{ color:var(--accent); border-color:var(--accent); }
@@ -9483,14 +4481,14 @@
     .chatpage-slot .attach-bar{ flex:none; }
     /* Màn hẹp: cả hàng tiêu đề phải nằm gọn MỘT dòng. Trước đây tiêu đề "Trò chuyện với Javis"
        xuống bốn dòng và chữ "Thu nhỏ" xuống hai dòng, đẩy khung chat tụt hẳn xuống - chủ repo
-       chụp lại đúng cảnh đó. Nay hàng này nhẹ hẳn: tiêu đề tĩnh và nhãn engine đều đã bỏ, chỉ
-       còn hai nút (rút về icon) và chip project ở mép phải (tự cắt, xem style.css). */
+       chụp lại đúng cảnh đó. Nay hàng này nhẹ hẳn: tiêu đề tĩnh, nhãn engine và nút "Thu nhỏ" về
+       màn Javis đều đã bỏ (nút này bỏ 28/11/2026: bộ não không còn là trang chính, và nó chiếm chỗ
+       khiến nút mục lục dính vào chip project), chỉ còn nút mở ngăn hội thoại, tên cuộc chat và
+       chip project ở mép phải (tự cắt, xem style.css). */
     @media (max-width:860px){
       /* Màn hẹp không đủ chỗ xếp chồng trình sửa + chat → trình sửa chiếm chỗ như cũ. */
       .chatpage-main.edit-on > .chatpage-slot{ display:none; }
       .chatpage-bar{ gap:6px; min-width:0; }
-      .cp-min span{ display:none; }
-      .cp-min{ padding:4px 8px; }
       .cp-side-toggle{ display:inline-flex; align-items:center; padding:4px 8px; }
       .cside-thu-btn{ width:34px; height:34px; top:12px; }
       .chatpage-side .cside-tabs{ padding-right:42px; }
@@ -9724,6 +4722,16 @@
     _vaultSlot = null;
   }
   if (typeof window !== "undefined") {
+    window.JavisSetupConnect = (provider, panel, done) => {
+      const complete = () => { if (panel.isConnected) done(); };
+      const message = panel.appendChild(document.createElement("div"));
+      if (provider === "openai-oauth") {
+        message.id = "oauthMsg";
+        return _goiNhom("models", () => window.JavisConsoleModels.startOauthLogin(panel, complete));
+      }
+      message.id = "cliTokMsg";
+      return _goiNhom("models", () => window.JavisConsoleModels.startClaudeToken(panel, panel, "signin", "", complete));
+    };
     window.JavisVaultPanel = { borrow: _borrowVaultPanel, giveBack: _returnVaultPanel };
     // Cửa chuyển trang cho module ngoài (vd nút "Tạo Agent" ở trang Chatbot). Phơi navigateTo
     // chứ không để module tự đặt store.active: navigateTo còn dọn trang cũ, cất #quickSet và
@@ -9744,7 +4752,7 @@
         const g = RAIL_GROUPS.find(gr => gr.id === groupId);
         const s = _navStore();
         if (!g || !s) return false;
-        s.openGroup = g.label;
+        s.toggleGroup(g.label, true);
         if (s.collapsed) s.toggleCollapsed();   // đang thu gọn thì bung ra, không thì mở nhóm cũng vô hình
         return true;
       },
@@ -9801,11 +4809,8 @@
             // Phone only (CSS hides it on a computer): opens the Conversations/Files drawer.
             '<button class="cp-ico-btn cp-side-toggle" type="button" data-i18n-title="cs.cp_side_open" data-i18n-aria="cs.cp_side_open" ' +
               'title="' + esc(window.t("cs.cp_side_open")) + '" aria-label="' + esc(window.t("cs.cp_side_open")) + '">' + ic("panel-left") + '</button>' +
-            // Chữ nằm trong <span> để màn hẹp ẩn được, giữ lại icon. Để chữ trần thì không
-            // có cách nào ẩn mà không mất luôn cả nút.
-            '<button class="cp-ico-btn cp-min" type="button" id="cpMinBtn" data-i18n-title="cs.cp_min_title" data-i18n-aria="cs.cp_min_title" ' +
-              'title="' + esc(window.t("cs.cp_min_title")) + '" aria-label="' + esc(window.t("cs.cp_min_title")) + '">' +
-              ic("chevron-left") + '<span data-i18n="cs.cp_min">' + esc(window.t("cs.cp_min")) + '</span></button>' +
+            // The "Thu nhỏ" button back to the Javis screen is gone (owner 2026-11-28): the rail and the
+            // phone menu already reach every page, and its room lets the TOC button breathe.
             // 0.251.0: the open conversation's name (sessions-ui.js renderTitle draws it).
             '<span class="cp-conv-host"></span>' +
             // Tiêu đề tĩnh "Trò chuyện với Javis" ĐÃ BỎ (chủ repo yêu cầu 01/09). Nó nói
@@ -9813,7 +4818,10 @@
             // ngay bên dưới, nên nó chỉ ăn chỗ. Chip project lùi về mép phải, chiếm chỗ đó.
             '<span class="proj-chip-host"></span>' +
           '</div>' +
-          '<div class="chatpage-slot" id="chatPageSlot"></div>' +
+          // Greeting of an empty chat: console.css "Empty chat greeting".
+          '<div class="chatpage-slot" id="chatPageSlot"><div class="chat-hello" id="chatHello"><img src="/static/logo.svg" alt="">' +
+            '<b data-i18n="chat.hello_title">' + esc(window.t("chat.hello_title")) + '</b>' +
+            '<span data-i18n="chat.hello_sub">' + esc(window.t("chat.hello_sub")) + '</span></div></div>' +
           // Chỗ đứng cho TRÌNH SỬA khi mở file từ tab Thư mục. Rỗng và ẩn cho tới lúc đó.
           '<div class="chatpage-edit" id="chatPageEdit" data-ne-host></div>' +
         '</div>' +
@@ -9863,9 +4871,6 @@
       em.onclick = () => datEditThu(false);
       slot.appendChild(et); slot.appendChild(em);
     }
-    // Đường VỀ. Nút phóng to ở màn Javis nay dẫn thẳng sang trang này (lớp nổi .chat-stage đã
-    // bỏ), nên trang này phải có nút thu nhỏ, nếu không người dùng chỉ còn cách bấm rail.
-    el.querySelector("#cpMinBtn").onclick = () => navigateTo("home");
     // Cuộn xuống đáy + focus ô nhập cho tiện gõ ngay
     const ca = document.getElementById("chatArea"); if (ca) ca.scrollTop = ca.scrollHeight;
     const ci = document.getElementById("chatInput"); if (ci) { try { ci.focus(); } catch (e) {} }
@@ -9880,27 +4885,45 @@
     Alpine.store("nav", {
       active: "home",
       items: RAIL_ITEMS,
-      openGroup: groupLabelOf("home"),   // accordion 2 tầng: nhóm đang mở (mặc định nhóm chứa trang đầu)
+      opened: railOpenSaved(),   // id of the one open group, "" when every group is folded
+      // "openGroup = label" (a page opened) reveals its group, which folds the others like a tap on its header does.
+      get openGroup() { return ""; },
+      set openGroup(label) { const g = railGroupByLabel(label); if (g && this.opened !== g.id) this.setOpen(g.id); },
       collapsed: (() => { try { return localStorage.getItem("javis_rail_collapsed") === "1"; } catch (e) { return false; } })(),
       collapseIcon: COLLAPSE_ICON,
+      lockIcon: ic("lock"),   // the lock at the right edge of a locked item (2026-12-21)
       // Alpine không biết từ điển i18n đổi (nó là object thuần), nên phải có một biến
       // ĐẾM phản ứng để đá vào getter. Thiếu nó thì đổi ngôn ngữ xong rail vẫn chữ cũ
       // cho tới khi F5 - một kiểu hỏng nhìn như "lưu không ăn".
       i18nTick: 0,
       // Owner, 19/11/2026: a red dot on Chat, Partners and Team when something there is unread (rail-unread.js), in
-      // place of a bell notification for every answer.
+      // place of a bell notification for every answer. 2026-12-14 (owner): the dot is the only mark on the rail. The
+      // number that sat next to Tasks for one day is gone, and Tasks carries no mark at all.
       unread: {},
       groupUnread(g) { return !!(g && g.items && g.items.some(it => this.unread[it.id])); },
       get groups() { void this.i18nTick; return railGroups(); },
       get meta() { void this.i18nTick; return VIEW_META[this.active] || VIEW_META.home; },
-      isOpen(label) { return this.openGroup === label; },
-      toggleGroup(label) { this.openGroup = (this.openGroup === label) ? null : label; },   // 1 nhóm mở 1 lúc; bấm lại để đóng
+      isOpen(label) {
+        const g = railGroupByLabel(label);
+        return !!g && this.opened === g.id;
+      },
+      toggleGroup(label, force) {
+        const g = railGroupByLabel(label);
+        if (!g) return;
+        const open = force === undefined ? !this.isOpen(label) : !!force;
+        if (open) { if (this.opened !== g.id) this.setOpen(g.id); }
+        else if (this.opened === g.id) this.setOpen("");
+      },
+      setOpen(id) {
+        this.opened = id;
+        try { localStorage.setItem(RAIL_OPEN_KEY, id); } catch (e) {}
+      },
       toggleCollapsed() {   // thu/mở sidebar: thu → chỉ còn icon; mở → đầy chữ. Nhớ lựa chọn qua localStorage.
         this.collapsed = !this.collapsed;
         try { localStorage.setItem("javis_rail_collapsed", this.collapsed ? "1" : "0"); } catch (e) {}
       },
       go(id) {
-        const item = RAIL_ITEMS.find(i => i.id === id);
+        const item = railItem(id);
         if (item && item.launch) { item.launch(); recomputeGraph(); return; }  // launcher: không đổi view
         const gl = groupLabelOf(id); if (gl) this.openGroup = gl;   // giữ nhóm chứa mục vừa mở luôn bung ra
         navigateTo(id);
@@ -9915,6 +4938,8 @@
   // ============================================================
   const VT_IMG_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico"];
   const VT_FRAME_EXTS = [".pdf"];   // trình duyệt tự hiện được -> xem tại chỗ, không mời tải về
+  // 2026-12-14: viewed inside Javis (doc-view.js), no longer a download card.
+  const VT_DOC_EXTS = [".xlsx", ".xlsm", ".docx"];
   const VT_TEXT_EXTS = [".md", ".txt", ".json", ".yaml", ".yml", ".csv", ".js", ".ts", ".py",
     ".html", ".css", ".toml", ".ini", ".log", ".sh", ".bat", ".xml", ".svg", ".env"];
   let _vtHome = "";            // đường dẫn (theo trần duyệt) của gốc brain
@@ -9931,11 +4956,16 @@
   // Autosave and the dictation mic of the open text file (editor-autosave.js, editor-dictate.js, 2026-11-09).
   let _neAuto = null;
   let _neMic = null;
+  // The open file's title control (file name + save/word-count line) and its phone "typing" watcher (editor-bar.js).
+  let _neTitleCtl = null;
+  let _neTyping = null;
   // Detach both from the file being left. The mic first, so words still being heard land in the text that close()
   // writes. `discard` (the file was deleted) writes nothing.
   function _neDropAssist(discard) {
-    const auto = _neAuto, mic = _neMic;
-    _neAuto = null; _neMic = null;
+    const auto = _neAuto, mic = _neMic, typing = _neTyping;
+    _neAuto = null; _neMic = null; _neTyping = null;
+    if (typing) { try { typing.destroy(); } catch (e) {} }
+    try { if (window.JavisEditorBar) { window.JavisEditorBar.closeMenu(); window.JavisEditorBar.hideSelectionBar(); } } catch (e) {}
     if (mic) { try { mic.destroy(); } catch (e) {} }
     return auto ? auto.close(discard) : Promise.resolve(true);
   }
@@ -10090,36 +5120,38 @@
 
   async function _vtAddFolder(rel, isDir) {
     const dir = isDir ? rel : (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
-    const name = (prompt(window.t("cs.vt_new_dir")) || "").trim();
-    if (!name) return;
-    const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", dir); fd.append("name", name);
-    try {
-      const response = await fetch("/files/mkdir", { method: "POST", body: fd });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok || result.error) throw new Error(result.error || window.t("app.err_net"));
-      await _vtRevealInTree(dir ? dir + "/" + name : name, true);
-    } catch (error) { alert(error.message || window.t("app.err_net")); }
+    let name = "";
+    const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (typed) => {
+      name = typed;
+      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", dir); fd.append("name", name);
+      return _fileOpError("/files/mkdir", fd);
+    });
+    if (done) await _vtRevealInTree(dir ? dir + "/" + name : name, true);
   }
 
   async function _vtAddFile(rel, isDir) {
     // Bấm ở thư mục → tạo file BÊN TRONG; bấm ở file → tạo CÙNG thư mục (thư mục cha của file).
     const dir = isDir ? rel : (rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "");
-    let n = prompt(window.t("cs.vt_new_file"));
-    if (!n) return;
-    if (!/\.[a-z0-9]+$/i.test(n)) n += ".md";   // mặc định file markdown
-    const path = dir ? dir + "/" + n : n;
-    const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", path); fd.append("content", "");
-    try { await fetch("/files/write", { method: "POST", body: fd }); } catch (e) {}
+    let n = "", path = "";
+    const done = await _askFileName(
+      { title: window.t("cs.fm_new_file_title"), placeholder: window.t("cs.vt_new_file_ph"), saveLabel: window.t("cs.fm_create_do") },
+      (typed) => {
+        n = /\.[a-z0-9]+$/i.test(typed) ? typed : typed + ".md";   // mặc định file markdown
+        path = dir ? dir + "/" + n : n;
+        return _fileOpError("/files/write", _newFileForm(path));
+      });
+    if (!done) return;   // closed, or the name is taken: nothing was written and no other file is opened
     await _vtRebuildReExpand(dir);               // giữ thư mục đang mở + bung tới thư mục vừa tạo
     const ext = "." + n.split(".").pop().toLowerCase();
     openNote(path, { name: n, ext: ext, type: "file" });
   }
 
   async function _vtRename(rel, oldname) {
-    const nn = prompt(window.t("cs.fm_new_name"), oldname);
-    if (!nn || nn === oldname) return;
-    const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-    try { await fetch("/files/rename", { method: "POST", body: fd }); } catch (e) {}
+    const done = await _askFileName({ title: window.t("cs.fm_rename_title"), value: oldname, saveLabel: window.t("cs.fm_rename_do") }, (nn) => {
+      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
+      return _fileOpError("/files/rename", fd);
+    });
+    if (!done) return;
     await _vtReloadPins();
     await _vtRebuildReExpand(null);   // giữ nguyên các thư mục đang mở
   }
@@ -10352,8 +5384,9 @@
       if (!exists) {
         const fd = new FormData();
         fd.append("brain", fbrain()); fd.append("path", rel); fd.append("content", _vtDailyTemplate(date));
+        fd.append("create", "1");   // another tab made the note meanwhile: the server keeps it (409) and it opens below
         let ok = false;
-        try { const w = await fetch("/files/write", { method: "POST", body: fd }); ok = w.ok; } catch (e) {}
+        try { const w = await fetch("/files/write", { method: "POST", body: fd }); ok = w.ok || w.status === 409; } catch (e) {}
         if (!ok) { alert(window.t("cs.vt_daily_fail")); return; }
         _vtCache.clear(); _vtIndex = null;
         try { await _vtRebuildReExpand((_vtHome ? _vtHome + "/" : "") + folder); } catch (e) {}
@@ -10407,9 +5440,11 @@
     if (rf) rf.onclick = () => { _vtCache.clear(); _vtIndex = null; renderVaultTree(); };
     if (nf) nf.onclick = () => _vtCreateMenu(nf, _vtHome || "", true);
     if (nd) nd.onclick = async () => {
-      const n = prompt(window.t("cs.vt_new_dir")); if (!n) return;
-      const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", _vtHome || ""); fd.append("name", n);
-      await fetch("/files/mkdir", { method: "POST", body: fd }); _vtCache.clear(); renderVaultTree();
+      const done = await _askFileName({ title: window.t("cs.fm_new_dir_title"), saveLabel: window.t("cs.fm_create_do") }, (n) => {
+        const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", _vtHome || ""); fd.append("name", n);
+        return _fileOpError("/files/mkdir", fd);
+      });
+      if (done) { _vtCache.clear(); renderVaultTree(); }
     };
     // Thu gọn panel Vault như sidebar (yêu cầu chủ 27/08): thu → cột trái chỉ còn một nút
     // mở lại; nhớ lựa chọn qua localStorage (boot() áp lại lúc tải trang). Trạng thái chỉ
@@ -10472,6 +5507,7 @@
     // nhường thì ô tìm cột trái trang Cộng sự và ô lọc cây Vault không bao giờ nhận được Esc,
     // và người dùng bấm Esc để xoá chữ lại bị đóng mất file đang mở.
     else if (e.key === "Escape") {
+      if (_neBarKeepsEsc(e.target)) return;
       if (_neOTextNgoai(e.target)) return;
       e.preventDefault(); e.stopPropagation(); closeNote();
     }
@@ -10485,6 +5521,12 @@
   function _neOTextNgoai(el) {
     if (!el || _neTrongEditor(el)) return false;
     return !!(el.hasAttribute && el.hasAttribute("data-esc"));
+  }
+  // An open menu of the bar or the rename box on the title takes Esc for itself (editor-bar.js, 2026-11-30): Esc there
+  // closes the menu or cancels the new name, not the file.
+  function _neBarKeepsEsc(el) {
+    if (window.JavisEditorBar && window.JavisEditorBar.isMenuOpen()) return true;
+    return !!(el && el.classList && el.classList.contains("eb-rename"));
   }
   // Chuột có nút lùi/tiến bên hông (button 3/4): dùng được luôn, không phải học gì thêm.
   // Chặn ở `mousedown` mới cắt được hành vi lùi TRANG của trình duyệt (chặn ở mouseup là
@@ -10540,13 +5582,19 @@
   // team, so the team just picked shows instead of the file of the last one.
   if (typeof window !== "undefined") window.JavisCloseNote = closeNote;
   // Đổi tên file đang mở: lưu nội dung hiện tại trước (giữ chữ đã gõ), đổi tên, rồi mở lại ở tên mới.
-  async function _neRenameCur(rel, it) {
+  async function _neRenameCur(rel, it, newName) {
     const oldname = (it && it.name) || rel.split("/").pop();
-    const nn = prompt(window.t("cs.fm_new_name"), oldname);
+    // The name turns into a box right on the title bar (2026-11-30, editor-bar.js); prompt() only without that bar.
+    const EB = window.JavisEditorBar;
+    if (newName === undefined && EB && _neTitleCtl && EB.renameInline(_neTitleCtl, oldname, (v) => _neRenameCur(rel, it, v))) return;
+    const nn = newName === undefined ? prompt(window.t("cs.fm_new_name"), oldname) : newName;
     if (!nn || nn === oldname) return;
     if (_neSaveFn) { try { await _neSaveFn(); } catch (e) {} }
     const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel); fd.append("newname", nn);
-    try { await fetch("/files/rename", { method: "POST", body: fd }); } catch (e) {}
+    // A refused rename (the name belongs to another file) stops here: going on would open that other file as if it
+    // were this one. The old name is still on the title bar, and the reason is said.
+    const renameError = await _fileOpError("/files/rename", fd);
+    if (renameError) { toast(renameError, true); return; }
     await _vtRebuildReExpand(null);
     const dir = rel.includes("/") ? rel.slice(0, rel.lastIndexOf("/")) : "";
     const newRel = dir ? dir + "/" + nn : nn;
@@ -10556,9 +5604,10 @@
     _neLichSu.forEach(n => { if (n.rel === rel) { n.rel = newRel; n.name = nn; n.ext = ext; } });
     openNote(newRel, { name: nn, ext: ext, type: "file" });
   }
-  async function _neDeleteCur(rel, it) {
+  async function _neDeleteCur(rel, it, confirmed) {
     const name = (it && it.name) || rel.split("/").pop();
-    if (!confirm(window.t("cs.vt_del_file", { ten: name }))) return;
+    // `confirmed`: the More menu already asked, inside the menu (editor-bar.js).
+    if (!confirmed && !confirm(window.t("cs.vt_del_file", { ten: name }))) return;
     await _neDropAssist(true);   // a pending autosave must not recreate the file after it is deleted
     const fd = new FormData(); fd.append("brain", fbrain()); fd.append("path", rel);
     try { await fetch("/files/delete", { method: "POST", body: fd }); } catch (e) {}
@@ -10615,33 +5664,77 @@
     await _vtRevealInTree(rel);
   }
 
+  // The path as people think of it ("05 - Projects/x.md"), the brain's own folder taken off the front. For display only:
+  // what is copied, pinned or opened stays `rel`.
+  function _neShownPath(rel) {
+    const home = typeof _vtHome === "string" ? _vtHome : "";
+    return home && String(rel).indexOf(home + "/") === 0 ? String(rel).slice(home.length + 1) : rel;
+  }
   function _neCommonBtns(actions, rel, it) {
+    // One row for every file type (owner 30/11/2026, editor-bar.js): Share stays on the row on a computer; the file
+    // actions used a few times a week (copy path, file location, open in a tab, download, rename, delete) live in the
+    // More button, a popup on a computer and a sheet from the bottom on a phone, Delete last, in red, asking again
+    // inside the menu. Maximize is for a computer: a phone already shows the editor full screen.
     // label là HTML (icon SVG), không phải chữ trơ - dùng innerHTML kẻo in ra mã.
-    const mk = (label, title, fn) => { const b = document.createElement("button"); b.innerHTML = label; if (title) b.title = title; b.onclick = fn; return b; };
+    const mk = (label, title, fn, cls) => {
+      const b = document.createElement("button"); b.type = "button"; b.innerHTML = label;
+      if (title) { b.title = title; b.setAttribute("aria-label", title); }
+      if (cls) b.className = cls;
+      b.onclick = fn; return b;
+    };
     const ed = document.getElementById("noteEditor");
-    // Chép đường dẫn file đang mở. Đứng đầu hàng nút vì nó nói về CHÍNH file này chứ không
-    // sửa gì nó, và vì đây là thứ hay cần nhất khi đang đọc một file rồi muốn nhắc tới nó ở
-    // chỗ khác. Chép đúng chuỗi `rel` (đường dẫn trong brain) - thứ JavisOpenNoteAt, wikilink
-    // và mọi tool đọc file của Javis nhận vào.
-    const bSao = mk(ic("copy"), window.t("common.copy_path") + ": " + rel,
-                    () => { if (window.JavisCopy) window.JavisCopy(rel, bSao); });
-    actions.appendChild(bSao);
-    const locationButton = mk(ic("folder") + " " + esc(window.t("cs.ne_file_location")), window.t("cs.ne_file_location"), () => _neShowLocation(rel));
-    locationButton.type = "button";
-    actions.appendChild(locationButton);
-    actions.appendChild(mk(ic("pencil"), window.t("cs.ne_rename_file"), () => _neRenameCur(rel, it)));
-    actions.appendChild(mk(ic("trash-2"), window.t("cs.ne_del_file"), () => _neDeleteCur(rel, it)));
+    const EB = window.JavisEditorBar;
     // CHIA SE: cung cai nut cua trinh sua modal (window.JavisShareBtn), chi khac cho ve thanh
     // link ra la #neShare cua khung nay. Truoc ban 0.59.40 nut chi co o modal, nen nguoi dung
     // mo file tu cay vault - duong pho bien nhat - khong thay nut dau ca.
+    // eb-wide: a narrow bar (a chat column) moves it into the More menu, which then clicks this same button.
+    let share = null;
     if (window.JavisShareBtn) {
       const hop = document.getElementById("neShare");
       if (hop) { hop.innerHTML = ""; hop.hidden = true; }
-      actions.appendChild(window.JavisShareBtn(fbrain(), rel, hop, ""));
+      share = window.JavisShareBtn(fbrain(), rel, hop, "eb-ib eb-wide");
+      actions.appendChild(share);
     }
-    actions.appendChild(mk("↗", window.t("cs.ne_open_tab"), () => window.open(_vtRaw(rel), "_blank")));
-    actions.appendChild(mk("⤓ " + esc(window.t("cs.fm_dl")), window.t("cs.fm_dl_title"), () => _dlFile(rel)));
-    actions.appendChild(mk(ic("maximize"), window.t("cs.ne_zoom"), () => { ed.classList.toggle("ne-full"); _neSyncFull(); }));
+    if (EB) {
+      const name = (it && it.name) || rel.split("/").pop();
+      const shown = (el) => !!(el && el.getClientRects && el.getClientRects().length);
+      // Built at press time: the word count, the mode switch and the hidden header buttons are read as they are now.
+      // Copy path copies `rel`, the path inside the brain that JavisOpenNoteAt, wikilinks and Javis's file tools take.
+      const items = () => {
+        const count = _neTitleCtl && _neTitleCtl.countEl;
+        const fwd = document.querySelector("#neNav button:last-child");
+        return [
+          { header: { icon: _fileIcon(it && it.ext), title: name, sub: _neShownPath(rel), meta: (count && count.dataset.full) || "" } },
+          actions.querySelector(".ne-seg") ? { modes: actions.querySelector(".ne-seg") } : null,
+          share && !shown(share) ? { icon: "share-2", label: window.t("fedit.share_title"), short: window.t("ebar.share"), tile: true, run: () => share.click() } : null,
+          { icon: "copy", label: window.t("common.copy_path"), tile: true, run: () => { if (window.JavisCopy) window.JavisCopy(rel, more); } },
+          { icon: "folder", label: window.t("cs.ne_file_location"), run: () => _neShowLocation(rel) },
+          { icon: "external-link", label: window.t("cs.ne_open_tab"), tile: true, run: () => window.open(_vtRaw(rel), "_blank") },
+          { icon: "download", label: window.t("cs.ne_dl_link"), tile: true, run: () => _dlFile(rel) },
+          fwd && !shown(fwd) ? { icon: "chevron-right", label: window.t("cs.ne_fwd"), disabled: fwd.disabled, run: () => fwd.click() } : null,
+          { sep: true },
+          { icon: "pencil", label: window.t("cs.ne_rename_file"), run: () => _neRenameCur(rel, it) },
+          { sep: true },
+          { icon: "trash-2", label: window.t("cs.ne_del_file"), danger: true, confirm: window.t("cs.vt_del_file", { ten: name }),
+            run: () => _neDeleteCur(rel, it, true) },
+        ];
+      };
+      const more = EB.menuButton("ellipsis", window.t("ebar.more"), items);
+      actions.appendChild(more);
+    } else {
+      // editor-bar.js did not load: the same file actions as plain buttons, so none of them goes missing.
+      const name = (it && it.name) || rel.split("/").pop();
+      [["copy", window.t("common.copy_path"), (b) => { if (window.JavisCopy) window.JavisCopy(rel, b); }],
+       ["folder", window.t("cs.ne_file_location"), () => _neShowLocation(rel)],
+       ["pencil", window.t("cs.ne_rename_file"), () => _neRenameCur(rel, it)],
+       ["trash-2", window.t("cs.ne_del_file") + ": " + name, () => _neDeleteCur(rel, it)],
+       ["external-link", window.t("cs.ne_open_tab"), () => window.open(_vtRaw(rel), "_blank")],
+       ["download", window.t("cs.fm_dl_title"), () => _dlFile(rel)]].forEach(([icon, label, run]) => {
+        const b = mk(ic(icon), label, () => run(b));
+        actions.appendChild(b);
+      });
+    }
+    actions.appendChild(mk(ic("maximize"), window.t("cs.ne_zoom"), () => { ed.classList.toggle("ne-full"); _neSyncFull(); }, "eb-desk"));
     actions.appendChild(mk(X_ICON, window.t("cs.ne_close"), closeNote));
   }
   function _neRenderDownload(body, actions, rel, it) {
@@ -10780,10 +5873,18 @@
   // Bảng lệnh nay ở editor-cmds.js (window.JavisEditorCmds), KHÔNG còn nằm trong hàm này:
   // cùng một bảng đó nuôi luôn phím tắt và menu gõ "/". Để mỗi nơi giữ bảng riêng là ba chỗ
   // trôi khỏi nhau ngay lần thêm lệnh đầu tiên. Hàm này giờ chỉ còn việc vẽ nút.
-  function _neBuildToolbar(host, ctx) {
-    if (!host) return;
+  // 2026-11-30: the bar is drawn by editor-bar.js (dropdowns for paragraph style, lists and inserts; Bold, Italic and
+  // Link as buttons; on a phone it only shows while typing, on the keyboard, with OK). Returns its {micSlot}. The loop
+  // below, one button per command, stays only for a page without editor-bar.js.
+  function _neBuildToolbar(host, ctx, opts) {
+    if (!host) return null;
     const EC = window.JavisEditorCmds;
-    if (!EC) { host.innerHTML = ""; return; }   // index.html nạp editor-cmds.js TRƯỚC console.js
+    if (!EC) { host.innerHTML = ""; return null; }   // index.html nạp editor-cmds.js TRƯỚC console.js
+    if (window.JavisEditorBar) {
+      const bar = window.JavisEditorBar.formatBar(host, ctx, opts);
+      if (ctx.wys) window.JavisEditorBar.selectionBar(ctx.wys, ctx);
+      return bar;
+    }
     host.innerHTML = "";
     EC.CMDS.forEach((c) => {
       const b = document.createElement("button"); b.type = "button";
@@ -10803,9 +5904,13 @@
   // Bộ đếm "N từ · M ký tự" trên thanh công cụ của trình sửa (0.65.32, chủ dự án xin 02/10).
   // `doc()` trả {text, md}: md=true thì bỏ cú pháp markdown trước khi đếm (word-count.js).
   // Đếm lại sau mỗi lần gõ, gom 250 ms để file dài không giật. Trả hàm "đếm lại" cho chỗ gọi.
+  // 2026-11-30: `host` can be the .ne-count span of the status line under the file name (editor-bar.js title()). There
+  // the line shows the words only ("6.313 từ"); the full "words · characters" goes in its tooltip and in the More
+  // menu's header (dataset.full).
   function _neGanDemTu(host, doc, nguon) {
     if (!host || !window.JavisWordCount) return () => {};
-    const el = document.createElement("span");
+    const inLine = !!(host.classList && host.classList.contains("ne-count"));
+    const el = inLine ? host : document.createElement("span");
     el.className = "ne-count";
     let lg = "vi";
     try { lg = window.JavisI18n.lang(); } catch (e) {}
@@ -10814,13 +5919,16 @@
     const ve = () => {
       let r;
       try { const d = doc(); r = window.JavisWordCount.dem(d.text, { md: d.md }); } catch (e) { return; }
-      el.textContent = window.t("cs.ne_count", { words: so(r.words), chars: so(r.chars) });
-      el.title = window.t("cs.ne_count_title", { nospace: so(r.charsNoSpace) });
+      const full = window.t("cs.ne_count", { words: so(r.words), chars: so(r.chars) });
+      const noSpace = window.t("cs.ne_count_title", { nospace: so(r.charsNoSpace) });
+      el.textContent = inLine ? window.t("cs.ne_count_words", { words: so(r.words) }) : full;
+      el.title = inLine ? full + ". " + noSpace : noSpace;
+      if (el.dataset) el.dataset.full = full;
     };
     let timer = null;
     const hen = () => { clearTimeout(timer); timer = setTimeout(ve, 250); };
     (nguon || []).forEach((n) => { if (n) n.addEventListener("input", hen); });
-    host.appendChild(el);
+    if (!inLine) host.appendChild(el);
     ve();
     return hen;
   }
@@ -10900,6 +6008,8 @@
         b.title = dich ? `${nhan}: ${dich.name} (${phim})` : `${khiTrong} (${phim})`;
         b.setAttribute("aria-label", b.title);
         b.onclick = () => _neDiLichSu(buoc);
+        // Forward leaves the row on a phone and in a narrow bar (2026-11-30); the More menu lists it there.
+        if (buoc > 0) b.className = "eb-wide eb-desk";
         host.appendChild(b);
       });
   }
@@ -10918,6 +6028,9 @@
 
   async function openNote(rel, it, opts) {
     const ed = document.getElementById("noteEditor"); if (!ed) return;
+    // The toolbar (editor-bar.js) and the Share button (file-editor.js) are the lazy group "editor", so the app opens
+    // lighter; the background load has it ready almost always, and a file opened before that waits for it here.
+    if (!window.JavisEditorBar && window.JavisNapCham) { try { await window.JavisNapCham.cho("editor"); } catch (e) {} }
     it = it || {}; const ext = (it.ext || "").toLowerCase();
     // Rời một file đang sửa dở (bấm [[wikilink]], bấm file khác trong cây) thì lưu lại trước.
     // Trước bản này chữ vừa gõ bay sạch, im lặng - và nút Lùi/Tiến làm chuyện rời file xảy ra
@@ -10952,7 +6065,13 @@
     document.removeEventListener("keydown", _neKeyHandler, true);
     document.addEventListener("keydown", _neKeyHandler, true);
     try { if (window.__javisGraph && window.__javisGraph.pause) window.__javisGraph.pause(); } catch (e) {}
-    document.getElementById("neTitle").innerHTML = `<span class="vt-ico">${_fileIcon(ext)}</span>${esc(it.name || rel)}`;
+    // File name with a small line under it for the save state and the word count (editor-bar.js, 2026-11-30).
+    const titleEl = document.getElementById("neTitle");
+    _neTitleCtl = window.JavisEditorBar
+      ? window.JavisEditorBar.title(titleEl, { icon: _fileIcon(ext), name: it.name || rel,
+          path: _neShownPath(rel) })
+      : null;
+    if (!_neTitleCtl) titleEl.innerHTML = `<span class="vt-ico">${_fileIcon(ext)}</span>${esc(it.name || rel)}`;
     const actions = document.getElementById("neActions"); const body = document.getElementById("neBody");
     _neDropPz();
     actions.innerHTML = ""; body.innerHTML = ""; body.className = "ne-body"; _neSaveFn = null;
@@ -10972,11 +6091,20 @@
     // 0.332.0 (owner, phone): Safari on an iPhone grows a PDF iframe to the whole document, so scrolling
     // through it carried the toolbar (and its close button) off the top with no way back. The PDF now
     // scrolls inside its own box, and on a phone a round close button floats over it (.pdf-float-close).
-    if (VT_FRAME_EXTS.includes(ext)) {
-      body.innerHTML = `<div class="ne-pdf"><iframe class="ne-frame" src="${_vtRaw(rel)}"></iframe></div>` +
-        `<button type="button" class="pdf-float-close" title="${esc(window.t("cs.ne_close"))}" aria-label="${esc(window.t("cs.ne_close"))}">${X_ICON}</button>`;
-      body.querySelector(".pdf-float-close").onclick = closeNote;
-      _neCommonBtns(actions, rel, it); _vtMarkActive(null); return;
+    // 2026-12-14 (owner): Excel, Word and PDF are drawn by doc-view.js (lazy group "docview"): a grid, a reading page,
+    // and for a PDF the browser's own viewer in its scrolling box (0.332.0) or, where a browser has none, its text.
+    if (VT_DOC_EXTS.includes(ext) || VT_FRAME_EXTS.includes(ext)) {
+      const draw = (mode) => {
+        actions.innerHTML = ""; body.className = "ne-body";
+        body.innerHTML = `<div class="dv"><div class="vt-info" style="padding:16px">${esc(window.t("cs.ne_opening"))}</div></div>`;
+        const host = body.firstChild;
+        _neCommonBtns(actions, rel, it); _vtMarkActive(null);
+        _goiNhom("docview", () => host.isConnected && window.JavisDocView.open({ host, body, actions, mode, draw, rel, ext,
+          brain: fbrain(), name: it.name || rel, icon: _fileIcon(ext), rawUrl: _vtRaw(rel), dlUrl: _vtRaw(rel, 1),
+          close: closeNote, closeIcon: X_ICON, missing: () => _neRenderMissing(body, actions, rel, it) }))
+          .catch(() => { if (host.isConnected) { actions.innerHTML = ""; _neRenderDownload(body, actions, rel, it); } });
+      };
+      draw(""); return;
     }
     if (VT_TEXT_EXTS.includes(ext)) {
       body.innerHTML = `<div class="vt-info" style="padding:16px">${esc(window.t("cs.ne_opening"))}</div>`;
@@ -11004,6 +6132,8 @@
       const pokeAuto = () => { if (auto) auto.poke(); };
       let applyText = (txt) => { ta.value = txt; };    // puts a restored draft into the editor
       let micTarget = () => ({ kind: "ta", el: ta });
+      let fmtBar = null;                               // the .md format bar (editor-bar.js), its mic slot
+      let typingAreas = [ta];                          // where the caret means "typing" (phone keyboard bar)
       if (isMd) {
         const wys = document.getElementById("neWys");
         // Thu muc chua CHINH file nay: de ![](anh.jpg) trong note nam o thu muc con tim anh
@@ -11020,15 +6150,20 @@
         applyText = (txt) => { ta.value = txt; srcToWys(); if (demLai) demLai(); };
         micTarget = () => (curMode === "wys" ? { kind: "wys", el: wys } : { kind: "ta", el: ta });
         let demLai = null;
-        _neBuildToolbar(body.querySelector(".ne-fmt"), { mode: () => curMode, ta, wys,
-          onChange: () => { if (demLai) demLai(); pokeAuto(); } });   // thanh công cụ chạy cả 2 chế độ
+        // OK (phone keyboard bar) saves now; the bar itself lets the keyboard go down.
+        fmtBar = _neBuildToolbar(body.querySelector(".ne-fmt"), { mode: () => curMode, ta, wys,
+          onChange: () => { if (demLai) demLai(); pokeAuto(); } },   // thanh công cụ chạy cả 2 chế độ
+          { onDone: () => { if (_neSaveFn) _neSaveFn(); } });
+        typingAreas = [wys, ta];
         // Đếm chữ HIỆN RA: chế độ Sửa lấy chữ của bản render, chế độ Mã nguồn bỏ cú pháp markdown.
-        demLai = _neGanDemTu(body.querySelector(".ne-fmt"),
+        // 2026-11-30: the count sits in the line under the file name; the format bar only without editor-bar.js.
+        demLai = _neGanDemTu(_neTitleCtl ? _neTitleCtl.countEl : body.querySelector(".ne-fmt"),
           () => (curMode === "wys" ? { text: wys.innerText, md: false } : { text: ta.value, md: true }), [ta, wys]);
         mdGetter = () => (curMode === "wys" ? (_mdFromHtml(wys.innerHTML) != null ? _mdFromHtml(wys.innerHTML) : ta.value) : ta.value);
-        const seg = document.createElement("span"); seg.className = "ne-seg";
+        // eb-desk: on a phone the switch moves into the More sheet (editor-bar.js draws it from this one).
+        const seg = document.createElement("span"); seg.className = "ne-seg eb-desk";
         [[window.t("common.edit"), "mode-wys"], [window.t("cs.ne_source"), "mode-source"]].forEach(([lbl, cls]) => {
-          const b = document.createElement("button"); b.textContent = lbl; b.classList.toggle("active", cls === (curMode === "wys" ? "mode-wys" : "mode-source"));
+          const b = document.createElement("button"); b.type = "button"; b.textContent = lbl; b.classList.toggle("active", cls === (curMode === "wys" ? "mode-wys" : "mode-source"));
           b.onclick = () => {
             const toSrc = cls === "mode-source";
             if (toSrc && curMode === "wys") wysToSrc();
@@ -11036,6 +6171,8 @@
             curMode = toSrc ? "source" : "wys";
             body.className = "ne-body ne-md " + cls;
             if (demLai) demLai();
+            if (fmtBar && fmtBar.refresh) fmtBar.refresh();
+            try { if (window.JavisEditorBar) window.JavisEditorBar.hideSelectionBar(); } catch (e) {}
             seg.querySelectorAll("button").forEach(x => x.classList.remove("active")); b.classList.add("active");
           };
           seg.appendChild(b);
@@ -11049,12 +6186,12 @@
           const hlLang = window.JavisCodeHL ? window.JavisCodeHL.langFromPath(rel) : "";
           if (hlLang) window.JavisCodeHL.attach(ta, hlLang);
         } catch (e) {}
-        // File chữ khác không có thanh định dạng: bộ đếm đứng đầu thanh nút phía trên, đếm nguyên văn.
-        _neGanDemTu(actions, () => ({ text: ta.value, md: false }), [ta]);
+        // File chữ khác không có thanh định dạng: bộ đếm đếm nguyên văn, nằm ở dòng dưới tên file (2026-11-30);
+        // không có editor-bar.js thì đứng đầu thanh nút phía trên như trước.
+        _neGanDemTu(_neTitleCtl ? _neTitleCtl.countEl : actions, () => ({ text: ta.value, md: false }), [ta]);
         // .html (0.430.2): opens on the PREVIEW, like an artifact, with a Code tab (html-preview.js).
         if (window.JavisHtmlPreview && window.JavisHtmlPreview.isHtmlPath(rel)) _neHtmlTabs(body, actions, ta, rel);
       }
-      const saveBtn = document.createElement("button"); saveBtn.innerHTML = SAVE_ICON + " " + esc(window.t("common.save")); saveBtn.title = window.t("cs.ne_save_title");
       // Mốc so sánh "đã sửa gì chưa": lấy SAU khi dựng xong khung soạn, tức là bản đã vòng
       // qua markdown một lượt - xem chú thích ở `_neCoSuaChua`.
       const getter = () => (mdGetter ? mdGetter() : ta.value);
@@ -11073,10 +6210,17 @@
         } catch (e) { /* the autosave keeps the words and tries again */ }
         return false;
       };
-      // The button shows the autosave state, like Google Docs: Save, Saving..., Saved, or the error.
+      // No Save button since 2026-11-30 (owner: autosave on a pause, OK, X, leaving the screen and Ctrl+S is enough).
+      // The line under the file name shows the autosave state like Google Docs: Saved, Saving..., or a red "not saved,
+      // tap to retry". Without editor-bar.js a plain Save button stands in.
+      const titleCtl = _neTitleCtl;
+      let saveBtn = null;
+      if (!titleCtl) {
+        saveBtn = document.createElement("button"); saveBtn.type = "button";
+        saveBtn.innerHTML = SAVE_ICON + " " + esc(window.t("common.save")); saveBtn.title = window.t("cs.ne_save_title");
+      }
       const paintSave = (st) => {
-        saveBtn.classList.toggle("ne-saved", st === "saved");
-        saveBtn.classList.toggle("ne-save-err", st === "error");
+        if (titleCtl) { titleCtl.save(st); return; }
         saveBtn.innerHTML = st === "saved" ? CHECK_ICON + " " + esc(window.t("cs.ne_saved"))
           : st === "saving" ? SAVE_ICON + " " + esc(window.t("cs.ne_saving"))
           : st === "error" ? WARN_ICON + " " + esc(window.t("cs.ne_save_err"))
@@ -11100,21 +6244,30 @@
       } else {
         _neSaveFn = async () => { const ok = await write(getter()); paintSave(ok ? "saved" : "error"); return ok; };
       }
-      saveBtn.onclick = () => _neSaveFn();
-      actions.appendChild(saveBtn);
+      if (titleCtl) { titleCtl.save("idle"); titleCtl.onRetry(() => _neSaveFn && _neSaveFn()); }
+      else { saveBtn.onclick = () => _neSaveFn(); actions.appendChild(saveBtn); }
       // Mic: speak and the words land at the cursor (editor-dictate.js), same recorder as the chat box. Prose files
-      // only (.md, .txt): dictating into JSON or code is not something anyone asked for.
+      // only (.md, .txt): dictating into JSON or code is not something anyone asked for. A .md file has it in the
+      // format bar (on a phone, the keyboard bar); a .txt file on the title row.
       if (window.JavisEditorDictate && (isMd || ext === ".txt")) {
         _neMic = window.JavisEditorDictate.attach({
-          host: body.querySelector(".ne-fmt") || actions,
+          host: (fmtBar && fmtBar.micSlot) || body.querySelector(".ne-fmt") || actions,
           target: micTarget,
           onChange: pokeAuto,
         });
-        if (!body.querySelector(".ne-fmt")) actions.insertBefore(_neMic.button, saveBtn);
+        if (fmtBar) _neMic.button.classList.add("eb-ib");
+        else if (saveBtn && !body.querySelector(".ne-fmt")) actions.insertBefore(_neMic.button, saveBtn);
       }
       _neCommonBtns(actions, rel, it);
+      // Phone: the format bar (or, for other text files, a bar with only OK) shows while the caret is in the text.
+      if (window.JavisEditorBar) {
+        _neTyping = window.JavisEditorBar.typing(document.getElementById("noteEditor"), typingAreas,
+          { onDone: () => { if (_neSaveFn) _neSaveFn(); }, dockHost: isMd ? null : document.getElementById("noteEditor") });
+      }
       _vtMarkActive(isMd ? rel : null);
-      if (!body.classList.contains("mode-preview")) ta.focus();   // a preview needs no keyboard (phones)
+      // A preview needs no keyboard, and on a phone a file opens for reading: the keyboard comes when the text is tapped.
+      const phone = !!(window.JavisEditorBar && window.JavisEditorBar.isPhone());
+      if (!body.classList.contains("mode-preview") && !phone) ta.focus();
       return;
     }
     _neRenderDownload(body, actions, rel, it); _vtMarkActive(null);
@@ -11134,7 +6287,8 @@
       shown = ta.value;
       HP.render(prev, ta.value, rel, (p) => _vtRaw(p));
     };
-    const seg = document.createElement("span"); seg.className = "ne-seg";
+    // eb-desk: on a phone the switch moves into the More sheet (editor-bar.js draws it from this one).
+    const seg = document.createElement("span"); seg.className = "ne-seg eb-desk";
     [["preview", window.t("crender.ap_preview")], ["source", window.t("crender.ap_source")]].forEach(([mode, lbl]) => {
       const b = document.createElement("button"); b.type = "button"; b.textContent = lbl;
       b.classList.toggle("active", mode === "preview");
@@ -11215,16 +6369,31 @@
   // cụt, và nó còn chỉ sai chỗ ("mở terminal gõ /login") vì giờ kết nối ở trang Models.
   // Người dùng cũng không cần biết "bộ não claude" là gì: với họ chỉ có một sự thật là chưa
   // dùng được Javis, và một việc phải làm là vào Models.
-  async function refreshEngineBanner() {
+  // The dead engines of the last health answer, kept so the banner can be redrawn without asking the server again.
+  let _engineDead = [];
+  // `shared` (2026-12-13) is the read at start-up only: the composer's + menu asks /connect/health at the same moment,
+  // and the two then share one request (fetch-gop.js). Every later poll asks for the newest answer on its own.
+  async function refreshEngineBanner(shared) {
     const b = document.getElementById("engineBanner");
-    if (!b) return;
+    // /connect/health is the owner's (member dashboard, 2026-12-17).
+    if (!b || (window.JavisAccount && window.JavisAccount.member())) return;
     let d;
     try {
-      const r = await fetch("/connect/health", { cache: "no-store" });
+      const r = await fetch("/connect/health", shared === true ? undefined : { cache: "no-store" });
       if (!r.ok) return;   // chưa đăng nhập dashboard thì thôi, đừng nháy lỗi
       d = await r.json();
     } catch (e) { return; }
-    const dead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    _engineDead = Object.entries(d.engines || {}).filter(([, rec]) => rec && rec.ok === false);
+    drawEngineBanner();
+  }
+
+  // Drawing is separate from fetching: the health answer often lands BEFORE the dictionary on a cold load, and the
+  // banner then showed the raw key `cs.eng_nomodel` until the next 90 second poll. The dictionary event (first load
+  // and every language change) redraws it from the kept answer.
+  function drawEngineBanner() {
+    const b = document.getElementById("engineBanner");
+    if (!b) return;
+    const dead = _engineDead;
     if (!dead.length) { b.hidden = true; return; }
     b.innerHTML = WARN_ICON + " " + esc(window.t("cs.eng_nomodel"));
     // Chi tiết kỹ thuật (engine nào, lỗi gì) chuyển vào tooltip: cần khi đi hỏi, nhưng
@@ -11234,9 +6403,13 @@
       + " " + window.t("cs.eng_gotomodels");
     b.hidden = false;
   }
+  window.addEventListener("javis:i18n", drawEngineBanner);
 
   function boot() {
     document.body.classList.add("has-rail");
+    loadPluginMenu();   // E2: the plugins' menu items (none: nothing changes)
+    loadMenuOrder();    // D7: an account's own menu order (the owner keeps the app's)
+    loadMemberInbox();  // C6
     // Áp lại trạng thái thu gọn panel Vault ĐÃ LƯU ngay lúc tải trang (nút bấm gắn trong
     // _vtWire, nhưng chờ tới đó mới áp thì panel nháy to rồi mới thu).
     try { if (localStorage.getItem("javis_vault_thu") === "1") document.body.classList.add("vault-thu"); } catch (e) {}
@@ -11250,7 +6423,10 @@
     if (cct) cct.onclick = () => datChatColThu(true);
     if (ccm) ccm.onclick = () => datChatColThu(false);
     try { if (localStorage.getItem("javis_chatcol_thu") === "1") document.body.classList.add("chatcol-thu"); } catch (e) {}
-    refreshEngineBanner();
+    // A member's page asks no owner route (member dashboard, 2026-12-17): no engine banner, no version, no settings
+    // read, no vault tree. The owner's start-up is unchanged.
+    const member = isMember();
+    refreshEngineBanner(true);
     setInterval(refreshEngineBanner, 90000);
     // Báo "chưa kết nối" mà không đưa được người ta tới chỗ kết nối thì chỉ là than phiền.
     const _eb = document.getElementById("engineBanner");
@@ -11262,7 +6438,7 @@
       let verTam = APP_VERSION;
       try { verTam = JSON.parse(document.getElementById("javis-fresh").textContent).version || APP_VERSION; } catch (e) {}
       ver.textContent = "v" + verTam;
-      fetch("/version").then(r => r.json()).then(d => { if (d && d.current) ver.textContent = "v" + d.current; }).catch(() => {});
+      if (!member) fetch("/version").then(r => r.json()).then(d => { if (d && d.current) ver.textContent = "v" + d.current; }).catch(() => {});
     }
     // Theo dõi Studio mở/đóng → bật/tắt graph theo
     const st = document.getElementById("studio");
@@ -11273,8 +6449,11 @@
     // Đổi brain (Select Brain) → nạp lại trang quản lý đang xem theo brain mới (không cần F5)
     const gs = document.getElementById("graphSource");
     if (gs) gs.addEventListener("change", () => {
+      viewports.clear();
+      if (window.JavisFetchGop && window.JavisFetchGop.forget) window.JavisFetchGop.forget();
       const active = Alpine.store("nav").active;
       if (active !== "home") renderPage(active);
+      if (isMember()) return;
       // Cây vault ở cột trái sống ngoài hệ cview → tự làm mới theo brain mới
       _vtCache.clear(); _vtIndex = null; _vtActivePath = null; renderVaultTree();
       // Ghim của brain cũ trỏ ra ngoài brain mới → bỏ, kẻo Javis sửa nhầm file brain khác.
@@ -11284,7 +6463,7 @@
     });
 
     // Cột trái = Vault explorer (luôn có trong DOM ở màn home) → nạp cây ngay khi khởi động
-    renderVaultTree();
+    if (!member) renderVaultTree();
     initRailTooltip();   // tooltip nhanh cho rail thu gọn
     // Trang đầu của thiết bị là Trò chuyện; các lần sau quay lại đúng khung đang dùng.
     // Khôi phục ngay, trước các lời gọi mạng ở freshSettings, để tránh nháy màn Javis.
@@ -11316,10 +6495,23 @@
         if (p) Alpine.store("nav").go(p);
         const tk = deepLinkTask(h);
         if (tk) openTaskLink(tk);
+        const cv = deepLinkConv(h);
+        if (cv) openConvLink(cv);
       } catch (e) {}
     };
     window.addEventListener("hashchange", runDeepLink);
 
+    if (member) {
+      // A saved or default group the member's menu does not have opens the first one it has, so Account is in sight.
+      try {
+        const nav = Alpine.store("nav"), mine = railGroupIds().filter(g => g.ids.length).map(g => g.id);
+        if (nav.opened && mine.indexOf(nav.opened) < 0) nav.opened = mine[0] || "";
+      } catch (e) {}
+      graphEnabled = false;
+      recomputeGraph();
+      runDeepLink();
+      return;
+    }
     freshSettings().then(async s => {
       // Máy này CHƯA chọn ngôn ngữ (i18n đang đoán theo trình duyệt): ngôn ngữ đã lưu trên
       // server thắng phần đoán. Không có bước này thì người dùng Việt cũ có trình duyệt để
@@ -11371,6 +6563,27 @@
       runDeepLink();
     });
   }
+
+  // 2026-12-13: what the page files split out of this one (console-settings.js, and since 2026-12-14 console-models.js
+  // and console-apps.js) share with it. Names are passed as they are; the values that change over time are read and
+  // written through functions or through the accessors at the end, so a page file never holds a stale copy.
+  window.JavisConsoleKit = {
+    esc, infoBtn, infoBody, WARN_ICON, OK_ICON, SAVE_ICON, UPD_WAIT_MS, UPD_LONG_MS, AC_TAB_KEY,
+    toast, saveSetting, navigateTo, freshSettings, parkQuickSet, recomputeGraph, renderPage, fbrain,
+    uiLangChoices, uiLangForServer, _taiLaiKhiSan, _updCause, _goiNhom, _injectExtraCss,
+    // 2026-12-14: what connect-accounts.js (the account rows of the Apps page) borrows.
+    X_ICON, PERM_META, iconInner, safeHref, connModal, mHead, closeConnModal, postJson,
+    renderGen: () => _renderGen,
+    setSettings: (v) => { _settings = v; },
+    setGraphEnabled: (v) => { graphEnabled = v; },
+    // 2026-12-14: what console-models.js and console-apps.js take on top of the names above.
+    CHECK_ICON, LOC, SECRET_ATTRS, VIEW_META, _shield, hangTabKho, placeholder, forgetModelLists,
+    // The Apps page hands its waiting QR sign-in to the dialog (closing the dialog stops it), and sends the owner to
+    // one view of the Tools page.
+    get connPoll() { return _connPoll; }, set connPoll(v) { _connPoll = v; },
+    get qrCancel() { return _qrCancel; }, set qrCancel(v) { _qrCancel = v; },
+    set plView(v) { _plView = v; },
+  };
 
   if (window.Alpine && Alpine.version) boot();           // Alpine đã sẵn (hiếm)
   else document.addEventListener("alpine:initialized", boot);

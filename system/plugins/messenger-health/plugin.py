@@ -2,7 +2,7 @@
 
 When a Page's bot goes silent the cause is almost always on Meta's side: a user token where a
 Page token belongs, a missing permission, an app webhook without the `messages` field, or the
-Page not subscribed to the app. `messenger_check` runs the same checklist as the Connections
+Page not subscribed to the app. `messenger_check` runs the same checklist as the Apps
 page card (`messenger_setup.run_checks`); `messenger_repair` re-registers the webhook and the
 Page subscription, which changes settings on Meta, hence `min_mode: full`.
 
@@ -69,7 +69,7 @@ async def _run(args, repair: bool):
     import messenger_setup
     accs = _accounts(str((args or {}).get("page") or "").strip())
     if not accs:
-        return json.dumps({"ok": False, "error": "No Messenger account matches. Connect a Page on the Connections page "
+        return json.dumps({"ok": False, "error": "No Messenger account matches. Connect a Page on the Apps page "
                                                  "(card Facebook Messenger) first."}, ensure_ascii=False)
     verify = str((cfgmod.read_settings().get("messenger") or {}).get("verify_token") or "")
     results = []
@@ -87,7 +87,7 @@ async def _run(args, repair: bool):
             errs = []
             if repair:
                 if not app_id or not verify:
-                    errs.append("App id or verify token unknown; reconnect the Page from the Connections page.")
+                    errs.append("App id or verify token unknown; reconnect the Page from the Apps page.")
                 else:
                     errs = (await messenger_setup.repair(c, cr["page_id"], cr["access_token"], app_id,
                                                          cr["app_secret"], url, verify)).get("errors", [])
@@ -103,6 +103,12 @@ async def _run(args, repair: bool):
                 "detail": reach["detail"],
                 "fix": "Kiểm tra tunnel hoặc tên miền, rồi kiểm lại trước khi sửa đăng ký Meta."})
             if reach["ok"] is not True:
+                chk["ok"] = False
+            # Real delivery (issue #2172): the Page's own inbox against Javis's. Repair files what was missed.
+            inbound = await messenger_setup.inbound_check(c, a["id"], cr["page_id"], cr["access_token"],
+                                                          cr["app_secret"], repair=repair)
+            chk["items"].append(inbound["item"])
+            if inbound["item"]["ok"] is False:
                 chk["ok"] = False
             if repair and not errs and chk.get("ok") is True and url != stored_url:
                 saved, _ = channel_accounts.update_account(a["id"], {"meta": {"webhook_url": url}})
@@ -132,16 +138,19 @@ _SCHEMA = {"type": "object", "properties": {
 def register(ctx):
     ctx.register_tool(
         name="messenger_check",
-        description=("Kiểm tra kết nối bot Messenger của Fanpage: token có phải token Trang, đủ quyền, hết hạn chưa, "
-                     "App secret khớp, webhook của app trỏ về Javis và có nhận messages, Trang đã gắn app, có bot đang "
-                     "trực, và đường HTTPS còn truy cập được. Link nhanh dùng địa chỉ tunnel đang chạy, giữ đường dẫn nhận tin. "
-                     "Dùng khi bot Messenger không trả lời khách. Trả từng dòng ok/FAIL/warn kèm cách sửa."),
+        description=("Check a Facebook Page's Messenger bot connection: Page token, permissions, expiry, App secret, "
+                     "the app webhook pointing at Javis with the messages field, the Page subscribed to the app, a bot "
+                     "on duty, the HTTPS address reachable, and whether the customers' messages of the last 24 hours on "
+                     "the Page actually reached Javis. A quick link follows the running tunnel address. Use when the "
+                     "Messenger bot does not answer customers or messages seem missing. Returns ok/FAIL/warn rows with "
+                     "the fix."),
         handler=_check, min_mode="readonly", schema=_SCHEMA,
     )
     ctx.register_tool(
         name="messenger_repair",
-        description=("Sửa tự động kết nối Messenger: khai lại webhook của app Meta (messages, messaging_postbacks) và gắn "
-                     "lại Trang vào app, rồi kiểm tra lại. Đổi cài đặt trên Meta. Chỉ gọi khi messenger_check báo dòng "
-                     "webhook hoặc Trang gắn app bị FAIL."),
+        description=("Repair the Messenger connection: register the Meta app webhook again, subscribe the Page to "
+                     "the app again, file the customers' messages Javis missed in the inbox (the bot does not answer "
+                     "them), then check again. Changes settings on Meta. Call only when messenger_check reports FAIL on "
+                     "the webhook, Page subscription or customer messages rows."),
         handler=_repair, min_mode="full", schema=_SCHEMA,
     )

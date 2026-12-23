@@ -11,9 +11,9 @@ A dedicated bot can answer the people who write to your **WeChat Official Accoun
 | **Official Account** (this guide) | Every WeChat user who follows the account | A verified account, a public domain | Yes, the **WeChat** channel |
 | **WeChat ClawBot** (Tencent's iLink Bot API, 2026) | Only the person who scanned the QR code | A personal WeChat | Not yet. It is a personal assistant, not a customer channel |
 | **WeCom customer service** | WeChat users who open the company's link | A verified WeCom company | Not yet |
-| Personal account through unofficial tools | Anybody | Software that works around the protocol | No. Against WeChat's terms, and accounts get banned |
+| Personal account through unofficial tools | Anybody | Software that works around the protocol | Not in the core: against WeChat's terms, and accounts get banned. If you accept that risk, install the **WeChat personal** pack from the store (QR sign-in, [guide in Vietnamese](https://git.javisos.com/javis-store/blob/huong-dan/wechat-ca-nhan.md)) |
 
-A chatbot is for CUSTOMERS to write to, so only the Official Account fits. Javis uses WeChat's official API (`api.weixin.qq.com`).
+A chatbot is for CUSTOMERS to write to, so among the official doors only the Official Account fits. Javis uses WeChat's official API (`api.weixin.qq.com`).
 
 | | WeChat Official Account |
 |---|---|
@@ -76,7 +76,7 @@ Javis adds two rules: a request whose time is more than 15 minutes old is refuse
 - **Five seconds:** WeChat wants the server to answer within 5 seconds, and an Agent turn usually takes longer. So Javis acknowledges at once and sends the answer afterwards through the customer service message API. The follower sees the answer as usual.
 - **48 hours:** once 48 hours have passed since the follower's last message, nothing can be sent. The window reopens when they write again.
 - **A limited number of replies per incoming message.** Javis packs an answer into as few messages as it can; a very long answer split into many messages can hit the cap.
-- **Events** such as follow, menu click and QR scan start no turn. The bot answers only when a follower writes.
+- **Menu buttons:** a tap on a custom-menu button of type "click" reaches the bot like a typed message, carrying the button's key (for example `[The user tapped the WeChat menu button: NY_PRICE]`), so name keys so the bot can tell what is asked, or say in the bot's instructions what each key means. Other events (follow, a menu button that opens a link, QR scan) start no turn. A customer service message cannot carry a location pin, so an "address" button gets text and a map link.
 
 ## 7. When the bot is silent
 

@@ -26,8 +26,11 @@ check("no lazy file is also loaded eagerly", all.every(u => {
   const f = u.split("?")[0];
   return !new RegExp('<script src="' + f.replace(/[.]/g, "\\.") + '\\?').test(html) && !new RegExp('<link rel="stylesheet" href="' + f.replace(/[.]/g, "\\.") + '\\?').test(html);
 }));
-check("files that wire things at load stay eager (studio.js binds the Studio button, openStudio is used by app.js)",
-  /<script src="\/static\/studio\.js\?v=/.test(html) && !all.some(u => /studio\.js/.test(u)));
+// 2026-11-23: studio.js itself became a lazy file. The two things it wired at load moved to app.js, which stays eager.
+check("what is wired at load stays eager (app.js binds the Studio button and owns openStudio)",
+  /<script src="\/static\/app\.js\?v=/.test(html) && !all.some(u => /\/app\.js/.test(u))
+  && /window\.openStudio = /.test(read("dashboard/app.js")) && /getElementById\("studioOpenBtn"\)/.test(read("dashboard/app.js"))
+  && !/window\.openStudio = /.test(read("dashboard/studio.js")));
 check("the conversations CSS loads before its JS in the same group",
   lazy.hoithoai[0].indexOf("inbox-v5.css") > 0 && lazy.hoithoai[1].indexOf("inbox-compact.css") > 0);
 check("the shared pulse parts load before teams.js (teams needs JavisAgentJudge)", lazy.congviec.some(u => /agent-judge-ui/.test(u)));
@@ -37,11 +40,13 @@ const con = read("dashboard/console.js");
 const map = (con.match(/const NHOM_TRANG = \{([\s\S]*?)\};/) || [])[1] || "";
 check("every page that needs lazy code is mapped in NHOM_TRANG",
   /workspace: \["congviec"\]/.test(map) && /teams: \["congviec", "teams"\]/.test(map) && /conversations: \["hoithoai"\]/.test(map)
-  && /chatbots: \["hoithoai"\]/.test(map) && /packs: \["packs"\]/.test(map) && /plugins: \["packs"\]/.test(map) && /mcp: \["packs"\]/.test(map)
-  && /usage: \["usage"\]/.test(map) && /webhooks: \["webhooks"\]/.test(map));
+  && /chatbots: \["hoithoai"\]/.test(map) && /packs: \["packs"\]/.test(map) && /plugins: \["packs"\]/.test(map) && /mcp: \["packs", "apps"\]/.test(map)
+  // 2026-12-13: the Usage page is drawn by console-settings.js, so it waits for that group too.
+  && /usage: \["usage", "settings"\]/.test(map) && /webhooks: \["webhooks"\]/.test(map));
 check("renderPage waits for the page's group, and stops if the user moved on meanwhile",
   /await window\.JavisNapCham\.cho\(nhomCan\);\n\s+if \(gen !== _renderGen\) return;/.test(con));
-check("the Settings usage tab waits for usage.js itself", /if \(!window\.JavisUsage && window\.JavisNapCham\) await window\.JavisNapCham\.cho\("usage"\);/.test(con));
+// 2026-12-13: the Settings page lives in console-settings.js.
+check("the Settings usage tab waits for usage.js itself", /if \(!window\.JavisUsage && window\.JavisNapCham\) await window\.JavisNapCham\.cho\("usage"\);/.test(read("dashboard/console-settings.js")));
 check("the zip plugin button is not deferred (the file picker only opens inside the click)",
   /if \(d\.zip !== undefined\) \{ closeLayer\(true\); pickZip\(\); return; \}/.test(con)
   && /function pickZip\(\) \{\n(\s+\/\/[^\n]*\n)*\s+if \(!window\.JavisPacks/.test(con));

@@ -8,6 +8,10 @@ The vault is optional. With no sign-ins in it, Javis works exactly as before.
 
 ## Add a sign-in
 
+**The easiest way:** press **Add cookies**, then **Open the Browser**. The [Browser](38-browser.md) page opens a Chromium that runs on the Javis machine itself: sign in as you would in Chrome, press the **Save sign-in** chip and the session lands on the Cookies page. No extension needed, and when Javis runs on a VPS the site sees the IP Javis will use.
+
+Pasting cookies from your own browser still works:
+
 1. Install the **Cookie-Editor** extension for Chrome or Edge.
 2. Open the site while signed in, click the Cookie-Editor icon, choose **Export** then **JSON**. The cookies are copied to the clipboard.
 3. In Javis open the sidebar, group **Connections**, item **Cookies** (the cookie icon). Press **Add cookies**.
@@ -29,12 +33,12 @@ Javis also reads a `cookies.txt` file and a `name=value; ...` string (then also 
 | **Let Javis click and fill forms** | On means Javis may act for real with this sign-in in the browser. Off keeps Javis to reading |
 | **In Javis's browser now** | This session currently sits in the browser Javis drives |
 
-**Check** opens the **test page** with that sign-in. It defaults to the domain's home page; set it in the three-dot menu to a page you can only see when signed in (an orders page, say) for a more accurate answer. **Update** is where you paste fresh cookies when the session expires.
+**Check** opens the **test page** with that sign-in. It defaults to the domain's home page; set it in the three-dot menu to a page you can only see when signed in (an orders page, say) for a more accurate answer. **Update** is where you paste fresh cookies when the session expires. **Sign in again in the Browser** opens the test page on the Browser page with the old cookies removed: sign in again, press the chip, and this sign-in is updated.
 
 ## Where Javis uses a sign-in
 
 - **In chat:** every engine has the `javis_login` tool. Say "check my Shopee orders page" with the link, and Javis opens the page with the stored sign-in and reads it. When the sign-in has expired Javis says so plainly and asks you to update it, instead of retrying.
-- **Page watch:** the form on the Page watch tab (Recurring work page) has a **Sign-in** field. Pick one and Javis can watch a page that needs a sign-in. When the session expires the watch pauses itself and tells you once.
+- **Page watch:** when you ask Javis to watch a page that needs a sign-in, name the stored sign-in (for example "watch this orders page with the Shopee sign-in") and Javis can watch it. When the session expires the watch pauses itself and tells you once.
 - **Clicking and filling forms:** say "open my Shopee seller page and fill in the reply to this review". Javis puts the sign-in into the browser, opens the page and works on it like a user.
 
 Reading (the first two) only downloads the page and takes its text, so a page built entirely in JavaScript may give little. When something has to be clicked or typed, or the page is JavaScript-heavy, Javis uses the browser.
@@ -43,7 +47,7 @@ Reading (the first two) only downloads the page and takes its text, so a page bu
 
 Three things are needed:
 
-1. The **Playwright connection** on the Connections page (the browser Javis drives). Without it Javis says plainly that it is missing.
+1. The **Playwright connection** on the Apps page (the browser Javis drives). Without it Javis says plainly that it is missing.
 2. The **Let Javis click and fill forms** switch on that sign-in's card. A newly added sign-in has it on. A sign-in stored before this feature has it **off**, because Javis could only read when you stored it: Javis asks you once when you turn it on.
 3. A run at the **Full access** level. Background work set to a lighter level (read only, drafts only) cannot open the signed-in browser.
 
@@ -72,7 +76,7 @@ What Javis takes care of:
 - While Javis drives the signed-in browser, the AI sees everything in that session, like a person sitting at the screen.
 - A service may ask for verification or lock the account when it sees a session driven automatically, and many services forbid this in their terms.
 - Facebook and Google often ask to verify when a session is used from a different IP than the one you signed in from (for example Javis on a VPS). Smaller sites are usually more relaxed.
-- Every session expires at some point. Then sign in again in your browser, export the cookies and press **Update**.
+- Every session expires at some point. Then press **Sign in again in the Browser** on the card, or sign in again in your own browser, export the cookies and press **Update**.
 - If a site has an official API or MCP (Facebook Ads, Gmail, Calendar), prefer that: it is sturdier and safer than cookies.
 
 ## Technical details

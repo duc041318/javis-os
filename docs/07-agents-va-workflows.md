@@ -9,6 +9,7 @@
 - **Agent** là một "nhân viên AI" có vai trò cố định. Mỗi agent gồm: một cái tên, một mô tả vai trò, một hướng dẫn làm việc chi tiết (system prompt), danh sách kỹ năng (skill) được phép dùng, một **model chạy**, và một **bộ nhớ riêng** tích luỹ theo thời gian. Model chọn được từ **mọi nhà cung cấp bạn đã kết nối** ở trang Models: Claude (Claude Code), ChatGPT (Codex), Grok Build CLI, Antigravity CLI, OpenRouter, Anthropic API, OpenAI, Google Gemini, Groq. Danh sách trong ô chọn lấy thẳng từ các nhà đã kết nối, nên kết nối thêm là có thêm lựa chọn. Nhà nào cũng đọc/ghi được file trong vault và dùng được MCP; riêng Claude Code và Codex có thêm lệnh máy cùng khả năng tự mở web. Nhà đã chọn trục trặc lúc chạy thì Javis tự lùi sang bộ não khác thay vì để agent chết lặng. (Ollama chưa chạy được agent nên không xuất hiện ở đây.) Model của agent được áp THẬT khi workflow chạy.
   - Lưu ý an toàn: khi workflow chạy **nền tự động** (dispatcher Kanban, chế độ giới hạn công cụ file), agent dùng Claude Code để giữ giới hạn công cụ an toàn, kể cả khi bạn chọn nhà khác. Model bạn chọn áp khi bạn gửi tin ở trang **Cộng sự**.
   - Riêng agent chọn **ChatGPT** thì bước nền giới hạn đó chạy đúng bằng ChatGPT (Codex): chỉ được gọi đúng danh sách công cụ của bước qua Javis Hub, giữ mức quyền của việc, còn lệnh máy, web, tác tử con và ứng dụng ngoài Hub đều tắt; ghi file đi qua Hub. Máy chưa có Codex hoặc không dựng được môi trường giới hạn thì bước đó chạy bằng Claude Code như trước.
+  - Agent chọn **Ollama** (trên máy hoặc Ollama Cloud) cũng vậy: bước nền giới hạn chạy đúng bằng Ollama, chỉ thấy đúng các công cụ bước đó được cấp, không có lệnh máy. Ollama chưa cài hoặc không kết nối được thì bước đó báo lỗi rõ, không âm thầm chuyển sang Claude Code.
 - **Workflow** là một chuỗi nhiều bước, mỗi bước giao cho một agent làm một nhiệm vụ. Kết quả bước trước có thể chảy sang bước sau. Bạn có thể gắn thêm một **bước kiểm chứng**: một agent khác đóng vai người soi lỗi, mặc định giả định kết quả đang sai và phải tự chứng minh; nếu chưa đạt, workflow tự sửa lại vài lần.
 - Mọi agent và workflow được lưu thành **file .md trong vault** (bộ não đang chọn), nên bạn xem được, sửa tay được, và Javis cũng tạo được bằng lời qua chat.
 
@@ -16,7 +17,7 @@ Liên quan: chọn model cho agent xem [Models & engine](10-models-va-engine.md)
 
 ## Mở ở đâu trong Javis
 
-Mở **Năng lực > Cộng sự** trên thanh bên của dashboard (mặc định tại cổng 7777). Trang có hai tab **Trợ lý | Quy trình**. Skills và Plugins vẫn nằm trong nhóm Năng lực.
+Mở **Làm việc > Cộng sự** trên thanh bên của dashboard (mặc định tại cổng 7777). Trang có hai tab **Trợ lý | Quy trình**. Skills và Plugins vẫn nằm trong nhóm Năng lực.
 
 - Cột trái: chọn tab, tìm theo tên hoặc lọc theo tag (quy trình: theo nhóm), rồi chọn cộng sự. Trợ lý vừa trò chuyện và quy trình vừa chạy được xếp lên đầu.
 - Cột giữa: khung chat của cộng sự đang chọn.
@@ -51,7 +52,8 @@ Từ 0.403.0 Javis Core quyết định thông báo nào được báo (chấm �
 
 Bật **Auto** trên thẻ trợ lý là trao **toàn quyền** cho trợ lý đó. Javis hỏi lại một lần khi bạn bật.
 
-- **Tự nhìn quanh.** Ở chat riêng với bạn, mỗi lần tự thức trợ lý dùng mọi công cụ đã kết nối (email, lịch, bán hàng, quảng cáo, tra web...) trong vai của nó.
+- **Tự nhìn quanh, trong đúng vai.** Ở chat riêng với bạn, mỗi lần tự thức trợ lý chỉ mở các nguồn thuộc vai của nó (trợ lý quảng cáo xem quảng cáo, trợ lý website xem website). Toàn quyền là được làm tới đâu trong vai đó, không phải được làm việc của trợ lý khác.
+- **Việc ngoài vai thì bỏ qua.** Chuyện bạn vừa bàn với Javis hay trợ lý khác chỉ là bối cảnh: trợ lý không tự làm, không tự hẹn giờ kiểm lại và không báo cáo về việc đó. Ngoại lệ duy nhất là điều sắp gây hại nếu không ai nói, khi đó trợ lý nhắc một câu rồi thôi. Muốn trợ lý lo thêm việc gì thì ghi vào dòng **Vai trò** của nó.
 - **Tự làm việc thật** khi việc đó nằm trong vai và bạn chắc chắn muốn. Việc nào đã làm cũng luôn được báo lại.
 - **Tự hẹn giờ kiểm lại.** Thấy việc có ngày giờ (giải chạy, cuộc hẹn, hạn nộp) thì trợ lý tự đặt mốc, ví dụ sáng hôm trước hay tối hôm trước. Tới giờ nó kiểm lại nguồn rồi mới quyết có nhắn không. Mốc đang chờ hiện ở mục **Sẽ tự kiểm lại** trong phần Nhịp chủ động của trợ lý; mốc nào hết ý nghĩa thì trợ lý tự huỷ.
 - **Chỉ nhắn khi đáng.** Tin phải mới, đúng lúc và làm được ngay. Tối đa hai đoạn ngắn, một lời khuyên cụ thể, kèm link nguồn thật.
@@ -67,7 +69,7 @@ Bảo Javis hay một trợ lý "cải tiến chính em", "sửa lại skill vi�
 - **Sửa trong brain có sao lưu.** Vai trò, hướng dẫn, skill, model của chính trợ lý (`agents/<slug>.md`), trợ lý khác, skill, workflow, vòng lặp, bộ nhớ và `CLAUDE.md` của brain. Mỗi lần sửa có một mã, kèm vài dòng cho thấy đổi gì.
 - **Hoàn tác bằng lời.** Nói "hoàn tác #12" là file về đúng bản trước; file vừa tạo thì bị xoá. Lần hoàn tác cũng có mã nên hoàn tác ngược lại được.
 - **Sửa cả mã nguồn Javis.** Cần thẻ GitHub đã kết nối với token có quyền vào repo `blogminhquy/javis-os`. Trợ lý tự gắn repo vào khung chat, sửa trên nhánh riêng; hết lượt Javis tự kiểm ở máy, mở PR, theo dõi CI và merge khi xanh (mục [GitHub ngay trong khung chat](34-github-trong-chat.md)). Workflow Release ra số phiên bản mới.
-- **Tự cập nhật.** Khi bản mới đã phát hành, bảo "cập nhật đi": Javis chờ lượt chat xong rồi chạy đúng quy trình của nút Cập nhật, tự lùi về bản cũ nếu bản mới không lên.
+- **Lên bản mới do bạn bấm.** Javis không tự cập nhật. Khi bản mới đã phát hành, Javis chỉ báo số phiên bản và nhắc bạn vào **Cài đặt → Cập nhật** để tự bấm nút Cập nhật; bản mới không lên thì máy tự lùi về bản cũ như mọi lần.
 
 Chỉ **bạn ra lệnh** mới sửa được: chat của bạn, hay việc Kanban và nhắc hẹn bạn đã giao. Lượt tự thức của Auto và bot nói với khách không tự sửa, chỉ đề xuất. Plugin vẫn đi đường riêng (`javis_plugin`, luôn tắt cho tới khi bạn bật).
 
@@ -104,6 +106,20 @@ Chọn tab cần dùng rồi bấm nút tạo trợ lý hoặc quy trình ở cu
 5. Thẻ agent mới hiện trong danh sách, có biểu tượng 🤖, kèm tên model và các nhãn skill đã gán. Nếu chưa gán skill nào, thẻ ghi "chưa gán skill".
 
 Ghi chú về ô Skills: danh sách skill lấy từ thư mục skill của vault. Nếu vault chưa có skill nào, khung sẽ báo "Vault chưa có skill trong skills/ - vẫn tạo agent được, gán skill sau." Bạn vẫn tạo agent bình thường và quay lại gán sau. Cách tạo skill xem trang [Skills](06-skills.md).
+
+### Ảnh đại diện của trợ lý
+
+Đầu khung soạn thảo là ảnh đại diện. Mặc định là một hình Javis, đổi hình dáng, màu và mắt ở **Đổi hình đại diện**. Muốn dùng ảnh của bạn:
+
+1. Bấm **Tải ảnh lên** rồi chọn ảnh (PNG, JPG, WEBP hoặc GIF).
+2. Khung **Chọn khung ảnh đại diện** hiện ra. Kéo ảnh để dời. Phóng to, thu nhỏ bằng thanh trượt, nút **-** và **+**, con lăn chuột, hoặc chụm hai ngón trên điện thoại. Phần nằm trong vòng tròn là ảnh đại diện.
+3. Bấm **Dùng ảnh này** (bấm **Huỷ** thì giữ ảnh cũ), rồi bấm **Lưu thay đổi**.
+
+**Xem ảnh gốc:** bấm vào ảnh đại diện để mở cả tấm ảnh, không bị cắt, phóng to và tải về được như ảnh trong khung chat. Javis giữ bản lớn tối đa 2048px ở cạnh dài và bỏ thông tin vị trí chụp.
+
+Ảnh tải lên trước khi có tính năng này chỉ còn bản nhỏ 256px, nên mở ra sẽ nhỏ kèm một dòng nhắc. Tải lại ảnh đó một lần là xem được ảnh gốc.
+
+Ảnh của Team (phần cài đặt nhóm) dùng chung cách này: chọn khung khi tải lên, bấm vào ảnh để xem ảnh gốc. Ảnh riêng của linh vật cũng qua khung chọn khi tải lên.
 
 ### Ô Model có gì
 

@@ -6,11 +6,14 @@ Auth CHỈ bật khi đã đặt mật khẩu → bản local chưa đặt vẫn
 import json
 import kept
 import os
+import re
 import threading
 import time
 import hashlib
 import secrets
 from pathlib import Path
+
+from private_files import private_opener, staged_bytes, write_private_text
 
 # Mọi state Javis tự ghi (settings, auth sessions, loop config) nằm ở JAVIS_STATE_DIR.
 # Mặc định = server/ (không đổi trên máy cũ). Docker/VPS đặt = /data/state (volume ghi được,
@@ -42,8 +45,8 @@ _DEFAULT = {
     # Ngôn ngữ và locale. TÁCH BA BIẾN có chủ ý (spec đa ngôn ngữ mục 4.1):
     #   ui_lang     chữ trên màn hình      - "" = chưa ai chọn: dashboard đoán theo trình duyệt
     #               rồi ghi lại đây (0.66.0). Bản cài cũ đã lưu "vi" nên không bị đổi.
-    #   reply_lang  Javis trả lời          - always "auto" since 2026-11-15: Javis follows whoever writes and
-    #               Settings only set the interface (owner). Kept because the improvement trials read it; a pin
+    #   output_language: interface (default), auto (follow the message), or a fixed language.
+    #   reply_lang: legacy only. Kept because the improvement trials read it; a pin
     #               saved before moves into the profile at startup (main.migrate_reply_lang_to_profile).
     #   tz/currency locale, KHÁC ngôn ngữ  - người dùng tiếng Anh ở VN vẫn xài UTC+7 và VND
     # Gộp ba cái làm một là chặn đứng ca dùng đáng tiền nhất: chủ Việt, giao diện Việt, brain
@@ -114,7 +117,9 @@ _DEFAULT = {
         # Độ sâu suy nghĩ (reasoning/thinking) khi trả lời chat: off | low | medium | high.
         # Anthropic API/OpenRouter → adaptive thinking + effort; OpenAI → reasoning_effort (chỉ o-series);
         # Claude Code CLI → chèn từ khoá think/ultrathink vào prompt. off = trả lời nhanh như cũ.
-        "reasoning": "off",
+        # Default "high" since 29/11/2026 (model_routing.DEFAULT_LEVEL): "off" gave poor answers to people who never
+        # opened the setting.
+        "reasoning": "high",
         "fast": False,   # Fast mode (composer bolt, 0.153.0): faster, costs more
         # --- Credentials theo provider ---
         # Gói Claude Code (provider 'anthropic-cli') xác thực bằng CÁI GÌ:
@@ -134,6 +139,11 @@ _DEFAULT = {
         # Daily `claude update` (claude_update.py). The switch sits on the Claude Code card of the
         # Models page; env JAVIS_CLAUDE_AUTO_UPDATE=0 still forces it off over this value.
         "claude_auto_update": True,
+        # The same daily update for Codex, Grok Build and Antigravity (codex_update.py, cli_self_update.py): on by
+        # default, each with its switch on its card and its own JAVIS_*_AUTO_UPDATE=0 to force it off.
+        "codex_auto_update": True,
+        "grok_auto_update": True,
+        "agy_auto_update": True,
         "openrouter_key": "",
         "anthropic_api_key": "",               # provider Anthropic API (P2)
         "openai_api_key": "",                  # provider OpenAI (ChatGPT API)
@@ -155,6 +165,12 @@ _DEFAULT = {
         # the shape of Claude Code's ANTHROPIC_BASE_URL (no /v1); Javis appends /v1/messages.
         "anthropic_compat_base": "",
         "anthropic_compat_key": "",
+        # Provider 'muse' (owner 26/11/2026): Muse through Muse Gateway (server/muse.py). The accounts and their cookies
+        # live in the gateway; Javis keeps whether the card is connected, and for a gateway on another machine or
+        # container its address and admin key (both empty = 127.0.0.1:8080 and the gateway's own config.json).
+        "muse_on": False,
+        "muse_base": "",
+        "muse_key": "",
         # --- Ollama chạy trên MÁY NHÀ (provider 'ollama-local') ---
         # Ca đặc biệt mà khối chú thích ngay trên vừa từ chối, nay mở ra nhưng KHÔNG bằng cách
         # giả định "localhost là máy người dùng". Cái Javis lưu là một ĐỊA CHỈ người dùng tự
@@ -193,6 +209,7 @@ _DEFAULT = {
             "gemini": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],  # Google Gemini API (picker load động)
             "groq": ["openai/gpt-oss-120b", "qwen3-32b"],  # Groq (picker load động)
             "deepseek": ["deepseek-flash", "deepseek-v4-pro"],                     # DeepSeek (picker load động)
+            "muse": ["muse-1"],                                                    # Muse Gateway serves one model
             # Không ghim model Codex: /provider/models lấy catalog LIVE bằng
             # codex app-server model/list và nhớ lại lần thành công gần nhất.
             "openai-oauth": [],
@@ -209,6 +226,10 @@ _DEFAULT = {
     # nào cũng bắt đầu ở trạng thái này. Bật lên là quyết định CÓ Ý THỨC của chủ workspace,
     # kèm trách nhiệm tự công bố nội dung AI theo luật/điều khoản nền tảng nơi họ đăng.
     "image": {"strip_c2pa": False},
+    # Daily install count (install_ping.py, decided 2026-12-14): once a day a random install id, the app version and
+    # whether a permission provider is active go to the counting server. On by default; the switch at the bottom of
+    # the Settings page sets this to False, and then nothing at all is sent. See PRIVACY.md.
+    "install_ping": True,
     # Vùng cache media của brain: attachments/ + inbox/. Ảnh là NGUYÊN LIỆU đi qua, không
     # phải tri thức - đọc xong rút thành .md là đủ dùng, nên chúng tự hết hạn thay vì nằm
     # mãi làm phình đĩa VPS. Muốn giữ ảnh lâu dài thì đấu kho ngoài (Drive), đừng để Javis ôm.
@@ -257,7 +278,7 @@ _DEFAULT = {
     # không đòi lại dung lượng. Dùng nhiều máy chung repo thì bật trên MỌI máy (dù đã có rào
     # chống máy tắt xoá chéo ảnh của máy bật - xem git_brain._sync_mirror). Khi bật, máy dọn
     # media tự BỎ QUA attachments/ để ảnh vừa backup không bị dọn rồi lệnh xoá lan đi các máy.
-    # use_github: the sync rides on the GitHub connection (Connections page) instead of a pasted token
+    # use_github: the sync rides on the GitHub connection (Apps page) instead of a pasted token
     # (backup_github.py, 20/11/2026).
     "backup": {"enabled": False, "repo_url": "", "token": "", "branch": "main", "use_github": False,
                "interval_hours": 6, "sync_images": False,
@@ -544,7 +565,7 @@ _SECRET_PATHS = (
     "packs.tokens.*",
     "model.openrouter_key", "model.anthropic_api_key", "model.openai_api_key", "model.gemini_api_key",
     "model.groq_api_key", "model.deepseek_api_key", "model.ollama_key", "model.ollama_local_key", "model.openai_compat_key",
-    "model.anthropic_compat_key",
+    "model.anthropic_compat_key", "model.muse_key",
     # The long-lived Claude Code token (2026-11-22): it runs the owner's plan for a year, like a password.
     "model.claude_oauth_token",
     # 0.350.0: keys of every account in a provider card (model_routing). Account ids are generated,
@@ -669,7 +690,8 @@ def _doc_file_settings() -> dict:
             raw = SETTINGS_PATH.read_bytes()
             hong = SETTINGS_PATH.with_name(f"{SETTINGS_PATH.name}.bad-{hashlib.sha1(raw).hexdigest()[:8]}")
             if not hong.exists():   # cùng một bản hỏng thì chỉ giữ một lần
-                hong.write_bytes(raw)
+                with open(hong, "xb", opener=private_opener) as copy:
+                    copy.write(raw)
         except Exception:
             pass
         print(f"[config] settings.json ĐỌC HỎNG ({type(e).__name__}: {e}). Đã giữ bản hỏng ở {hong.name}; "
@@ -706,31 +728,13 @@ def _ghi_nguyen_tu(text: str) -> None:
     Ghi thẳng (write_text) mà tiến trình chết giữa chừng (container bị dừng lúc cập nhật, máy mất
     điện) là để lại file JSON cụt, và đọc cụt thì trước đây ra cấu hình mặc định. Trước khi thay,
     chép bản đang tốt sang `.bak` để còn đường lùi nếu bản mới có vấn đề."""
-    tmp = SETTINGS_PATH.with_name(f".{SETTINGS_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
-            f.flush()
-            try:
-                os.fsync(f.fileno())
-            except OSError:
-                pass
+    with staged_bytes(SETTINGS_PATH, text.encode("utf-8"), sync=True) as tmp:
         if SETTINGS_PATH.exists():
             try:
                 cu = SETTINGS_PATH.read_bytes()
                 if isinstance(json.loads(cu.decode("utf-8")), dict):   # chỉ lưu bản TỐT làm dự phòng
-                    # Ghi .bak cũng NGUYÊN TỬ: nó là đường lùi khi settings.json đọc hỏng, mà ghi thẳng
-                    # thì người đọc đúng lúc này thấy một .bak cụt, đúng lúc nó cần .bak nhất.
-                    bak_tmp = _bak_path().with_name(f".{_bak_path().name}.{os.getpid()}.{threading.get_ident()}.tmp")
-                    bak_tmp.write_bytes(cu)
-                    try:
+                    with staged_bytes(_bak_path(), cu) as bak_tmp:
                         os.replace(bak_tmp, _bak_path())
-                    except OSError:
-                        try:
-                            bak_tmp.unlink()
-                        except OSError:
-                            pass
-                os.chmod(tmp, SETTINGS_PATH.stat().st_mode & 0o777)
             except Exception:
                 pass
         # Windows: file đang bị một tiến trình khác mở đọc thì replace có thể bị từ chối thoáng qua.
@@ -743,12 +747,6 @@ def _ghi_nguyen_tu(text: str) -> None:
                     raise
                 time.sleep(0.05 * (lan + 1))
         _SETTINGS_SIG.drop()      # the next read looks at the new file, whichever thread makes it
-    finally:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except Exception:
-            pass
 
 
 def _deep_merge(base: dict, patch: dict) -> dict:
@@ -1013,8 +1011,12 @@ def update_settings(patch: dict) -> dict:
         return cfg
 
 
-def write_settings(cfg):
+def write_settings(cfg, *, clear_account: bool = False):
     """THAY TOÀN BỘ settings.json bằng `cfg` - một cấu hình ĐẦY ĐỦ lấy từ read_settings() rồi sửa.
+
+    The owner's password is never dropped by a save (incident 2026-11-22, see _keep_owner_account): a `cfg` without
+    one keeps the account on disk. Only a caller that clears the account on purpose passes `clear_account=True`
+    (POST /auth/disable, after the current password and 2FA code).
 
     Lưới an toàn (0.86.2): `cfg` thiếu khoá gốc mà mọi cấu hình đầy đủ đều có (read_settings luôn
     trộn đủ mặc định) thì chắc chắn là một MẢNH truyền nhầm. Ba chỗ từng làm vậy từ 0.71.0
@@ -1025,7 +1027,7 @@ def write_settings(cfg):
         raise TypeError("write_settings cần một dict cấu hình đầy đủ")
     with _SETTINGS_LOCK:
         # MẢNH = thiếu quá nửa khoá gốc. Mảnh thật chỉ có một, hai khoá; còn cấu hình đầy đủ mà bỏ
-        # hẳn một mục có chủ đích (đặt lại tài khoản: `pop("auth")` rồi ghi) vẫn phải xoá được.
+        # hẳn một mục có chủ đích vẫn phải xoá được (riêng tài khoản thì phải kèm clear_account=True).
         thieu = [k for k in _DEFAULT if k not in cfg]
         if len(thieu) * 2 > len(_DEFAULT):
             import traceback
@@ -1036,8 +1038,56 @@ def write_settings(cfg):
             day_du = read_settings()
             _deep_merge(day_du, json.loads(json.dumps(cfg)))
             cfg = day_du
+        # The blank-config net first, on what the caller handed in: with the account put back, a config read back as
+        # defaults would look installed and pass it, wiping models and channels.
         _chan_ghi_trang(cfg)
+        if not clear_account:
+            cfg = _keep_owner_account(cfg)
         _write_settings_full(cfg)
+
+
+# Parts of the account block a save may not drop by accident. 2FA is kept by its own rules (kept_totp, the blob guard
+# in _write_settings_full); it is carried here only when the new block has none at all.
+_OWNER_KEYS = ("username", "password_hash", "salt", "env_applied")
+
+
+def _keep_owner_account(cfg):
+    """`cfg` with the owner's account put back when it would have been dropped. Returns a new dict when it changes.
+
+    Owner incident 2026-11-22 (and 2026-11-12): the password vanished from settings.json, and with no password
+    POST /auth/setup is open to anyone, so a stranger created an account. Whatever wrote it (a test run against the
+    live state folder is the likely one, see tests/python/_live_env.py), it went through write_settings with an
+    account block that had no password while the file still had one. Every path that changes the password writes a
+    new one; only POST /auth/disable means to clear it, and it says so. Anything else gets the account back, an
+    alert in the security log, and a line in the server log naming the caller."""
+    a = cfg.get("auth")
+    if isinstance(a, dict) and str(a.get("password_hash") or ""):
+        return cfg
+    try:
+        disk = _doc_file_settings()
+    except Exception:  # noqa: BLE001 - unreadable file: _chan_ghi_trang decides, nothing here to keep
+        return cfg
+    da = disk.get("auth") if isinstance(disk.get("auth"), dict) else {}
+    if not str(da.get("password_hash") or ""):
+        return cfg
+    keep = dict(a) if isinstance(a, dict) else {}
+    for k in _OWNER_KEYS:
+        if k in da:
+            keep[k] = da[k]
+    if not isinstance(keep.get("totp"), dict) and isinstance(da.get("totp"), dict):
+        keep["totp"] = da["totp"]     # still encrypted as on disk; encrypt() leaves it as it is
+    import traceback
+    where = " | ".join(f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                       for f in traceback.extract_stack(limit=8)[:-2])
+    print(f"[config] REFUSED to drop the owner's password from settings.json; the account was kept. "
+          f"Called from: {where[-400:]}", file=__import__("sys").stderr)
+    try:
+        import security_log
+        security_log.record("account_clear_blocked", user=str(da.get("username") or ""), source="write_settings",
+                            detail=f"from {where[-260:]}")
+    except Exception:  # noqa: BLE001
+        pass
+    return {**cfg, "auth": keep}
 
 
 def _da_cai_dat(d) -> bool:
@@ -1054,8 +1104,9 @@ def _chan_ghi_trang(cfg) -> None:
     lần đọc hỏng trả về mặc định: ghi nó xuống là xoá tài khoản, model, khoá API và mọi kênh (chủ repo
     15/10/2026, lúc lưu kênh Lark). Chặn và báo to thay vì ghi.
 
-    Đặt lại tài khoản có chủ đích (lấy cấu hình đầy đủ, `pop("auth")` rồi ghi) vẫn đi qua: các mục khác
-    vẫn giữ giá trị trên đĩa, không mục nào bị kéo về mặc định."""
+    Đặt lại tài khoản có chủ đích (lấy cấu hình đầy đủ, `pop("auth")` rồi ghi với `clear_account=True`) vẫn
+    đi qua: các mục khác vẫn giữ giá trị trên đĩa, không mục nào bị kéo về mặc định. Thiếu `clear_account`
+    thì lưới này cho qua nhưng _keep_owner_account giữ lại mật khẩu của chủ (2026-11-22)."""
     if _da_cai_dat(cfg) or not SETTINGS_PATH.exists():
         return
     try:
@@ -1155,21 +1206,106 @@ def _read_stamp() -> dict:
         return {}
 
 
-def _write_stamp(parts: dict) -> None:
-    p = _stamp_path()
-    tmp = p.with_name(f".{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps({"fp": _parts_fp(parts), "parts": parts, "ts": time.time()}), encoding="utf-8")
-    os.replace(tmp, p)
+def _empty_part(name: str) -> str:
+    return _auth_parts({})[name]
+
+
+# Events that only happen once an owner account exists.
+_OWNER_EVENTS = {"login_ok", "login_new_network", "setup", "password_changed", "username_changed", "2fa_enabled",
+                 "env_account_created", "env_account_reset"}
+
+
+def _owner_evidence(stamp: dict, cfg=None) -> bool:
+    """For a stamp written before the owner mark (or none): did this machine ever have an owner account?"""
+    parts = stamp.get("parts") if isinstance(stamp.get("parts"), dict) else {}
+    if parts.get("password") not in (None, _empty_part("password")):
+        return True
+    if parts.get("2fa") not in (None, _empty_part("2fa")):
+        return True
     try:
-        os.chmod(p, 0o600)
-    except OSError:
+        if totp_enabled(cfg) or totp_hong(cfg):
+            return True
+    except Exception:  # noqa: BLE001
         pass
+    try:
+        import security_log
+        return bool(security_log.recent(1, _OWNER_EVENTS))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _write_stamp(parts: dict, *, owner=None) -> None:
+    """Record the account block's fingerprint. `owner` is sticky: once an owner account existed it stays True, so a
+    password that later vanishes does not make Javis look like a new install (see owner_known). Only POST
+    /auth/disable sets it back to False, through release_owner."""
+    prev = _read_stamp()
+    if owner is None:
+        owner = bool(prev.get("owner")) if "owner" in prev else _owner_evidence(prev)
+        owner = owner or parts.get("password") != _empty_part("password")
+    p = _stamp_path()
+    data = {"fp": _parts_fp(parts), "parts": parts, "owner": bool(owner), "ts": time.time()}
+    with staged_bytes(p, json.dumps(data).encode("utf-8")) as tmp:
+        os.replace(tmp, p)
 
 
 def _stamp_auth(raw_auth) -> None:
     parts = _auth_parts(raw_auth)
     if _read_stamp().get("fp") != _parts_fp(parts):
         _write_stamp(parts)
+
+
+def owner_known(cfg=None) -> bool:
+    """This machine has had an owner account, whether or not it still has a password.
+
+    Owner incident 2026-11-22: once the password was gone, Javis looked exactly like a new install and showed the
+    account form to anyone who opened the page. With an owner on record the form stays shut to other devices (see
+    main.auth_setup). The sticky mark in .auth_stamp.json answers; a stamp from before it falls back to evidence: a
+    password or 2FA in the stamp, a 2FA block still in settings.json, or an owner event in the security log."""
+    stamp = _read_stamp()
+    if "owner" in stamp:
+        return bool(stamp.get("owner"))
+    return _owner_evidence(stamp, cfg)
+
+
+def release_owner() -> None:
+    """The owner turned login off on purpose (POST /auth/disable): the next account form is a first one again."""
+    with _SETTINGS_LOCK:
+        try:
+            raw = _doc_file_settings()
+            _write_stamp(_auth_parts(raw.get("auth")), owner=False)
+        except Exception as e:  # noqa: BLE001
+            print(f"[config] release_owner: {type(e).__name__}: {e}", file=__import__('sys').stderr)
+
+
+# Left by tools/reset_auth.py: the owner, on the machine, asked to set a new password from any device. Valid one day,
+# used up by the next account created.
+SETUP_REOPEN_SEC = 24 * 3600
+
+
+def _reopen_path() -> Path:
+    return SETTINGS_PATH.with_name(".setup_reopen")
+
+
+def setup_reopen_valid() -> bool:
+    try:
+        ts = float(json.loads(_reopen_path().read_text(encoding="utf-8")).get("ts") or 0)
+    except Exception:  # noqa: BLE001 - missing or unreadable: not reopened
+        return False
+    return -300 <= time.time() - ts <= SETUP_REOPEN_SEC
+
+
+def clear_setup_reopen() -> None:
+    try:
+        _reopen_path().unlink()
+    except OSError:
+        pass
+
+
+def setup_locked(cfg=None) -> bool:
+    """The account form is shut to every device but the machine itself: no account now, an owner before, and no
+    fresh reopen mark from the reset tool."""
+    cfg = cfg or read_settings()
+    return not auth_enabled(cfg) and owner_known(cfg) and not setup_reopen_valid()
 
 
 def auth_guard_check(grace: float = None):
@@ -1340,6 +1476,10 @@ def require_login():
             return True
     except Exception:
         pass
+    # An install with an account besides the owner's always asks for sign-in, also from the machine itself and also
+    # with JAVIS_REQUIRE_LOGIN=0: a caller that is let in unasked is let in as the owner (accounts.py).
+    if other_accounts_exist():
+        return True
     v = os.getenv("JAVIS_REQUIRE_LOGIN", "").strip().lower()
     if v in ("1", "true", "yes", "on"):
         return True
@@ -1375,7 +1515,9 @@ def verify_password(password, cfg=None):
     a = cfg.get("auth", {})
     if not a.get("password_hash") or not clean_password(password):
         return False
-    for cand in dict.fromkeys((str(password), clean_password(password))):
+    # Always two runs on a miss, even when both forms are the same: a wrong password for another account costs two
+    # (accounts.sign_in), so the owner's name must not answer faster and give itself away.
+    for cand in (str(password), clean_password(password)):
         h, _ = hash_password(cand, a.get("salt"))
         if secrets.compare_digest(h, a["password_hash"]):
             return True
@@ -1536,75 +1678,216 @@ def totp_dung_ma_khoi_phuc(ma):
     return False
 
 
-# ---- Session (lưu ra file → restart KHÔNG bị đăng xuất) ----
-# Lưu {token: created_ts} để session CÓ HẠN (chống token bất tử nếu lỡ rò).
+# ---- Sign-in sessions (kept on disk, so a restart does not sign anyone out) ----
+# The store maps a session KEY to the time the session was last renewed, so a session expires (a leaked token is not
+# valid forever). The key is the SHA-256 of the token in the cookie (2026-12-14). Before that the file held the tokens
+# themselves, so anything able to read `.sessions.json` (an engine with file access, a backup, a copied state folder)
+# could put one in a cookie and be signed in as the owner. Now the file only proves that a token is valid once
+# someone presents it; it cannot be turned back into one. A file written by an older version is converted on load.
+# Downgrading to a version from before this change signs every device out once: it looks for the raw token.
 import time as _time
 _SESS_PATH = STATE_DIR / ".sessions.json"
-_SESSION_TTL = 30 * 86400   # 30 ngày
+_SESSION_TTL = 30 * 86400   # 30 days
+_SESSION_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _session_key(token) -> str:
+    """What the store keeps for a sign-in token: its SHA-256, never the token. "" for an empty token."""
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest() if token else ""
+
+
+def _as_session_key(stored) -> str:
+    """A key read from disk. One written before 2026-12-14 is a raw token and is hashed here."""
+    stored = str(stored or "")
+    return stored if _SESSION_KEY_RE.match(stored) else _session_key(stored)
+
+
+_SESSIONS_CONVERTED = [False]   # the files held raw tokens when loaded: rewrite them once both stores are in memory
+
+# The account a session or an API token belongs to. Javis has one account, the owner, and a record without a user is
+# the owner's: that is every session and token made before the field existed. The id is kept only for another
+# account, so nothing on disk changes for a single-user install. See server/identity.py.
+OWNER_USER = "owner"
+_USER_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
+
+# key -> account id, for the sessions of accounts that are not the owner's. It is kept in `.sessions.json` next to the
+# time that makes the session valid (`[time, id]` where the owner's session has just the time), and nowhere else: a
+# session whose account could be lost while the session itself survived would read as the owner's.
+SESSION_USERS = {}
 
 
 def _load_sessions():
     try:
         if _SESS_PATH.exists():
             data = json.loads(_SESS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, list):   # the oldest format, a bare list of tokens: treat each as just created
+                data = {k: _time.time() for k in data}
             if isinstance(data, dict):
-                return {k: float(v) for k, v in data.items()}
-            if isinstance(data, list):   # tương thích định dạng cũ → coi như vừa tạo
-                return {k: _time.time() for k in data}
+                out, users = {}, {}
+                for k, v in data.items():
+                    key = _as_session_key(k)
+                    if not key:
+                        continue
+                    if key != k:
+                        _SESSIONS_CONVERTED[0] = True
+                    if isinstance(v, (list, tuple)):
+                        # A session of another account. One whose account cannot be read is nobody's: leave it out.
+                        user = str(v[1]) if len(v) == 2 and isinstance(v[1], str) else ""
+                        if user == OWNER_USER or not _USER_ID_RE.match(user):
+                            continue
+                        users[key] = user
+                        v = v[0]
+                    out[key] = float(v)
+                SESSION_USERS.clear()
+                SESSION_USERS.update(users)
+                return out
     except Exception:
         pass
+    SESSION_USERS.clear()
     return {}
 
 
 SESSIONS = _load_sessions()
 
 
+# Called after every change of the session store (a session started, renewed or ended). Whoever follows sessions
+# past the request that carried the token registers here: session_sockets closes the open WebSockets of a session
+# that ended. A listener runs in the thread that changed the store and must be quick and never raise.
+_SESSION_LISTENERS = []
+
+
+def on_sessions_changed(listener):
+    if listener not in _SESSION_LISTENERS:
+        _SESSION_LISTENERS.append(listener)
+
+
 def _save_sessions():
+    for k in list(SESSION_USERS):
+        if k not in SESSIONS:
+            SESSION_USERS.pop(k, None)
     try:
-        _SESS_PATH.write_text(json.dumps(SESSIONS), encoding="utf-8")
-    except Exception:
-        return
-    try:
-        # Raw login session tokens: owner-only, like .secret_key and .hub_token (no-op on Windows).
-        os.chmod(_SESS_PATH, 0o600)
+        write_private_text(_SESS_PATH, json.dumps(
+            {k: ([v, SESSION_USERS[k]] if k in SESSION_USERS else v) for k, v in SESSIONS.items()}))
     except Exception:
         pass
+    for listener in list(_SESSION_LISTENERS):
+        try:
+            listener()
+        except Exception:  # noqa: BLE001 - a listener never stops a sign-in or a sign-out
+            pass
 
 
-def new_session(ip: str = "", ua: str = "", remember: bool = True):
-    """A new sign-in session. remember=False is "Keep me signed in" left unticked (see _SHORT_SESSION_IDLE)."""
+def _other_user(user) -> str:
+    """`user` as the id of an account that is not the owner's, for comparing and filtering: "" for the owner or for
+    a value that is not an id. Never use the "" as "so it is the owner": see `_given_user` and `_stored_user`."""
+    user = str(user or "").strip().lower()
+    return user if user != OWNER_USER and _USER_ID_RE.match(user) else ""
+
+
+def _given_user(user) -> str:
+    """The id to store for the `user` a caller names for a new session or token: "" for the owner (or no name).
+    A name that is given but is not an id raises: such a caller meant somebody, and that somebody is not the owner."""
+    name = str(user or "").strip().lower()
+    if not name or name == OWNER_USER:
+        return ""
+    if not _USER_ID_RE.match(name):
+        raise ValueError(f"not an account id: {str(user)[:60]!r}")
+    return name
+
+
+def _stored_user(value) -> str:
+    """The account a stored `user` value names: the owner when nothing was stored, the id when it is one, and ""
+    (nobody) when something was stored that is not an id. Whoever wrote that meant an account, not the owner."""
+    if value is None or value == "" or value == OWNER_USER:
+        return OWNER_USER
+    return value if isinstance(value, str) and _USER_ID_RE.match(value) else ""
+
+
+def other_accounts_exist() -> bool:
+    """True when the install has an account besides the owner's. A store that cannot be asked counts as having one:
+    the safe mistake is to ask for sign-in."""
+    try:
+        import accounts
+        return accounts.exist()
+    except Exception as e:  # noqa: BLE001
+        print(f"[accounts] cannot ask the account store: {type(e).__name__}: {e}", file=__import__("sys").stderr)
+        return True
+
+
+def account_usable(user) -> bool:
+    """May the account of a session or a token act right now: the owner always, another account only while it exists
+    and is active. A store that cannot be asked answers no for anyone but the owner."""
+    if not _other_user(user):
+        return str(user or "") in ("", OWNER_USER)
+    try:
+        import accounts
+        return accounts.usable(user)
+    except Exception as e:  # noqa: BLE001
+        print(f"[accounts] cannot ask the account store: {type(e).__name__}: {e}", file=__import__("sys").stderr)
+        return False
+
+
+def _key_user(key) -> str:
+    """The account of a stored session: its user, else the owner."""
+    return SESSION_USERS.get(key) or OWNER_USER
+
+
+def new_session(ip: str = "", ua: str = "", remember: bool = True, user: str = ""):
+    """A new sign-in session. Returns the token for the cookie; only its hash is stored.
+    remember=False is "Keep me signed in" left unticked (see _SHORT_SESSION_IDLE).
+    user names the account when it is not the owner's (see session_user). A name that is not an account id raises
+    ValueError: it never becomes the owner's session."""
+    user = _given_user(user)        # raises for a name that is not an id, before anything is stored
     t = secrets.token_urlsafe(32)
-    SESSIONS[t] = _time.time()
+    SESSIONS[_session_key(t)] = _time.time()
+    if user:
+        SESSION_USERS[_session_key(t)] = user
     _save_sessions()
     if ip or ua:
         note_session_device(t, ip, ua)
+    # After note_session_device, which replaces the whole record.
     if not remember:
-        SESSION_META.setdefault(t, {})["remember"] = False
+        SESSION_META.setdefault(_session_key(t), {})["remember"] = False
         _save_session_meta()
     return t
 
 
-# "Keep me signed in" left unticked (2026-11-14). The owner asked for it to sign in on someone else's device: the
-# cookie then has no max_age, so the browser drops it when it closes. A browser that restores its last session, or a
-# phone browser that never really closes, would keep it anyway, so the server also ends such a session after a few
-# hours with no request from it, and a day after sign-in at the latest. An open dashboard tab polls every few seconds,
-# so the idle limit never hits someone who is using it. The flag lives in SESSION_META (.sessions.json stays
-# {token: ts} for older versions); a session without it is a remembered one, which is every session made before this.
+def session_user(token) -> str:
+    """The account of a live session: its stored user, else the owner. "" for a session that is not valid."""
+    if not valid_session(token):
+        return ""
+    return _key_user(_session_key(token))
+
+
+# "Keep me signed in" left unticked (2026-11-14), for signing in on a device that is not one's own: the cookie then
+# has no max_age, so the browser drops it when it closes. A browser that restores its last session, or a phone browser
+# that never really closes, would keep it anyway, so the server also ends such a session after a few hours with no
+# request from it, and a day after sign-in at the latest. An open dashboard tab polls every few seconds, so the idle
+# limit never hits someone who is using it. The flag lives in SESSION_META; a session without it is a remembered one,
+# which is every session made before this.
 _SHORT_SESSION_IDLE = 4 * 3600
 _SHORT_SESSION_MAX = 24 * 3600
 
 
+def _key_remembered(key) -> bool:
+    return (SESSION_META.get(key) or {}).get("remember") is not False
+
+
 def session_remembered(token) -> bool:
-    return (SESSION_META.get(token) or {}).get("remember") is not False
+    return _key_remembered(_session_key(token))
 
 
-def _short_session_over(token, now: float) -> bool:
-    m = SESSION_META.get(token) or {}
+def _short_session_over(key, now: float) -> bool:
+    m = SESSION_META.get(key) or {}
     if m.get("remember") is not False:
         return False
-    started = float(m.get("created") or SESSIONS.get(token) or 0)
+    started = float(m.get("created") or SESSIONS.get(key) or 0)
     last = float(m.get("last") or started)
     return now - started > _SHORT_SESSION_MAX or now - last > _SHORT_SESSION_IDLE
+
+
+def _key_expired(key, now: float) -> bool:
+    return now - SESSIONS.get(key, 0) > _SESSION_TTL or _short_session_over(key, now)
 
 
 def valid_session(token):
@@ -1614,63 +1897,125 @@ def valid_session(token):
         auth_guard_check()   # an account block edited outside Javis ends every session (see auth_guard_check)
     except Exception:  # noqa: BLE001
         pass
-    if token not in SESSIONS:
+    key = _session_key(token)
+    if key not in SESSIONS:
         return False
-    if _time.time() - SESSIONS.get(token, 0) > _SESSION_TTL or _short_session_over(token, _time.time()):
-        SESSIONS.pop(token, None)
-        SESSION_META.pop(token, None)
+    if _key_expired(key, _time.time()):
+        SESSIONS.pop(key, None)
+        SESSION_META.pop(key, None)
         _save_sessions()
         _save_session_meta()
         return False
-    return True
+    # A session of an account that was locked or removed is not a session. It is not deleted here: locking already
+    # ends the sessions (accounts.set_status), and this line is what holds if the store was changed some other way.
+    return account_usable(_key_user(key))
+
+
+def live_session_key(token) -> str:
+    """The store key of `token` when it is a valid session right now, else "". For code that follows a session
+    after the request that carried the token is over, without keeping the token (see session_key_alive)."""
+    return _session_key(token) if valid_session(token) else ""
+
+
+def session_key_alive(key) -> bool:
+    """Is the session stored under `key` (from live_session_key) still one. The same answer valid_session gives
+    for its token, but it reads only: nothing is removed or written, so it can be asked often."""
+    return (bool(key) and key in SESSIONS and not _key_expired(key, _time.time())
+            and account_usable(_key_user(key)))
 
 
 # Sliding expiry (2026-11-10). A session used to die exactly 30 days after login however often it was used, and the
 # browser dropped the cookie at the same moment (max_age 30 days). An open tab kept chatting over its WebSocket while
 # every HTTP call, chat images included, got 401 with no visible sign. Now a session in use stays alive: at most once
 # a day _auth_guard moves its timestamp forward and re-issues the cookie. One left unused for 30 days still expires.
-# .sessions.json stays {token: ts}, so older versions read it unchanged; the login time moves to SESSION_META.
+# The sign-in time moves to SESSION_META, so the device list keeps showing when the device first signed in.
 _SESSION_RENEW_AFTER = 86400
 
 
 def renew_session(token) -> bool:
     """Extend a live session whose timestamp is over a day old. True = renewed, the caller re-issues the cookie."""
-    ts = SESSIONS.get(token) if token else None
+    key = _session_key(token)
+    ts = SESSIONS.get(key) if key else None
     if ts is None or _time.time() - ts < _SESSION_RENEW_AFTER or _time.time() - ts > _SESSION_TTL:
         return False
-    if not session_remembered(token):
+    if not _key_remembered(key):
         return False   # never re-issued: that would hand an unticked sign-in a 30-day cookie
-    SESSION_META.setdefault(token, {}).setdefault("created", ts)
-    SESSIONS[token] = _time.time()
+    SESSION_META.setdefault(key, {}).setdefault("created", ts)
+    SESSIONS[key] = _time.time()
     _save_sessions()
     _save_session_meta()
     return True
 
 
+def _drop_key(key):
+    # Nothing to drop (a sign-out with a stale or made-up cookie, which /auth/logout takes from anyone): write nothing.
+    had_session, had_meta = SESSIONS.pop(key, None) is not None, SESSION_META.pop(key, None) is not None
+    if had_session:
+        _save_sessions()
+    if had_session or had_meta:
+        _save_session_meta()
+
+
 def drop_session(token):
-    SESSIONS.pop(token, None)
-    SESSION_META.pop(token, None)
+    _drop_key(_session_key(token))
+
+
+def clear_sessions(keep: str = "", user=None):
+    """End every session, or every one but `keep` (the token of the device asking "sign out my other devices").
+    With `user`, only the sessions of that account end: one account signing out its other devices must not sign
+    anyone else out."""
+    key = _session_key(keep)
+    for k in list(SESSIONS):
+        if k == key or (user is not None and _key_user(k) != (_other_user(user) or OWNER_USER)):
+            continue
+        SESSIONS.pop(k, None)
+        SESSION_META.pop(k, None)
+    for k in list(SESSION_META):
+        if k not in SESSIONS:
+            SESSION_META.pop(k, None)
     _save_sessions()
     _save_session_meta()
 
 
-def clear_sessions(keep: str = ""):
-    """End every session, or every one but `keep` (the device asking "sign out my other devices")."""
-    kept = SESSIONS.get(keep) if keep else None
-    meta = SESSION_META.get(keep) if keep else None
-    SESSIONS.clear()
-    SESSION_META.clear()
-    if kept is not None:
-        SESSIONS[keep] = kept
-        if meta:
-            SESSION_META[keep] = meta
-    _save_sessions()
-    _save_session_meta()
+def drop_user_sessions(user) -> int:
+    """End every session of one account that is not the owner's (it was locked, removed, or its password changed).
+    Returns how many ended."""
+    user = _other_user(user)
+    keys = [k for k in list(SESSIONS) if user and _key_user(k) == user]
+    for k in keys:
+        SESSIONS.pop(k, None)
+        SESSION_META.pop(k, None)
+    if keys:
+        _save_sessions()
+        _save_session_meta()
+    return len(keys)
+
+
+def other_session_count(token, user=None) -> int:
+    """How many sessions the store holds besides the one of `token` (what "sign out my other devices" would end).
+    With `user`, only the sessions of that account are counted."""
+    key = _session_key(token)
+    want = None if user is None else (_other_user(user) or OWNER_USER)
+    return sum(1 for k in list(SESSIONS) if k != key and (want is None or _key_user(k) == want))
+
+
+def live_session_keys(user=None) -> list:
+    """The store keys (SHA-256 of the token) of every session still valid. For callers that hold a hash of a sign-in
+    rather than the token, such as a push subscription: a key cannot be used to sign in. With `user`, only the
+    sessions of that account, and none when the account cannot act (locked or gone)."""
+    try:
+        auth_guard_check()
+    except Exception:  # noqa: BLE001
+        pass
+    now = _time.time()
+    want = None if user is None else (_other_user(user) or OWNER_USER)
+    return [k for k in list(SESSIONS) if not _key_expired(k, now)
+            and (want is None or _key_user(k) == want) and account_usable(_key_user(k))]
 
 
 # ---- Which device each session belongs to (2026-11-09) ----
-# Kept apart from .sessions.json on purpose: that file is {token: created_ts} and older versions read it as such, so a
-# downgrade must not log everyone out. Raw tokens never leave this module: the dashboard sees session_id(token).
+# Kept in its own file, keyed like .sessions.json. Neither a token nor a full key leaves this module towards the
+# dashboard: it sees session_id(token), the first 16 characters of the key.
 _SESS_META_PATH = STATE_DIR / ".sessions_meta.json"
 _META_SAVE_EVERY = 300.0
 _META_SAVED = [0.0]
@@ -1680,7 +2025,14 @@ def _load_session_meta():
     try:
         data = json.loads(_SESS_META_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict):
-            return {k: v for k, v in data.items() if isinstance(v, dict) and k in SESSIONS}
+            out = {}
+            for k, v in data.items():
+                key = _as_session_key(k)
+                if key != k:
+                    _SESSIONS_CONVERTED[0] = True
+                if isinstance(v, dict) and key in SESSIONS:
+                    out[key] = v
+            return out
     except Exception:  # noqa: BLE001
         pass
     return {}
@@ -1689,36 +2041,73 @@ def _load_session_meta():
 SESSION_META = _load_session_meta()
 
 
+def _adopt_meta_users() -> bool:
+    """Sessions made by 0.731.4 and 0.731.5 kept their account in the device details. Copy it next to the session.
+    One whose stored account is not an id is nobody's and ends here. True when something changed.
+
+    The copy in the device details stays: if writing the sessions file fails, the next start adopts it again
+    instead of reading the session as the owner's. It is never read for anything else."""
+    changed = False
+    for key, meta in list(SESSION_META.items()):
+        if "user" not in meta:
+            continue
+        user = _stored_user(meta.get("user"))
+        if not user:
+            SESSIONS.pop(key, None)
+            SESSION_META.pop(key, None)
+            changed = True
+        elif user != OWNER_USER and key in SESSIONS and key not in SESSION_USERS:
+            SESSION_USERS[key] = user
+            changed = True
+    return changed
+
+
+if _adopt_meta_users():
+    _SESSIONS_CONVERTED[0] = True
+
+
 def _save_session_meta():
     try:
-        _SESS_META_PATH.write_text(json.dumps({k: v for k, v in SESSION_META.items() if k in SESSIONS}),
-                                   encoding="utf-8")
-        os.chmod(_SESS_META_PATH, 0o600)
+        write_private_text(_SESS_META_PATH, json.dumps({k: v for k, v in SESSION_META.items() if k in SESSIONS}))
     except Exception:  # noqa: BLE001
         pass
     _META_SAVED[0] = _time.time()
 
 
+if _SESSIONS_CONVERTED[0]:
+    # Files from before 2026-12-14 held raw tokens: write the hashed form back now, not at the next sign-in, so the
+    # tokens stop sitting on disk as soon as this version starts.
+    _save_sessions()
+    _save_session_meta()
+
+
+def _key_id(key) -> str:
+    return str(key or "")[:16]
+
+
 def session_id(token) -> str:
-    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()[:16]
+    """The id of a session as the dashboard sees it."""
+    return _key_id(hashlib.sha256(str(token or "").encode("utf-8")).hexdigest())
 
 
 def note_session_device(token, ip: str = "", ua: str = ""):
-    if not token or token not in SESSIONS:
+    key = _session_key(token)
+    if not key or key not in SESSIONS:
         return
     now = _time.time()
-    SESSION_META[token] = {"ip": str(ip or "")[:64], "ua": str(ua or "")[:200], "last": now,
-                           "last_ip": str(ip or "")[:64]}
+    SESSION_META[key] = {"ip": str(ip or "")[:64], "ua": str(ua or "")[:200], "last": now,
+                         "last_ip": str(ip or "")[:64]}
     _save_session_meta()
 
 
 def touch_session(token, ip: str = ""):
     """Last activity of a session. In memory on every request, on disk at most every few minutes."""
-    m = SESSION_META.get(token)
+    key = _session_key(token)
+    m = SESSION_META.get(key)
     if m is None:
-        if token not in SESSIONS:
+        if key not in SESSIONS:
             return
-        m = SESSION_META.setdefault(token, {})
+        m = SESSION_META.setdefault(key, {})
     m["last"] = _time.time()
     if ip:
         m["last_ip"] = str(ip)[:64]
@@ -1726,24 +2115,31 @@ def touch_session(token, ip: str = ""):
         _save_session_meta()
 
 
-def list_sessions(current: str = "") -> list:
+def list_sessions(current: str = "", user=None) -> list:
+    """The devices signed in. With `user`, only those of that account."""
     out = []
     now = _time.time()
-    for tok, created in SESSIONS.items():
-        if now - float(created or 0) > _SESSION_TTL or _short_session_over(tok, now):
+    cur = _session_key(current)
+    want = None if user is None else (_other_user(user) or OWNER_USER)
+    for key, created in SESSIONS.items():
+        if now - float(created or 0) > _SESSION_TTL or _short_session_over(key, now):
             continue
-        m = SESSION_META.get(tok) or {}
-        out.append({"id": session_id(tok), "created": float(m.get("created") or created or 0), "last": float(m.get("last") or created or 0),
+        if want is not None and _key_user(key) != want:
+            continue
+        m = SESSION_META.get(key) or {}
+        out.append({"id": _key_id(key), "created": float(m.get("created") or created or 0), "last": float(m.get("last") or created or 0),
                     "ip": m.get("ip", ""), "last_ip": m.get("last_ip") or m.get("ip", ""), "ua": m.get("ua", ""),
-                    "remember": session_remembered(tok), "current": bool(current) and tok == current})
+                    "remember": _key_remembered(key), "current": bool(cur) and key == cur})
     out.sort(key=lambda x: (not x["current"], -x["last"]))
     return out
 
 
-def drop_session_by_id(sid: str) -> bool:
-    for tok in list(SESSIONS):
-        if session_id(tok) == str(sid or ""):
-            drop_session(tok)
+def drop_session_by_id(sid: str, user=None) -> bool:
+    """End the session with this dashboard id. With `user`, only when it is a session of that account."""
+    want = None if user is None else (_other_user(user) or OWNER_USER)
+    for key in list(SESSIONS):
+        if _key_id(key) == str(sid or "") and (want is None or _key_user(key) == want):
+            _drop_key(key)
             return True
     return False
 
@@ -1783,11 +2179,7 @@ def _load_tokens():
 
 def _save_tokens(items):
     try:
-        _TOKENS_PATH.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-        try:
-            os.chmod(_TOKENS_PATH, 0o600)
-        except Exception:
-            pass
+        write_private_text(_TOKENS_PATH, json.dumps(items, ensure_ascii=False, indent=2))
     except Exception as e:
         print(f"[auth] không ghi được token: {e}", file=__import__('sys').stderr)
 
@@ -1796,8 +2188,19 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
 
 
-def create_api_token(name: str, scope: str = "full") -> dict:
-    """Sinh token mới. Trả BẢN THÔ đúng một lần - về sau trên đĩa chỉ còn bản băm."""
+def token_user(entry) -> str:
+    """The account an API token acts for: its stored user, else the owner. "" when there is no token, or when the
+    stored user is not an account id (such a token is nobody's and is not valid)."""
+    if not isinstance(entry, dict):
+        return ""
+    return _stored_user(entry.get("user"))
+
+
+def create_api_token(name: str, scope: str = "full", user: str = "") -> dict:
+    """Sinh token mới. Trả BẢN THÔ đúng một lần - về sau trên đĩa chỉ còn bản băm.
+    user names the account the token acts for when it is not the owner's (see token_user). A name that is not an
+    account id raises ValueError: it never becomes the owner's token."""
+    user = _given_user(user)
     raw = TOKEN_PREFIX + secrets.token_urlsafe(32)
     item = {
         "id": "tok_" + secrets.token_hex(6),
@@ -1808,6 +2211,8 @@ def create_api_token(name: str, scope: str = "full") -> dict:
         "created_at": _time.time(),
         "last_used_at": 0.0,
     }
+    if user:
+        item["user"] = user
     items = _load_tokens()
     items.append(item)
     _save_tokens(items)
@@ -1819,6 +2224,16 @@ def create_api_token(name: str, scope: str = "full") -> dict:
 def list_api_tokens():
     """Danh sách token, KHÔNG kèm bản băm - không có lý do nào để nó ra khỏi đĩa."""
     return [{k: v for k, v in x.items() if k != "hash"} for x in _load_tokens()]
+
+
+def revoke_user_tokens(user) -> int:
+    """Delete every API token of one account that is not the owner's (the account was removed). Returns how many."""
+    user = _other_user(user)
+    items = _load_tokens()
+    left = [x for x in items if not user or _other_user(x.get("user")) != user]
+    if len(left) != len(items):
+        _save_tokens(left)
+    return len(items) - len(left)
 
 
 def revoke_api_token(token_id: str) -> bool:
@@ -1842,6 +2257,11 @@ def verify_api_token(raw: str, path: str = ""):
     h = _token_hash(raw)
     for x in _load_tokens():
         if secrets.compare_digest(str(x.get("hash") or ""), h):
+            who = token_user(x)
+            if not who or not account_usable(who):
+                # The token of an account that is locked or gone (it works again if the account reopens), or one
+                # whose stored account is not an id, which is nobody's.
+                return None
             if str(x.get("scope")) == "sync" and str(path) not in TOKEN_SCOPE_SYNC:
                 return None
             if str(x.get("scope")) == "chat" and path:
@@ -1887,9 +2307,10 @@ def note_token_failure(ip: str, thu: str = ""):
     hs.append(now)
     _AUTH_FAIL[ip] = hs[-50:]
     try:
-        with open(_AUTH_AUDIT, "a", encoding="utf-8") as f:
-            # Ghi TIỀN TỐ thôi, không ghi token thô: nhật ký là thứ hay bị gửi đi kèm báo lỗi.
-            f.write(json.dumps({"ts": now, "ip": ip, "prefix": str(thu or "")[:12],
+        # Only Javis keys have a useful prefix. Never log arbitrary bearer text or a short value in full.
+        prefix = thu[:12] if re.fullmatch(r"(?:jvs|jvc)_[A-Za-z0-9_-]{43}", thu or "") else ""
+        with open(_AUTH_AUDIT, "a", encoding="utf-8", opener=private_opener) as f:
+            f.write(json.dumps({"ts": now, "ip": ip, "prefix": prefix,
                                 "fails": len(hs)}, ensure_ascii=False) + "\n")
     except Exception:
         pass
@@ -1938,6 +2359,10 @@ def provision_admin_from_env():
     m_salt = secrets.token_hex(16)
     marker = {"username": user, "hash": hash_password(pw, m_salt)[0], "salt": m_salt}
     if not a.get("password_hash"):
+        if not cfg.get("setup_done") and not owner_known(cfg):
+            cfg["setup_step"] = 2
+            if not cfg.get("locale", {}).get("ui_lang"):
+                cfg.setdefault("locale", {}).update(ui_lang="en", ui_lang_nguon="chon")
         h, salt = hash_password(pw)
         cfg["auth"] = {**kept_totp(cfg), "username": user, "password_hash": h, "salt": salt,
                        "env_applied": marker}
@@ -1978,6 +2403,32 @@ def provision_admin_from_env():
     write_settings(cfg)
     clear_sessions()
     return "reset"
+
+
+def restore_admin_from_env() -> str:
+    """No account right now but JAVIS_ADMIN_PASSWORD is set: put the account back at once, 2FA kept.
+
+    Boot does this already (provision_admin_from_env); this covers a password that vanished while Javis runs, so the
+    window in which the account form is the only thing on the page is the time to the next page load, not to the
+    next restart. Only for a password that went missing: after the owner turned login off on purpose (owner_known is
+    False then) the account comes back at the next boot, as it always did. Returns "created" or ""."""
+    if not clean_password(os.getenv("JAVIS_ADMIN_PASSWORD", "")):
+        return ""
+    with _SETTINGS_LOCK:
+        if auth_enabled() or not owner_known():
+            return ""
+        done = provision_admin_from_env()
+    if done == "created":
+        clear_sessions()
+        try:
+            import security_log
+            security_log.record("env_account_created", user=os.getenv("JAVIS_ADMIN_USER", "admin").strip() or "admin",
+                                detail="account was missing; restored from environment", source="JAVIS_ADMIN_PASSWORD")
+        except Exception:  # noqa: BLE001
+            pass
+        print("[auth] The account was missing from settings.json; restored from JAVIS_ADMIN_PASSWORD (2FA kept).",
+              file=__import__('sys').stderr)
+    return done
 
 
 def reset_2fa_from_env():

@@ -18,7 +18,7 @@ Javis OS is a personal AI agent plus a Second Brain. Its "brain" is the **Claude
 
 On the Hostinger VPS go to **Docker Manager → Compose → URL**, paste the link and **Deploy**:
 ```
-https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+https://git.javisos.com/javis-os/raw/docker-compose.yml
 ```
 Hostinger pulls the image and runs it. Open the app at `http://<vps-ip>:7777` (the IP is in
 hPanel → VPS) and you get the **create admin account** screen.
@@ -37,9 +37,7 @@ hPanel → VPS) and you get the **create admin account** screen.
    - **Way A (recommended):** in the Hostinger compose, fill the two existing fields
      `JAVIS_ADMIN_USER` + `JAVIS_ADMIN_PASSWORD`, and the admin is created at startup so opening
      the app takes you **straight to sign-in**.
-   - **Way B:** leave them empty, open the app **right after deploying** and set a username and
-     password (at least 8 characters) yourself. Note: while no admin exists, **whoever opens the link
-     first can create it**, so do not leave a public server without an admin for long.
+   - **Way B.** Leave them empty, open the Javis link and create the account **right after installing** (no code). Before an account exists, whoever opens the link first becomes the owner. If a stranger got there first, set `JAVIS_ADMIN_PASSWORD` and `JAVIS_RESET_2FA=1` and Redeploy. To require a code: `JAVIS_REQUIRE_SETUP_CODE=1`; the code is in the logs on the line `JAVIS ACTIVATION CODE`.
    - Once inside, **turn on 2FA** (the **Account** page) to protect the account.
 3. **Sign Claude in (the brain) once:** open the **App terminal** and run:
    `claude auth login --claudeai`, open the link, paste the code. (The token lives in a volume and
@@ -54,7 +52,7 @@ hPanel → VPS) and you get the **create admin account** screen.
 Docker is required. Do not have it? `curl -fsSL https://get.docker.com | sh`
 ```bash
 mkdir javis && cd javis
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
 
 docker compose run --rm javis claude auth login --claudeai   # SIGN CLAUDE IN ONCE (link + code)
 docker compose up -d                                          # pull the GHCR image and run
@@ -107,9 +105,9 @@ you **must set a `DOMAIN_NAME` variable**:
      (for example `javis.srv1782015.hstgr.cloud`), or your own domain with an A record pointed at the
      VPS IP.
    - `JAVIS_ADMIN_USER`: the username, `admin` by default.
-   - `JAVIS_ADMIN_PASSWORD`: a strong password you choose; leaving it empty means creating the
-     account yourself on the first-run screen right after deploying (whoever opens the link first
-     can create the admin).
+   - `JAVIS_ADMIN_PASSWORD` sets the admin password. If empty, create the account right after installing, as in Way B.
+   - `JAVIS_REQUIRE_SETUP_CODE` and `JAVIS_RESET_2FA`: leave empty. Fill one only when needed: to require a code for the
+     first account, or to remove 2FA once when locked out (see `docs/en/14-security-and-accounts.md`).
 
    The older technical fields such as `JAVIS_HOST`, `JAVIS_PORT`, the state and brain paths and
    `CLAUDE_CWD` have been cleared from the form; the Docker image still uses the right defaults.
@@ -206,7 +204,7 @@ for the whole machine**:
 
 ```bash
 docker network create javis-web
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.proxy.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.proxy.yml
 docker compose -f docker-compose.proxy.yml -p javis-proxy up -d
 ```
 
@@ -214,8 +212,8 @@ Then give each instance **its own folder**:
 
 ```bash
 mkdir -p ~/javis-shop && cd ~/javis-shop
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
-curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.multi.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
+curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.multi.yml
 cat > .env <<'EOF'
 JAVIS_NAME=javis-shop
 JAVIS_HOST_PORT=7777
@@ -237,8 +235,7 @@ Do the same for the second instance in `~/javis-canhan`, changing `.env` to `jav
 not need restarting.
 
 > Each instance has its own admin account, so set `JAVIS_ADMIN_*` in **each** `.env` (with different
-> passwords). Leaving them empty opens that instance on the create-account screen, where whoever
-> opens the link first can create the admin, so create it right after starting.
+> passwords). If empty, create each account right after its instance starts.
 
 > `JAVIS_BIND=127.0.0.1` pulls the port back to loopback because the proxy handles HTTPS. You can
 > still get in to debug with `ssh -L 7777:localhost:7777 user@<vps-ip>` while DNS has not propagated.
@@ -294,7 +291,7 @@ Trust (free), take the token, put `TUNNEL_TOKEN=...` into `.env`, change the `tu
 ## Way 2 - Installing directly on Linux/macOS (no Docker)
 
 ```bash
-git clone https://github.com/blogminhquy/javis-os.git javis && cd javis
+git clone https://git.javisos.com/javis-os.git javis && cd javis
 chmod +x install.sh && ./install.sh
 ```
 
@@ -348,7 +345,7 @@ Stop it with `stop-javis.bat`. Open http://localhost:7777
 >   older compose file (Watchtower used to sit under `profiles: ["update"]`, which
 >   `docker compose up -d` does not start). Fetch the new file and bring it up again:
 >   ```bash
->   curl -fsSLO https://raw.githubusercontent.com/blogminhquy/javis-os/main/docker-compose.yml
+>   curl -fsSLO https://git.javisos.com/javis-os/raw/docker-compose.yml
 >   docker compose up -d --pull always
 >   ```
 >   Not ready to swap the compose file? Starting it on its own works too:
@@ -372,7 +369,7 @@ Stop it with `stop-javis.bat`. Open http://localhost:7777
 >   cp compose.yml compose.yml.bak     # the file may be called docker-compose.yml
 >   docker compose config | grep -A1 "target:"   # the paths inside must be /data, /brains,
 >                                                 # /home/javis/.claude, /home/javis/.codex
->   sed -i 's#^\(\s*image:\s*\).*#\1ghcr.io/blogminhquy/javis-os:latest#' compose.yml
+>   sed -i 's#^\(\s*image:\s*\).*#\1git.javisos.com/javis-os:latest#' compose.yml
 >   docker compose up -d --pull always
 >   ```
 >   The `sed` line changes EVERY `image:` line in the file, so use it only when the file has a single

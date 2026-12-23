@@ -26,7 +26,9 @@ const cam = /cam:\s+\{ key: "pet\.color\.cam",\s+sun: \["(#\w{6})", "(#\w{6})"/.
 check("linh vật mặc định là NGÔI SAO", /var MAC_DINH = \{[^}]*shape: "star"/.test(pet));
 check("linh vật mặc định màu CAM", /var MAC_DINH = \{[^}]*palette: "cam"/.test(pet));
 check("nút Đặt lại trả về đúng ngôi sao cam",
-  /P\.setCfg\(\{ shape: "star", palette: "cam",/.test(read("dashboard/console.js")));
+// 2026-12-13: the Settings, Mascot, Usage and Updates pages moved from console.js to console-settings.js (lazy group
+// "settings"); what this test pins about them is read from both files together.
+  /P\.setCfg\(\{ shape: "star", palette: "cam",/.test(read("dashboard/console-settings.js")));
 check("logo.svg vẽ ĐÚNG đường ngôi sao của linh vật", dSao.length > 50 && svg.split(dSao).length - 1 === 2,
   "số lần xuất hiện: " + (svg.split(dSao).length - 1));
 check("thân logo cùng màu thân bảng Cam", !!cam[1] && svg.includes('fill="' + cam[1] + '"'), cam[1]);
@@ -36,7 +38,7 @@ check("logo có đôi mắt cười ^^ (đúng hai cung, đầu bo tròn)", (dMa
 check("logo nền trong suốt (không có hình nền)", !/<rect/.test(svg));
 
 // Các PNG phải là ảnh vuông đúng cỡ (đọc thẳng header PNG, khỏi cần thư viện ảnh).
-for (const [ten, px] of [["logo.png", 512], ["icon-512.png", 512], ["icon-192.png", 192], ["favicon.png", 64]]) {
+for (const [ten, px] of [["logo.png", 512], ["icon-512.png", 512], ["icon-192.png", 192], ["favicon.png", 64], ["tab-icon.png", 128]]) {
   const b = fs.readFileSync(path.join(ROOT, "dashboard", ten));
   const w = b.readUInt32BE(16), h = b.readUInt32BE(20), kieuMau = b[25];
   check(ten + " là PNG " + px + "x" + px + " có kênh trong suốt", b.toString("latin1", 1, 4) === "PNG" && w === px && h === px && kieuMau === 6,

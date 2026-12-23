@@ -36,7 +36,9 @@ Giới hạn có chủ ý
 - Không biết mã thoát của tiến trình nhận nuôi (nó không phải con của máy chủ). Thay vào đó
   liệt kê file mới sinh trong thư mục làm việc, là thứ người dùng thật sự cần thấy.
 - Theo dõi tối đa `TRAN_THEO_DOI` giây. Quá đó thì báo "vẫn chạy, ngừng theo dõi" chứ không
-  treo mãi (một dev server bị bỏ lại sẽ không bao giờ tự thoát).
+  treo mãi (một dev server bị bỏ lại sẽ không bao giờ tự thoát). Việc đó vẫn dừng được (issue
+  2139): lúc ngừng theo dõi, sổ ghi dấu các tiến trình của nhóm (pid kèm thời điểm khởi động),
+  nên sau này chỉ dừng đúng nhóm đó, không dừng nhầm nhóm khác mượn lại mã nhóm cũ.
 - Lượt nối tiếp có trần độ sâu `TRAN_NOI_TIEP`: lượt nối tiếp lại bỏ việc nền mới là bình thường
   (render xong thì ghép tiếng), nhưng không được thành vòng lặp vô tận.
 
@@ -55,6 +57,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional
+
+import localefmt
 
 try:
     import config as _cfg
@@ -142,18 +146,21 @@ def _thanh_vien(pgid: int) -> List[dict]:
                 except Exception:
                     cwd = ""
                 out.append({"pid": int(d.name), "cmd": cmd, "cwd": cwd, "state": sau[0],
-                            "ppid": int(sau[1])})
+                            "ppid": int(sau[1]), "start": sau[19]})
             except Exception:
                 continue
         return out
     try:
-        r = subprocess.run(["ps", "-A", "-o", "pid=,pgid=,command="], capture_output=True,
+        # ppid too (#2446): without it every member counts as a root in is_engine_helper, so a tool helper's own
+        # plain child (a `sleep`, a `cat` the wrapper waits on) made the whole group look like the owner's work.
+        r = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,command="], capture_output=True,
                            text=True, timeout=5,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         for dong in r.stdout.splitlines():
-            parts = dong.split(None, 2)
-            if len(parts) >= 2 and parts[1].isdigit() and int(parts[1]) == int(pgid):
-                out.append({"pid": int(parts[0]), "cmd": parts[2] if len(parts) > 2 else "", "cwd": ""})
+            parts = dong.split(None, 4)
+            if len(parts) >= 4 and parts[2].isdigit() and int(parts[2]) == int(pgid):
+                out.append({"pid": int(parts[0]), "ppid": int(parts[1]) if parts[1].isdigit() else 0,
+                            "state": parts[3][:1], "cmd": parts[4] if len(parts) > 4 else "", "cwd": ""})
     except Exception:
         pass
     return out
@@ -440,6 +447,37 @@ def gan_loi_dan_cho_viec_dang_chay(chat_id: str, text: str) -> Optional[dict]:
     return dict(v)
 
 
+def drop_stopped_followups(chat_id: str, since: Optional[float] = None) -> int:
+    """The owner pressed Stop in this chat: what the stopped turn asked to do after its background work no longer
+    starts a turn by itself. Two things only:
+
+    - the pending instruction (javis_job op=then) of this chat, which a stopped turn never hands to a job because it
+      never reaches the adoption step; left there it would attach to a later turn's job for up to TUOI_LOI_DAN;
+    - the follow-up of a job of this chat that is still running and was started during the stopped turn
+      (`bat_dau >= since`, `since` = when that turn started; None = no turn was running, so no job qualifies).
+
+    A job started in an earlier turn keeps its follow-up, and every job keeps running and still reports when it ends:
+    Stop stops the turn, not the background work. Returns how many follow-ups were dropped."""
+    cid = str(chat_id or "").strip()
+    if not cid:
+        return 0
+    dropped, changed = 0, False
+    with _KHOA:
+        if _LOI_DAN.pop(cid, None) is not None:
+            dropped += 1
+        if since is not None:
+            for v in _VIEC.values():
+                if (v.get("chat_id") == cid and v.get("trang_thai") == "run"
+                        and float(v.get("bat_dau") or 0) >= float(since)
+                        and (v.get("noi_tiep") or v.get("sau_khi_xong"))):
+                    v["noi_tiep"], v["sau_khi_xong"] = False, ""
+                    dropped += 1
+                    changed = True
+    if changed:
+        _luu()
+    return dropped
+
+
 def nhan_nuoi_theo_tag(tag: str, brain_root: str, chat_id: str, *, hua: bool = False,
                        do_sau: int = 0) -> List[dict]:
     """Hết lượt: nhóm tiến trình nào của engine còn sống thì nhận theo dõi.
@@ -462,11 +500,13 @@ def nhan_nuoi_theo_tag(tag: str, brain_root: str, chat_id: str, *, hua: bool = F
         if not nhom_con_song(pgid):
             continue
         tv = _thanh_vien(pgid)
-        if la_phu_engine(tv):
+        if is_engine_helper(tv):
             continue
         if not mo_ta_lenh(tv) or all(_VO_VI.match(str(m.get("cmd") or "x").split()[0]) for m in tv):
             time.sleep(0.15)          # vừa fork chưa kịp exec: đợi một nhịp ngắn rồi đọc lại
             tv = _thanh_vien(pgid) or tv
+            if is_engine_helper(tv):  # what it exec'd into may be a helper too
+                continue
         cwd = next((m["cwd"] for m in tv if m.get("cwd")), "") or str(brain_root or "")
         v = {
             "id": "j" + uuid.uuid4().hex[:8],
@@ -480,6 +520,7 @@ def nhan_nuoi_theo_tag(tag: str, brain_root: str, chat_id: str, *, hua: bool = F
             "sau_khi_xong": loi_dan,
             "noi_tiep": bool(loi_dan) or bool(hua),
             "do_sau": int(do_sau or 0),
+            "helper_checked": True,   # is_engine_helper ran just above
         }
         moi.append(v)
     if moi:
@@ -511,6 +552,7 @@ def theo_doi_nhom(pgid: int, mo_ta: str, cwd: str, brain_root: str, chat_id: str
         "sau_khi_xong": _lay_loi_dan(chat_id),
         "noi_tiep": False,
         "do_sau": 0,
+        "helper_checked": True,   # Javis started it on request: the owner's work by definition
     }
     v["noi_tiep"] = bool(v["sau_khi_xong"])
     with _KHOA:
@@ -531,18 +573,40 @@ def ngung_theo_doi(job_id: str) -> None:
 # Tiến trình phụ của chính engine (máy chủ MCP chạy stdio) có khi nán lại một nhịp sau khi
 # engine thoát. Đó không phải "việc chạy nền" của người dùng: nhận nuôi là báo nhầm một cái
 # "việc đã xong sau 3 giây: node mcp-server...". Nhóm chỉ gồm những tiến trình kiểu này thì bỏ.
-_PHU_ENGINE = re.compile(r"(\bmcp\b|mcp-server|modelcontextprotocol|mcp_hub|codex mcp)", re.I)
+_ENGINE_HELPER = re.compile(r"(\bmcp\b|mcp-server|modelcontextprotocol|mcp_hub|codex mcp)", re.I)
+
+# Helpers a TOOL leaves running for itself once its own command is done (#2279): HyperFrames keeps the browser warm
+# for 5 minutes (`node .../hyperframes/dist/warmCheck.js 300000`), and build tools keep a daemon for the next build
+# (esbuild's service, the Gradle and Kotlin daemons, MSBuild's reusable nodes). They are not the owner's work: adopting
+# one opened a follow-up turn about nothing ("[Background job finished] warmCheck.js 300000") or kept a job "running"
+# until the watch limit. Matched on a ROOT process only (see is_engine_helper), so `gradle build` itself is still work.
+# #2446: git's file-system monitor daemon (`git ... fsmonitor--daemon run`), which the Claude Code CLI starts itself
+# for its own git calls. Its root is a `sh -c 'exec 3<&0; "$@" & ...' sh git ...` wrapper whose command line still
+# holds the git arguments, so the root-only match sees it; the wrapper ends the daemon when the CLI goes away.
+_TOOL_HELPER = re.compile(
+    r"(hyperframes[/\\]dist[/\\]warmCheck\.js"
+    r"|\besbuild\b.*\s--service="
+    r"|org\.gradle\.launcher\.daemon\.bootstrap\.GradleDaemon"
+    r"|KotlinCompileDaemon"
+    r"|MSBuild\.dll\b.*[/-]nodemode:"
+    r"|\bfsmonitor--daemon\s+run\b)", re.I)
 
 
-def la_phu_engine(tv: List[dict]) -> bool:
-    """Nhóm là tiến trình phụ của engine: mọi tiến trình GỐC (cha không nằm trong nhóm, tức là
-    đứa bị bỏ lại khi engine thoát) đều là máy chủ MCP. Con cháu của chúng thì tên gì cũng được."""
-    song = [m for m in tv if m.get("state") != "Z"]
-    if not song:
+def is_tool_helper(command: str) -> bool:
+    """A command line that is a tool's own helper (_TOOL_HELPER), never the owner's work."""
+    return bool(_TOOL_HELPER.search(str(command or "")))
+
+
+def is_engine_helper(members: List[dict]) -> bool:
+    """The group is helpers only: every ROOT process (its parent is not in the group, i.e. what was left behind when
+    the engine or the tool exited) is an MCP server or a tool's own helper. Their children may be named anything."""
+    alive = [m for m in members if m.get("state") != "Z"]
+    if not alive:
         return False
-    pids = {m.get("pid") for m in song}
-    goc = [m for m in song if m.get("ppid") not in pids]
-    return bool(goc) and all(_PHU_ENGINE.search(str(m.get("cmd") or "")) for m in goc)
+    pids = {m.get("pid") for m in alive}
+    roots = [m for m in alive if m.get("ppid") not in pids]
+    return bool(roots) and all(_ENGINE_HELPER.search(str(m.get("cmd") or ""))
+                               or is_tool_helper(str(m.get("cmd") or "")) for m in roots)
 
 
 def co_nhom_song(tag: str) -> bool:
@@ -559,6 +623,36 @@ def bo_tag(tag: str) -> None:
     with _KHOA:
         _NHOM_THEO_TAG.pop(str(tag or ""), None)
         _MARKS_BY_TAG.pop(str(tag or ""), None)
+        _EXITING_BY_TAG.pop(str(tag or ""), None)
+
+
+# ---------------------------------------------------------------------------------------
+# Engines that answer before they exit (Antigravity)
+# ---------------------------------------------------------------------------------------
+# 2026-11-24: Javis closes an Antigravity turn as soon as agy prints its result line, while agy
+# still spends 2-3 s shutting its own language server down. Adopted at that moment, agy's own
+# process group would pass for work the turn left behind. So the turn notes the event its reader
+# sets once agy is gone, and adoption waits for it first.
+_EXITING_BY_TAG: Dict[str, List[threading.Event]] = {}
+
+
+def note_engine_exiting(tag: str, gone: threading.Event) -> None:
+    """The engine of turn `tag` has answered and is still exiting; `gone` is set once it has."""
+    if not POSIX or not tag or gone is None:
+        return
+    with _KHOA:
+        _EXITING_BY_TAG.setdefault(str(tag), []).append(gone)
+        while len(_EXITING_BY_TAG) > 200:
+            _EXITING_BY_TAG.pop(next(iter(_EXITING_BY_TAG)))
+
+
+def wait_engine_exit(tag: str, timeout: float = 30.0) -> None:
+    """Block until every engine noted for `tag` has exited, at most `timeout` seconds in all."""
+    with _KHOA:
+        events = _EXITING_BY_TAG.pop(str(tag or ""), [])
+    end = time.monotonic() + max(0.0, timeout)
+    for gone in events:
+        gone.wait(max(0.0, end - time.monotonic()))
 
 
 def dang_chay(chat_id: str = "", brain_root: str = "") -> List[dict]:
@@ -573,34 +667,87 @@ def dang_chay(chat_id: str = "", brain_root: str = "") -> List[dict]:
 
 def gan_day(chat_id: str = "", tran: int = 10) -> List[dict]:
     with _KHOA:
-        ds = [dict(v) for v in _VIEC.values()]
-    if chat_id:
-        ds = [v for v in ds if v.get("chat_id") == chat_id]
-    return sorted(ds, key=lambda v: -float(v.get("bat_dau") or 0))[:tran]
+        ds = [v for v in _VIEC.values() if not chat_id or v.get("chat_id") == chat_id]
+        ds = sorted(ds, key=lambda v: -float(v.get("bat_dau") or 0))[:tran]
+        changed = _settle_unwatched(ds)
+        ds = [dict(v) for v in ds]
+    if changed:
+        _luu()
+    return ds
+
+
+def _member_ids(members: List[dict]) -> List[str]:
+    """Fingerprint of a group: "pid:start time" of its live members (start time is empty without /proc)."""
+    return sorted({f"{m.get('pid')}:{m.get('start') or ''}" for m in members if m.get("state") != "Z"})
+
+
+def _unwatched_state(v: dict) -> str:
+    """A job past its watch time: "ours" while its group is still the one Javis watched, "gone" once it is not,
+    "unknown" for a live group with no fingerprint (unwatched before the fingerprint existed). Once unwatched, a
+    pgid can die and be reused by an unrelated group (a container restart resets pids), so a live pgid is not
+    enough: a member fingerprinted when watching stopped must still be there. Refreshes the fingerprint."""
+    pgid = int(v.get("pgid") or 0)
+    if not nhom_con_song(pgid):
+        return "gone"
+    if not any(not i.endswith(":") for i in v.get("ids") or ()):
+        # No start time (no /proc, as on macOS) means "pid:" only, and a reused pgid's own leader would match it.
+        return "unknown"
+    now_ids = _member_ids(_thanh_vien(pgid))
+    if not set(v["ids"]) & set(now_ids):
+        return "gone"
+    v["ids"] = now_ids
+    return "ours"
+
+
+def _settle_unwatched(ds: List[dict]) -> bool:
+    """Jobs past their watch time whose group is gone are marked "gone", so a list never says they still run."""
+    changed = False
+    for v in ds:
+        if v.get("trang_thai") == "bo_theo_doi" and _unwatched_state(v) == "gone":
+            v["trang_thai"] = "gone"
+            changed = True
+    return changed
 
 
 def huy(job_id: str) -> Optional[dict]:
-    """Dừng một việc: TERM cả nhóm. Vòng theo dõi sẽ thấy nhóm chết và báo như thường."""
+    """Dừng một việc: TERM cả nhóm. Vòng theo dõi sẽ thấy nhóm chết và báo như thường.
+
+    A job past its watch time (bo_theo_doi) can still be stopped while its own group is alive: it is watched
+    again from now, so the stop is reported like any other."""
     with _KHOA:
         v = _VIEC.get(str(job_id or ""))
-        if not v or v.get("trang_thai") != "run":
+        if not v or v.get("trang_thai") not in ("run", "bo_theo_doi"):
             return None
+        if v["trang_thai"] == "bo_theo_doi":
+            state = _unwatched_state(v)
+            if state != "ours":
+                if state == "gone":
+                    v["trang_thai"] = "gone"
+                    _luu()
+                return None
+            v.update(trang_thai="run", watch_from=time.time())
+            v.pop("ket_thuc", None)
         v["huy"] = True
     try:
         os.killpg(int(v["pgid"]), signal.SIGTERM)
     except Exception:
         pass
     _luu()
+    _dam_bao_vong()
     return dict(v)
 
 
 def thoi_luong(giay: float) -> str:
+    """A duration for an owner notice, in the language of the screen it lands on (#2446)."""
     g = max(0, int(giay))
     if g < 60:
-        return f"{g} giây"
+        return localefmt.chu("{g} giây", "{g} s", g=g)
     if g < 3600:
-        return f"{g // 60} phút" + (f" {g % 60} giây" if g % 60 and g < 600 else "")
-    return f"{g // 3600} giờ {(g % 3600) // 60} phút"
+        m, sec = g // 60, g % 60
+        if sec and g < 600:
+            return localefmt.chu("{m} phút {s} giây", "{m} min {s} s", m=m, s=sec)
+        return localefmt.chu("{m} phút", "{m} min", m=m)
+    return localefmt.chu("{h} giờ {m} phút", "{h} h {m} min", h=g // 3600, m=(g % 3600) // 60)
 
 
 # ---------------------------------------------------------------------------------------
@@ -617,28 +764,52 @@ def kiem_mot_luot(now: float = 0.0) -> List[dict]:
     xong: List[dict] = []
     with _KHOA:
         chay = [v for v in _VIEC.values() if v.get("trang_thai") == "run"]
+    dropped = False
     for v in chay:
+        if is_tool_helper(v.get("mo_ta")):
+            # A tool's own helper (#2279), adopted before it exec'd or by a version without this check: stop watching
+            # it without a word, whether it still runs or not. Reporting it would open a follow-up turn about nothing.
+            with _KHOA:
+                _VIEC.pop(v.get("id"), None)
+            dropped = True
+            continue
         if nhom_con_song(v.get("pgid") or 0):
+            if not v.get("helper_checked"):
+                # Once per record: its description is cut at 160 characters, so a helper whose telling part comes
+                # late in a long command line (git's fsmonitor daemon, #2446) is only seen on the full root command.
+                # Covers records a version without that pattern adopted; new ones are already skipped on adoption.
+                v["helper_checked"] = True
+                if is_engine_helper(_thanh_vien(v.get("pgid") or 0)):
+                    with _KHOA:
+                        _VIEC.pop(v.get("id"), None)
+                    dropped = True
+                    continue
             # Lúc nhận nuôi, lệnh ngầm có khi mới fork xong (chỉ thấy vỏ "sh"). Nhịp sau đã exec
             # thành lệnh thật: cập nhật mô tả và thư mục làm việc cho báo cáo cuối dễ đọc.
             if v.get("mo_ta") in ("", "tiến trình nền") or _VO_VI.match(str(v.get("mo_ta") or "").split(" ")[0]):
                 tv = _thanh_vien(v.get("pgid") or 0)
+                if is_engine_helper(tv):
+                    with _KHOA:
+                        _VIEC.pop(v.get("id"), None)
+                    dropped = True
+                    continue
                 moi = mo_ta_lenh(tv)
                 if moi and moi != v.get("mo_ta"):
                     v["mo_ta"] = moi
                     cwd = next((m["cwd"] for m in tv if m.get("cwd")), "")
                     if cwd:
                         v["cwd"] = cwd
-            if moc - float(v.get("bat_dau") or moc) > TRAN_THEO_DOI:
+            if moc - float(v.get("watch_from") or v.get("bat_dau") or moc) > TRAN_THEO_DOI:
                 v["trang_thai"] = "bo_theo_doi"
                 v["ket_thuc"] = moc
+                v["ids"] = _member_ids(_thanh_vien(v.get("pgid") or 0))   # so it can still be stopped later
                 xong.append(v)
             continue
         v["trang_thai"] = "huy" if v.get("huy") else "xong"
         v["ket_thuc"] = moc
         v["file_moi"] = file_moi(v.get("cwd") or v.get("brain_root") or "", float(v.get("bat_dau") or moc))
         xong.append(v)
-    if xong:
+    if xong or dropped:
         _luu()
     return [dict(v) for v in xong]
 

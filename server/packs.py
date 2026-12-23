@@ -52,12 +52,14 @@ import json
 import kept
 import os
 import re
+import shutil
 import sys
 import time
 import threading
 from pathlib import Path
 
 import fastyaml
+import localefmt
 from config import STATE_DIR
 
 # Gốc CÂY MÃ NGUỒN, để đọc VERSION. Neo vào `__file__` y như `main`, `system_sync`,
@@ -92,10 +94,12 @@ _CODE_FIELD = ("command", "args", "env", "cred_dir", "isolate_home", "oauth_file
 # Trường bị TỪ CHỐI THẲNG ở spec 1, nêu đích danh khi từ chối.
 #   internal : `mcp_client._INTERNAL` là allowlist bảo vệ `importlib.import_module`, không phải
 #              bảng tra - mở nó ra là cho gói nhập module server bất kỳ theo tên.
-#   auth qr  : luồng QR là đường riêng của Zalo (`zalo_login.py` + ba endpoint + nhánh JS),
-#              không phải thứ khai bằng dữ liệu.
+#   auth qr  : without `auth.login` a QR connector means Zalo's own path (`zalo_login.py`), which reads that CLI's
+#              files. Since 0.680.0 a pack may declare a QR sign-in WITH `auth.login` (its own sign-in command, run
+#              by `qr_login.py`); `_check_qr_login` holds the rules.
 _TRANSPORT_CAM = ("internal",)
 _AUTH_TYPE_CAM = ("qr",)
+_QR_WARNINGS_MAX = 12
 
 _lock = threading.RLock()
 _cache: dict = {"sig": None, "packs": [], "connectors": {}}
@@ -122,16 +126,18 @@ def _ver(s: str) -> tuple:
     return tuple((ra + [0, 0, 0])[:3])
 
 
-def _hop_compat(dai: str) -> tuple[bool, str]:
+def _hop_compat(dai: str, other_version: str = "") -> tuple[bool, str]:
     """Dải kiểu '>=0.57.0 <2.0.0' có khớp VERSION hiện tại không. Trả (ok, lý do nếu không).
 
     Dải rỗng nghĩa là không giới hạn. Cú pháp lạ cũng coi là KHÔNG giới hạn chứ không phải
     không khớp: một manifest viết sai không đáng làm gói im lặng biến mất, và giai đoạn sau có
-    trình cài để bắt lỗi tử tế hơn."""
+    trình cài để bắt lỗi tử tế hơn.
+
+    `other_version`: so với một bản khác bản đang chạy (bản lõi sắp cập nhật lên, update_check.py)."""
     dai = str(dai or "").strip()
     if not dai:
         return True, ""
-    ban = _app_version()
+    ban = str(other_version or "").strip() or _app_version()
     if not ban:
         # Không đọc nổi VERSION là lỗi CỦA JAVIS, không phải lỗi của gói. Từ chối mọi gói vì
         # một tệp của chính mình không đọc được thì hỏng nặng hơn nhiều so với cho cài một gói
@@ -147,7 +153,7 @@ def _hop_compat(dai: str) -> tuple[bool, str]:
         ok = {">=": hien >= moc, "<=": hien <= moc, ">": hien > moc,
               "<": hien < moc, "==": hien == moc, "=": hien == moc}[op]
         if not ok:
-            return False, f"cần Javis {dai}, bản này là {_app_version()}"
+            return False, f"cần Javis {dai}, bản này là {ban}"
     return True, ""
 
 
@@ -232,15 +238,55 @@ def _kiem_connector(con, thu_muc, id_da_co) -> tuple[bool, str]:
     if tr in _TRANSPORT_CAM:
         return False, f"transport '{tr}' không cho phép trong gói"
     auth_type = str(((con.get("auth") or {}).get("type")) or "apikey").lower()
-    if auth_type in _AUTH_TYPE_CAM:
+    if auth_type == "qr":
+        ok, why = _check_qr_login(con)
+        if not ok:
+            return False, why
+    elif auth_type in _AUTH_TYPE_CAM:
         return False, f"cách đăng nhập '{auth_type}' không khai bằng gói được"
     icon = str(con.get("icon") or "")
     if icon.startswith(("http://", "https://", "//")):
-        # Icon ở xa là một beacon nổ mỗi lần vẽ trang Kết nối, tức lộ IP và nhịp dùng của người
+        # Icon ở xa là một beacon nổ mỗi lần vẽ trang Ứng dụng, tức lộ IP và nhịp dùng của người
         # dùng cho bên phát hành gói. Icon phải nằm trong gói.
         return False, "icon phải là đường dẫn trong gói, không phải URL ngoài"
     if icon and (icon.startswith("/") or ".." in icon.replace("\\", "/").split("/")):
         return False, "đường dẫn icon không hợp lệ"
+    return True, ""
+
+
+def _check_qr_login(con) -> tuple[bool, str]:
+    """A pack connector signing in by QR code (0.680.0). Allowed only in the shape `qr_login.py` runs safely:
+
+    - `auth.login.args`: the sign-in command's arguments, run with the connector's OWN `command`, so the pack names no
+      second program;
+    - `transport: stdio` and `isolate_home: true`: the sign-in saves a session into a fresh HOME, and the MCP must run
+      in that same HOME to find it, one account per connection;
+    - `auth.warnings`: at least one plain-language warning. A QR sign-in links a whole personal account, usually
+      through an unofficial library, and the owner reads these before the QR is shown.
+
+    Such a pack runs a command, so it is tier `code` and goes through the consent screen like any other."""
+    auth = con.get("auth") or {}
+    login = auth.get("login")
+    if not isinstance(login, dict):
+        return False, localefmt.chu("đăng nhập QR từ gói phải khai auth.login (lệnh đăng nhập của gói)",
+                                    "a QR sign-in from a pack must declare auth.login (the pack's sign-in command)")
+    args = login.get("args")
+    if not isinstance(args, list) or not args or not all(isinstance(a, str) and a.strip() for a in args):
+        return False, localefmt.chu("auth.login.args phải là danh sách chuỗi không rỗng",
+                                    "auth.login.args must be a non-empty list of strings")
+    if str(con.get("transport") or "").lower() != "stdio" or not str(con.get("command") or "").strip():
+        return False, localefmt.chu("đăng nhập QR cần transport stdio và command",
+                                    "a QR sign-in needs transport stdio and a command")
+    if not con.get("isolate_home"):
+        return False, localefmt.chu("đăng nhập QR cần isolate_home: true (mỗi tài khoản một thư mục phiên)",
+                                    "a QR sign-in needs isolate_home: true (one session folder per account)")
+    warnings = auth.get("warnings")
+    if not isinstance(warnings, list) or not [w for w in warnings if isinstance(w, str) and w.strip()]:
+        return False, localefmt.chu("đăng nhập QR phải có auth.warnings: cảnh báo cho người dùng đọc trước khi quét",
+                                    "a QR sign-in needs auth.warnings: what the owner reads before scanning")
+    if len(warnings) > _QR_WARNINGS_MAX:
+        return False, localefmt.chu(f"auth.warnings tối đa {_QR_WARNINGS_MAX} câu",
+                                    f"auth.warnings: at most {_QR_WARNINGS_MAX}")
     return True, ""
 
 
@@ -281,7 +327,7 @@ def _nap_mot(thu_muc, id_da_co, vao_loi=None) -> dict:
     pid = thu_muc.name
     ban = {"id": pid, "dir": str(thu_muc), "ok": False, "error": "", "enabled": True,
            "name": {}, "description": {}, "version": "", "author": {}, "tier": "data",
-           "connectors": [], "_con_objs": [], "built_in": []}
+           "connectors": [], "_con_objs": [], "built_in": [], "channels": []}
     lo_thay = (vao_loi or {}).get(pid) or set()
 
     manifest = next((thu_muc / t for t in MANIFEST_TEN if (thu_muc / t).is_file()), None)
@@ -320,7 +366,8 @@ def _nap_mot(thu_muc, id_da_co, vao_loi=None) -> dict:
         ban["error"] = f"id '{pid}' trùng tên một module của Javis, đổi tên gói"
         return ban
 
-    ok, vi_sao = _hop_compat((m.get("compat") or {}).get("app"))
+    ban["compat_app"] = str((m.get("compat") or {}).get("app") or "").strip()
+    ok, vi_sao = _hop_compat(ban["compat_app"])
     if not ok:
         ban["error"] = vi_sao
         return ban
@@ -354,9 +401,10 @@ def _nap_mot(thu_muc, id_da_co, vao_loi=None) -> dict:
             continue
         con = dict(con)
         con["_pack"] = pid
+        con["_pack_names"] = ban["name"]
         con["_pack_name"] = _chon(ban["name"], "vi") or pid
         # Connector từ gói LUÔN bắt đầu ở mức chỉ đọc, bất kể manifest khai gì. Người dùng tự
-        # nâng từng kết nối qua trang Kết nối, nơi cảnh báo rủi ro đã có sẵn - đó là chỗ đúng
+        # nâng từng kết nối qua trang Ứng dụng, nơi cảnh báo rủi ro đã có sẵn - đó là chỗ đúng
         # để quyết định, vì nó theo TÀI KHOẢN chứ không theo tác giả gói.
         con["default_perm"] = "readonly"
         cons.append(con)
@@ -364,11 +412,79 @@ def _nap_mot(thu_muc, id_da_co, vao_loi=None) -> dict:
 
     ban["_con_objs"] = cons
     ban["connectors"] = [c["id"] for c in cons]
+    ban["channels"] = _check_channels(m, thu_muc, loi)
     ban["tier"] = _tier(thu_muc, cons)
     ban["ok"] = True
     if loi:
         ban["error"] = "; ".join(loi)   # gói vẫn dùng được phần lành, nhưng phải NÓI ra phần hỏng
     return ban
+
+
+def _check_channels(m: dict, thu_muc: Path, loi: list) -> list:
+    """`provides.channels`: inbox channel modules this pack adds, as paths relative to the pack.
+
+    Only `channels/<name>.py` inside the pack is accepted. A bad entry is dropped and reported, like a bad
+    connector: the rest of the pack keeps working. Whether the code may RUN is decided at load time by
+    `code_allowed`, the same gate as pack plugins."""
+    ra = []
+    for rel in ((m.get("provides") or {}).get("channels") or []):
+        rel = str(rel or "").strip().replace("\\", "/")
+        if not re.match(r"^channels/[a-z][a-z0-9_]{0,40}\.py$", rel):
+            loi.append(f"{rel}: " + localefmt.chu("kênh phải là channels/<tên>.py", "a channel must be channels/<name>.py"))
+            continue
+        p = (thu_muc / rel).resolve()
+        try:
+            if thu_muc.resolve() not in p.parents or not p.is_file():
+                loi.append(f"{rel}: " + localefmt.chu("không có trong gói", "not found in the pack"))
+                continue
+        except OSError as e:
+            loi.append(f"{rel}: {e}")
+            continue
+        ra.append(rel)
+    return ra
+
+
+def channel_files() -> list:
+    """Inbox channel modules of ENABLED packs, as [(pack_id, absolute path)]. Read by `channels._nap`.
+
+    Lists paths only; `code_allowed` decides whether one may be imported."""
+    ra = []
+    for ban in _quet()[0]:
+        if not ban.get("ok") or ban.get("enabled") is False:
+            continue
+        for rel in ban.get("channels") or []:
+            ra.append((ban["id"], Path(ban["dir"]) / rel))
+    return ra
+
+
+def drop_bytecode(pid: str) -> None:
+    """Remove the `__pycache__` folders of pack `pid` before its code loads. The digest the owner agreed to covers the
+    `.py` sources, and Python would run a cached file in place of the source next to it. They are caches: Python writes
+    them again. Never raises."""
+    try:
+        for d in [x for x in (PACKS_DIR / pid).rglob("__pycache__") if x.is_dir() and not x.is_symlink()]:
+            shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def code_allowed(pid: str) -> tuple:
+    """May the code of pack `pid` run? (ok, reason). Same rule as pack plugins (`plugins_host._pack_duoc_nap`):
+    the pack went through the installer, and the code on disk still matches the digest the owner agreed to."""
+    try:
+        from plugins_host import _digest_thu_muc
+    except Exception as e:  # noqa: BLE001
+        return False, f"could not check the pack's code: {e}"
+    actual = _digest_thu_muc(PACKS_DIR / pid)
+    if not actual:
+        return True, ""
+    if not da_dong_y_ma(pid):
+        return False, "the pack did not go through the installer, so its code does not run"
+    recorded = digest_ma(pid)
+    if recorded and recorded != actual:
+        return False, "the pack's code changed since the owner agreed to install it"
+    drop_bytecode(pid)
+    return True, ""
 
 
 def _quet():
@@ -404,7 +520,7 @@ def _quet():
                                   "name": {}, "description": {}, "enabled": False,
                                   "version": str(hang.get("version") or ""),
                                   "author": {}, "tier": str(hang.get("tier") or "data"),
-                                  "connectors": []})
+                                  "connectors": [], "channels": []})
                     continue
                 ban = _nap_mot(d, id_da_co, vao_loi)
                 ban["enabled"] = True
@@ -481,6 +597,21 @@ def _signature_now():
 def connector_layers() -> dict:
     """Connector do gói cung cấp, dạng {id: connector}. `mcp_catalog.load()` phủ cái này lên kho gốc."""
     return dict(_quet()[1])
+
+
+def compat_with(version: str, lang: str = "vi") -> list:
+    """The installed, enabled packs whose `compat.app` range does not take Javis `version` (a core not running yet):
+    [{"id", "name", "range"}], names in `lang`. A pack that does not load now is left out: the update changes nothing
+    for it."""
+    out = []
+    for p in _quet()[0]:
+        if not p.get("ok") or not p.get("enabled", True):
+            continue
+        ok, _ = _hop_compat(p.get("compat_app") or "", version)
+        if not ok:
+            out.append({"id": p["id"], "name": _chon(p.get("name") or {}, lang) or p["id"],
+                        "range": p.get("compat_app") or ""})
+    return out
 
 
 def installed() -> list:

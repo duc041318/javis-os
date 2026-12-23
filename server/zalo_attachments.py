@@ -16,6 +16,16 @@ import image_vision
 MAX_BYTES = 20 * 1024 * 1024
 TIMEOUT = 60
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".tsv", ".json", ".yaml", ".yml", ".log"}
+# Waits before asking again when a file server answers 202 (file not ready yet). 8.8s in all, well inside TIMEOUT.
+ACCEPTED_BACKOFF = (0.8, 1.5, 2.5, 4.0)
+
+
+def retry_after(header, default: float) -> float:
+    """Seconds to wait from a numeric Retry-After header, clamped to [0.5, 5]; `default` when absent or not a number."""
+    try:
+        return min(5.0, max(0.5, float(str(header).strip())))
+    except (TypeError, ValueError):
+        return default
 
 
 def normalize(msg: dict) -> dict:
@@ -71,13 +81,18 @@ async def fetch_file(info: dict, inbox: Path, max_bytes: int = 0) -> tuple:
         if not url:
             return None, "MCP không cung cấp link tải file; hãy gửi lại file mới"
         dest_dir = Path(inbox).absolute()
-        # Reject a redirected inbox: `inbox` or `inbox/khach` must not be a symlink out of the brain.
-        if dest_dir.is_symlink() or dest_dir.parent.is_symlink():
+        # Reject a redirected inbox: `inbox`, `inbox/khach` or the chat's own folder under it (2026-12-17,
+        # `bot_paths.chat_folder`) must not be a symlink out of the brain.
+        chain = [dest_dir, dest_dir.parent]
+        if dest_dir.parent.parent.name == "inbox":
+            chain.append(dest_dir.parent.parent)
+        if any(p.is_symlink() for p in chain):
             return None, "thư mục nhận file không an toàn"
         async with asyncio.timeout(TIMEOUT):
             async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10), follow_redirects=False,
                                          trust_env=False, limits=httpx.Limits(max_keepalive_connections=0)) as client:
-                for _ in range(image_vision.MAX_REDIRECTS + 1):
+                hops = waits = 0
+                while hops <= image_vision.MAX_REDIRECTS:
                     host, ip = await public_target(url)
                     original = httpx.URL(url)
                     pinned = original.copy_with(host=ip)
@@ -89,6 +104,17 @@ async def fetch_file(info: dict, inbox: Path, max_bytes: int = 0) -> tuple:
                             if not location:
                                 return None, "link file chuyển hướng thiếu địa chỉ"
                             url = str(original.join(location))
+                            hops += 1
+                            continue
+                        if response.status_code == 202:
+                            # Owner live test 2026-11-20 (PR #1642): Zalo's file servers answer 202 with an empty body
+                            # for a moment after a file is sent. Ask again a few times, inside the same TIMEOUT.
+                            if waits >= len(ACCEPTED_BACKOFF):
+                                return None, "file server returned HTTP 202 (file not ready on Zalo server)"
+                            delay = retry_after(response.headers.get("retry-after"), ACCEPTED_BACKOFF[waits])
+                            waits += 1
+                            await response.aclose()
+                            await asyncio.sleep(delay)
                             continue
                         if response.status_code != 200:
                             return None, f"máy chủ file trả HTTP {response.status_code} (link có thể đã hết hạn)"

@@ -171,7 +171,8 @@ check("băng rôn thành viên bận ở nhóm khác", TM.bannersHtml(Object.ass
 // ───────────── chỗ nối ─────────────
 const rail = (consoleJs.match(/const RAIL_ITEMS = \[\s*([\s\S]*?)\]\.map/) || [])[1] || "";
 check("thanh bên có mục teams ngay sau workspace", /"workspace", "teams"/.test(rail), rail);
-check("nhóm Năng lực chứa teams", /ids: \["workspace", "teams"/.test(consoleJs));
+// 2026-12-13 (owner): Partners and Team moved from Capabilities to the Work group, still side by side.
+check("nhóm Làm việc chứa teams ngay sau workspace", /id: "viec",[^\n]*ids: \["tasks", "workspace", "teams"/.test(consoleJs));
 check("icon và tiêu đề trang teams", /teams: "users"/.test(consoleJs) && consoleJs.includes('"teams"') && /id === "teams"/.test(consoleJs));
 // 0.417.0: teams.js nạp chậm qua nap-cham.js (khối javis-lazy), không còn là thẻ <script>.
 check("index.html nạp teams.js", coNap("teams.js", indexHtml));
@@ -279,6 +280,8 @@ const withA = Object.assign({}, am, { agent_reactions: [{ agent_key: "ag_minh", 
 mh = TM.messageHtml(withA, { members: members });
 check("reaction của agent: chip chỉ đọc có tên agent, không phải nút", mh.includes('class="tm-react-agent"')
       && mh.includes("Minh &lt;b&gt;") && !/<button[^>]*tm-react-agent/.test(mh), mh);
+check("2026-11-30: viên reaction nằm trên mép bong bóng, ngoài hàng chân, trước góc Thích",
+      !/<div class="tm-foot">[^]*tm-react-agents/.test(mh) && mh.indexOf("tm-react-agents") < mh.indexOf('class="tm-rx'), mh);
 check("tin của chủ cũng hiện chip reaction của agent", TM.messageHtml({ id: 8, author_kind: "owner", content: "x", meta: {},
   agent_reactions: [{ agent_key: "ag_lan", name: "Lan", value: "like", reasons: [], comment: "" }] }, { members: members })
   .includes("tm-react-agent"));
@@ -311,7 +314,8 @@ check("0.176 deleting archives first, then deletes, after one confirmation", /te
       && /call\("PATCH", "\/teams\/" \+ q\(id\), \{ status: "archived" \}\)/.test(teamsJs) && /call\("DELETE", "\/teams\/" \+ q\(id\)\)/.test(teamsJs));
 check("0.176 header: gear icon for settings, name is a rename button", /ic\("settings"\) \+ "<\/button>";\n    \}/.test(teamsJs)
       && teamsJs.includes('data-rename-head="1"'));
-check("0.176 page header hidden on every screen", /^body\.on-teams \.cview-head \{ display: none; \}/m.test(css));
+// 2026-12-14 (owner): no page has the shared heading any more, the element left index.html.
+check("0.176 page header hidden on every screen", !/class="cview-head"/.test(indexHtml));
 check("0.176 composer: + menu holds Assign job; mic and send sit on the right", /class="tm-plus" aria-haspopup="menu"/.test(teamsJs)
       && /role="menuitemcheckbox" aria-checked="/.test(teamsJs) && teamsJs.includes('class="tm-mic') && indexHtml.includes("/static/dictate.js"));
 const D = require(path.join(ROOT, "dashboard", "dictate.js"));
@@ -523,10 +527,18 @@ check("T5 console.js: trang Nhóm dùng cview-flush, body.on-teams; rời trang 
       && /_pageLeave = \(\) => \{\s*el\.classList\.remove\("cview-flush"\);\s*document\.body\.classList\.remove\("on-teams"\);/.test(consoleJs));
 check("T5 điện thoại: ẩn linh vật trên trang Nhóm; 0.176 bỏ đầu trang chung ở MỌI cỡ màn",
       /@media \(max-width: 760px\) \{[\s\S]*body\.on-teams #javisPet \{ display: none; \}/.test(css)
-      && /^body\.on-teams \.cview-head \{ display: none; \}/m.test(css));
+      && !/class="cview-head"/.test(indexHtml));
 check("T5 khung soạn một hàng: nút +, ô chữ, mic, nút gửi; ô chữ không còn chiếm trọn hàng",
       /class="tm-plus" aria-haspopup="menu"/.test(teamsJs) && /textarea class="tm-input" rows="1"/.test(teamsJs)
       && !/\.tm-input \{ flex-basis: 100%; \}/.test(css) && /\.tm-row \{ display: flex; align-items: flex-end;/.test(css));
+// Owner, 22/11/2026: on a phone the box takes its own line on top, "+" left and mic and send right on the line below
+// (the same two rows as the main chat). A computer keeps the one row above.
+const tmPhone = (css.match(/@media \(max-width: 760px\) \{\n  \.tm-page, [\s\S]*?\n\}/) || [""])[0];
+check("T5 điện thoại: khung soạn hai dòng, ô chữ trọn dòng trên, + bên trái và mic, gửi bên phải dòng dưới",
+      tmPhone.includes(".tm-row { flex-wrap: wrap; align-items: center; }")
+      && tmPhone.includes(".tm-row .tm-input { order: -1; flex-basis: 100%; }")
+      && tmPhone.includes(".tm-row .tm-mic { margin-left: auto; }")
+      && !/^\.tm-row \{[^}]*flex-wrap/m.test(css));
 check("T5 ô chữ tự cao tới khoảng năm dòng", /Math\.min\(input\.scrollHeight \|\| 0, INPUT_MAX_PX\)/.test(teamsJs)
       && /\.tm-input \{[^}]*max-height: 132px/.test(css));
 check("T5 khung soạn chừa vùng an toàn đáy máy", /\.tm-composer \{[^}]*env\(safe-area-inset-bottom/.test(css));

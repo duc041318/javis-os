@@ -35,6 +35,11 @@ check("the preview never shares Javis's origin", () => {
   assert.ok(!/allow-same-origin/.test(HP.SANDBOX));
   assert.ok(/allow-scripts/.test(HP.SANDBOX));
 });
+check("every asset is asked for in the page's name, so the server can refuse it", () => {
+  const src = read("html-preview.js").replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.equal((src.match(/fetch\(/g) || []).length, 1, "one fetch in the file");
+  assert.ok(src.includes('fetch(rawUrl(path) + "&page=" + encodeURIComponent(filePath), {'));
+});
 check("both file viewers open .html on the preview", () => {
   const fe = read("file-editor.js");
   assert.ok(fe.includes("JavisHtmlPreview.isHtmlPath(ceil)) renderHtmlEditor(b, ceil, d)"));
@@ -44,8 +49,8 @@ check("both file viewers open .html on the preview", () => {
   assert.ok(cs.includes('body.className = "ne-body mode-preview"'));
 });
 check("html-preview.js loads before the viewers", () => {
-  const html = read("index.html");
-  const at = html.indexOf("/static/html-preview.js?v=");
-  assert.ok(at > 0 && at < html.indexOf("/static/file-editor.js?v=") && at < html.indexOf("/static/console.js?v="));
+  // file-editor.js is in the lazy group "editor" since 2026-11-30, which runs after every eager file (_thu_tu_nap.js).
+  const { napTruoc } = require("./_thu_tu_nap.js");
+  assert.ok(napTruoc("html-preview.js", ["file-editor.js", "console.js"], read("index.html")));
 });
 if (process.exitCode) process.exit(process.exitCode);
