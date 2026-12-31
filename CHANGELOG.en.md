@@ -8,14 +8,6 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
-## [0.789.3] - 2026-12-31
-### Added
-- **Skill `review-github-repo` (Review a GitHub repo).** Paste a GitHub link and Javis clones the repo into a temporary directory, runs its tests, retypes each command from the README exactly as written, checks the documentation against the real code, then rules on it at one of four levels: use it, use it with conditions, read it for ideas only, do not use it.
-
-  The skill was distilled from a real review of `CodebyKDvn/glimax`, not written from theory. Its seven steps are the seven that found the faults that time: a Quick Start command that cannot run because the argparse positional order is wrong, path-taking commands that silently scan the current directory instead and still return clean JSON, a headline "98.9% fewer tokens" that turns out to be a hard-coded constant rather than a measurement, three runs producing three different results, and a shell injection hole through the project path.
-
-  Six robustness probes are written as a runnable list: repeat three times and compare, a directory containing `node_modules` and `.venv`, a path with spaces, a grep for `os.popen` and `shell=True` concatenating user input, a missing optional dependency, and whether a badge is backed by a real `.github/workflows` or is only a static image. The guard rails live in the skill: clone only into a temporary directory, never run a stranger's install script, and never call something broken on a reading of the code alone without having run it to a failure.
-
 ## [0.789.2] - 2026-12-23
 ### Fixed
 - **Sending to the cloud no longer reports an attachment that is not there.** With a live call voice chosen in Settings, typed messages were blocked too, with no call and no file. They now go through. When a message is held back, Javis names the real reason: a file, a voice call, or a command that only runs locally.

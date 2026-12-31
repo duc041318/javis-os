@@ -6,14 +6,6 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
-## [0.789.3] - 2026-12-31
-### Thêm mới
-- **Skill `review-github-repo` (Soi repo GitHub).** Dán một link GitHub, Javis clone repo về thư mục tạm, chạy test, gõ lại đúng từng lệnh trong README, đối chiếu tài liệu với code thật, rồi kết luận theo bốn mức: nên dùng, dùng được có điều kiện, chỉ tham khảo, không nên dùng.
-
-  Skill chưng ra từ một lần soi thật repo `CodebyKDvn/glimax` chứ không viết theo lý thuyết. Bảy bước trong skill đúng là bảy bước đã tìm ra lỗi lần đó: lệnh trong Quick Start không chạy được do thứ tự tham số argparse sai, lệnh nhận đường dẫn thì âm thầm quét nhầm thư mục hiện tại mà vẫn trả JSON như không có gì, con số "giảm 98,9% token" hoá ra là hằng số cứng trong code chứ không phải đo đạc, chạy ba lần ra ba kết quả khác nhau, và có lỗ chèn lệnh shell qua đường dẫn dự án.
-
-  Sáu phép thử độ bền ghi thành danh sách chạy được: lặp ba lần so kết quả, thư mục có `node_modules` và `.venv`, đường dẫn có dấu cách, tìm `os.popen` và `shell=True` ghép chuỗi người dùng, thiếu dependency tuỳ chọn, và kiểm badge có `.github/workflows` thật hay chỉ là ảnh tĩnh. Rào an toàn nằm trong skill: chỉ clone vào thư mục tạm, cấm chạy script cài đặt của repo lạ, cấm kết luận "hỏng" khi mới đọc code chứ chưa chạy ra lỗi.
-
 ## [0.789.2] - 2026-12-23
 ### Sửa lỗi
 - **Gửi tin lên cloud không còn bị báo nhầm là có tệp đính kèm.** Trước đây ai chọn giọng gọi trực tiếp trong cài đặt thì tin gõ tay cũng bị chặn, dù không gọi và không có tệp. Nay tin đi bình thường. Khi tin bị giữ lại, Javis ghi đúng lý do: có tệp, đang gọi thoại hoặc dùng lệnh chỉ chạy trên máy.
